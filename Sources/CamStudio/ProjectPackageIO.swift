@@ -1,0 +1,353 @@
+import Darwin
+import Foundation
+import ImageIO
+import StudioCore
+import UniformTypeIdentifiers
+
+struct ProjectPackage: Sendable {
+    let graph: PackageGraph
+    let media: [String: Data]
+    var episodes: [EpisodeReference: Episode] = [:]
+
+    static func empty() -> Self { Self(graph: .empty(), media: [:]) }
+
+    func selecting(head: UUID, token: UUID? = nil) throws -> Self {
+        guard let revision = graph.revisions.first(where: { $0.id == head }) else {
+            throw ProjectValidationError.missingHead
+        }
+        let project = Project(id: graph.project.id, headRevisionID: head, saveToken: token ?? graph.project.saveToken,
+                              episodeIDs: revision.snapshot.episodes.map(\.episodeID))
+        return Self(graph: PackageGraph(project: project, revisions: graph.revisions, episodes: graph.episodes,
+                                       canonRevisionIDs: graph.canonRevisionIDs, assets: graph.assets), media: media, episodes: episodes)
+    }
+}
+
+enum ProjectPackageIO {
+    enum Issue: Error, Equatable {
+        case invalidLayout, boundsExceeded, unsafeFile, saveConflict, unsupportedMedia
+    }
+
+    private static let jsonLimit = 4 * 1024 * 1024
+    private static let mediaLimit = 256 * 1024 * 1024
+    private static let totalLimit = 1024 * 1024 * 1024
+    private static let fileLimit = 1024
+
+    static func read(from url: URL) throws -> ProjectPackage {
+        let coordinator = NSFileCoordinator()
+        var coordinationError: NSError?
+        var result: Result<ProjectPackage, any Error>?
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { url in
+            result = Result { try readCoordinated(from: url) }
+        }
+        if let coordinationError { throw coordinationError }
+        guard let result else { throw Issue.unsafeFile }
+        return try result.get()
+    }
+
+    @discardableResult
+    static func save(_ package: ProjectPackage, to url: URL, expecting token: UUID?,
+                     beforePublish: () throws -> Void = {}) throws -> ProjectPackage {
+        let coordinator = NSFileCoordinator()
+        var coordinationError: NSError?
+        var result: Result<ProjectPackage, any Error>?
+        coordinator.coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { url in
+            result = Result {
+                try saveCoordinated(package, to: url, original: url, expecting: token, publicationToken: UUID(),
+                                    beforePublish: beforePublish)
+            }
+        }
+        if let coordinationError { throw coordinationError }
+        guard let result else { throw Issue.saveConflict }
+        return try result.get()
+    }
+
+    static func readCoordinated(from url: URL) throws -> ProjectPackage {
+        try withDirectory(path: url.path) { root in
+            let files = try scan(root)
+            let decoder = JSONDecoder()
+            func decode<T: Decodable>(_ type: T.Type, _ path: String) throws -> T {
+                try decoder.decode(type, from: contents(at: path, in: root, sizes: files))
+            }
+            let project = try decode(Project.self, "manifest.json")
+            guard project.formatVersion == Project.currentFormatVersion else {
+                throw ProjectValidationError.unsupportedFormat(project.formatVersion)
+            }
+            let assets = try decode([Asset].self, "assets/manifest.json")
+            var canon: [UUID] = [], episodes: [EpisodeReference: Episode] = [:], revisions: [Revision] = []
+            var consumed: Set<String> = ["manifest.json", "assets/manifest.json"]
+            for path in files.keys {
+                let parts = path.split(separator: "/").map(String.init)
+                switch parts[0] {
+                case "canon":
+                    let file = try decode(CanonFile.self, path)
+                    guard path == canonPath(file.id), file.facts.isEmpty else { throw Issue.invalidLayout }
+                    canon.append(file.id)
+                case "episodes":
+                    let episode = try decode(Episode.self, path)
+                    guard let revisionID = UUID(uuidString: String(parts[2].dropLast(5))) else { throw Issue.invalidLayout }
+                    let ref = EpisodeReference(episodeID: episode.id, revisionID: revisionID)
+                    guard path == episodePath(ref) else { throw Issue.invalidLayout }
+                    try episode.validateDraft(expectedBrief: episode.brief, assets: assets)
+                    episodes[ref] = episode
+                case "revisions":
+                    let revision = try decode(Revision.self, path)
+                    guard path == revisionPath(revision.id) else { throw Issue.invalidLayout }
+                    revisions.append(revision)
+                default: continue
+                }
+                consumed.insert(path)
+            }
+            let graph = PackageGraph(project: project, revisions: revisions.sorted { $0.id < $1.id },
+                                     episodes: episodes.map { $0.value.record(revisionID: $0.key.revisionID) },
+                                     canonRevisionIDs: canon, assets: assets)
+            try graph.validate()
+            var media: [String: Data] = [:]
+            for asset in assets {
+                let path = try asset.relativePath()
+                let bytes = try contents(at: path, in: root, sizes: files)
+                try validateMedia(asset, bytes: bytes)
+                media[asset.digest] = bytes
+                consumed.insert(path)
+            }
+            guard consumed.count == files.count else { throw Issue.invalidLayout }
+            return ProjectPackage(graph: graph, media: media, episodes: episodes)
+        }
+    }
+
+    static func saveCoordinated(_ package: ProjectPackage, to destination: URL, original: URL?, expecting token: UUID?,
+                                publicationToken: UUID, beforePublish: () throws -> Void = {}) throws -> ProjectPackage {
+        let target = destination.standardizedFileURL
+        let base = original?.standardizedFileURL
+        let manager = FileManager.default
+        try package.graph.validate()
+        let next = try package.selecting(head: package.graph.project.headRevisionID, token: publicationToken)
+        let staging = target.deletingLastPathComponent().appending(path: ".camstudio-\(UUID().uuidString).tmp")
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? manager.removeItem(at: staging) }
+        try write(next, to: staging)
+        try beforePublish()
+
+        // Compare after staging, under SwiftUI's (or the standalone caller's) write coordination.
+        if let token, let base {
+            let disk = try readCoordinated(from: base)
+            guard disk.graph.project.saveToken == token else { throw Issue.saveConflict }
+            try next.graph.validate(extending: disk.graph)
+            guard disk.episodes.allSatisfy({ next.episodes[$0.key] == $0.value }) else {
+                throw ProjectValidationError.acceptedHistoryChanged
+            }
+        } else if token != nil {
+            throw Issue.saveConflict
+        }
+
+        let targetExists = try entryExists(at: target)
+        if targetExists && !(target == base && token != nil) {
+            // SwiftUI may hand the writer an empty replacement directory, not the live document URL.
+            guard target != base, try withDirectory(path: target.path, { try directoryIsEmpty($0) }) else {
+                throw Issue.saveConflict
+            }
+        }
+        let flags = targetExists ? UInt32(RENAME_SWAP) : UInt32(RENAME_EXCL)
+        guard renamex_np(staging.path, target.path, flags) == 0 else { throw posixError() }
+        return next
+    }
+
+    // shortcut: only the empty canon is admitted until the typed canon workflow lands in T036.
+    private struct CanonFile: Codable { let id: UUID; let facts: [String] }
+
+    private static func write(_ snapshot: ProjectPackage, to root: URL) throws {
+        let manager = FileManager.default
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        var budget = Budget()
+        func put(_ path: String, _ bytes: Data) throws {
+            try budget.add(size: bytes.count, path: path)
+            let url = root.appending(path: path)
+            try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try bytes.write(to: url, options: .withoutOverwriting)
+        }
+        let graph = snapshot.graph
+        try put("manifest.json", encoder.encode(graph.project))
+        try put("assets/manifest.json", encoder.encode(graph.assets))
+        for id in graph.canonRevisionIDs {
+            try put(canonPath(id), encoder.encode(CanonFile(id: id, facts: [])))
+        }
+        for revision in graph.revisions {
+            try put(revisionPath(revision.id), encoder.encode(revision))
+        }
+        guard snapshot.episodes.count == graph.episodes.count else { throw Issue.invalidLayout }
+        for record in graph.episodes {
+            guard let episode = snapshot.episodes[record.reference],
+                  episode.record(revisionID: record.reference.revisionID) == record else { throw Issue.invalidLayout }
+            try episode.validateDraft(expectedBrief: episode.brief, assets: graph.assets)
+            try put(episodePath(record.reference), encoder.encode(episode))
+        }
+        guard snapshot.media.count == graph.assets.count else { throw Issue.invalidLayout }
+        for asset in graph.assets {
+            guard let bytes = snapshot.media[asset.digest] else { throw ProjectValidationError.missingAsset }
+            guard bytes.count <= mediaLimit else { throw Issue.boundsExceeded }
+            try validateMedia(asset, bytes: bytes)
+            try put(asset.relativePath(), bytes)
+        }
+    }
+
+    private static func validateMedia(_ asset: Asset, bytes: Data) throws {
+        try asset.verifyDigest(of: bytes)
+        // shortcut: accept decoded stills only until StudioMedia supplies package-reopen validators.
+        let type: UTType
+        switch asset.format {
+        case .png: type = .png
+        case .jpeg: type = .jpeg
+        default: throw Issue.unsupportedMedia
+        }
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              CGImageSourceGetType(source) as String? == type.identifier,
+              CGImageSourceGetCount(source) == 1,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0, width <= 24_000_000 / height,
+              CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) != nil,
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { throw Issue.unsupportedMedia }
+    }
+
+    private struct Budget {
+        var count = 0
+        var total = 0
+
+        mutating func add(size: Int, path: String) throws {
+            let limit = path.hasPrefix("assets/sha256/") ? mediaLimit : jsonLimit
+            guard count < fileLimit, (0...limit).contains(size), size <= totalLimit - total else {
+                throw Issue.boundsExceeded
+            }
+            count += 1
+            total += size
+        }
+    }
+
+    private static func scan(_ root: Int32) throws -> [String: Int] {
+        var files: [String: Int] = [:]
+        var budget = Budget()
+        var directoryCount = 0
+        func visit(_ fd: Int32, parts: [String]) throws {
+            directoryCount += 1
+            guard directoryCount <= fileLimit + 5 else { throw Issue.boundsExceeded }
+            try entries(in: fd) { name in
+                let components = parts + [name]
+                let path = components.joined(separator: "/")
+                var info = stat()
+                guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw posixError() }
+                switch info.st_mode & S_IFMT {
+                case S_IFDIR:
+                    guard allowedDirectory(components) else { throw Issue.invalidLayout }
+                    try withDirectory(path: name, parent: fd) { try visit($0, parts: components) }
+                case S_IFREG:
+                    guard info.st_nlink == 1 else { throw Issue.unsafeFile }
+                    guard allowedFile(components) else { throw Issue.invalidLayout }
+                    guard let size = Int(exactly: info.st_size) else { throw Issue.boundsExceeded }
+                    try budget.add(size: size, path: path)
+                    files[path] = size
+                default: throw Issue.unsafeFile
+                }
+            }
+        }
+        try visit(root, parts: [])
+        return files
+    }
+
+    private static func allowedDirectory(_ parts: [String]) -> Bool {
+        switch parts.count {
+        case 1: return ["assets", "revisions", "episodes", "canon"].contains(parts[0])
+        case 2: return parts == ["assets", "sha256"] || (parts[0] == "episodes" && canonicalUUID(parts[1]))
+        case 3: return parts[0] == "assets" && parts[1] == "sha256" && hex(parts[2], count: 2)
+        default: return false
+        }
+    }
+
+    private static func allowedFile(_ parts: [String]) -> Bool {
+        let name = parts[parts.count - 1]
+        switch parts.count {
+        case 1: return name == "manifest.json"
+        case 2: return parts == ["assets", "manifest.json"] ||
+            (["revisions", "canon"].contains(parts[0]) && uuidJSON(name))
+        case 3: return parts[0] == "episodes" && uuidJSON(name)
+        case 4:
+            let fields = name.split(separator: ".", omittingEmptySubsequences: false)
+            return parts[0] == "assets" && fields.count == 2 && fields[0].hasPrefix(parts[2]) &&
+                hex(String(fields[0]), count: 64) && Asset.Format(rawValue: String(fields[1])) != nil
+        default: return false
+        }
+    }
+
+    private static func hex(_ value: String, count: Int) -> Bool {
+        value.utf8.count == count && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    private static func canonicalUUID(_ name: String) -> Bool { UUID(uuidString: name)?.uuidString.lowercased() == name }
+    private static func uuidJSON(_ name: String) -> Bool { name.hasSuffix(".json") && canonicalUUID(String(name.dropLast(5))) }
+    private static func canonPath(_ id: UUID) -> String { "canon/\(id.uuidString.lowercased()).json" }
+    private static func revisionPath(_ id: UUID) -> String { "revisions/\(id.uuidString.lowercased()).json" }
+    private static func episodePath(_ ref: EpisodeReference) -> String {
+        "episodes/\(ref.episodeID.uuidString.lowercased())/\(ref.revisionID.uuidString.lowercased()).json"
+    }
+
+    private static func contents(at path: String, in root: Int32, sizes: [String: Int]) throws -> Data {
+        guard let size = sizes[path] else { throw Issue.invalidLayout }
+        let parts = path.split(separator: "/").map(String.init)
+        func openLeaf(_ parent: Int32, _ i: Int) throws -> Data {
+            if i < parts.count - 1 {
+                return try withDirectory(path: parts[i], parent: parent) { try openLeaf($0, i + 1) }
+            }
+            let fd = openat(parent, parts[i], O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+            guard fd >= 0 else { throw posixError() }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            defer { try? handle.close() }
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+                  info.st_size == size else { throw Issue.unsafeFile }
+            let data = try handle.read(upToCount: size + 1) ?? Data()
+            guard data.count == size else { throw Issue.unsafeFile }
+            return data
+        }
+        return try openLeaf(root, 0)
+    }
+
+    private static func withDirectory<T>(path: String, parent: Int32 = AT_FDCWD, _ body: (Int32) throws -> T) throws -> T {
+        let fd = openat(parent, path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw posixError() }
+        defer { close(fd) }
+        return try body(fd)
+    }
+
+    private static func entries(in fd: Int32, _ body: (String) throws -> Void) throws {
+        let streamFD = dup(fd)
+        guard streamFD >= 0 else { throw posixError() }
+        guard let stream = fdopendir(streamFD) else { close(streamFD); throw posixError() }
+        defer { closedir(stream) }
+        while true {
+            errno = 0
+            guard let entry = readdir(stream) else {
+                if errno != 0 { throw posixError() }
+                return
+            }
+            let length = Int(entry.pointee.d_namlen)
+            let name = withUnsafeBytes(of: entry.pointee.d_name) { String(bytes: $0.prefix(length), encoding: .utf8) }
+            guard let name else { throw Issue.invalidLayout }
+            if name != ".", name != ".." { try body(name) }
+        }
+    }
+
+    private static func directoryIsEmpty(_ fd: Int32) throws -> Bool {
+        do { try entries(in: fd) { _ in throw Issue.saveConflict } }
+        catch Issue.saveConflict { return false }
+        return true
+    }
+
+    private static func entryExists(at url: URL) throws -> Bool {
+        var info = stat()
+        if lstat(url.path, &info) == 0 { return true }
+        if errno == ENOENT { return false }
+        throw posixError()
+    }
+
+    private static func posixError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+}

@@ -1,0 +1,193 @@
+import Foundation
+import StudioCore
+import Testing
+@testable import CamStudio
+
+@Suite struct PackageIOTests {
+    @Test func movedPackageReopensWithItsPublishedIdentity() throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Review.camstudio")
+            let original = ProjectPackage.empty()
+            let saved = try ProjectPackageIO.save(original, to: url, expecting: nil)
+            #expect(saved.graph.project.saveToken != original.graph.project.saveToken)
+            let moved = directory.appending(path: "Moved.camstudio")
+            try FileManager.default.moveItem(at: url, to: moved)
+            let reopened = try ProjectPackageIO.read(from: moved)
+            #expect(reopened.graph.project == saved.graph.project)
+            #expect(reopened.graph.revisions == original.graph.revisions)
+            #expect(reopened.graph.canonRevisionIDs == original.graph.canonRevisionIDs)
+        }
+    }
+
+    @Test(arguments: [Data("not JSON".utf8), Data(#"{"formatVersion":2}"#.utf8)])
+    func invalidManifestNeverGetsOverwritten(bytes: Data) throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Review.camstudio")
+            let original = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            let manifest = url.appending(path: "manifest.json")
+            try bytes.write(to: manifest)
+            #expect(throws: (any Error).self) { try ProjectPackageIO.read(from: url) }
+            #expect(throws: (any Error).self) {
+                try ProjectPackageIO.save(original, to: url, expecting: original.graph.project.saveToken)
+            }
+            #expect(try Data(contentsOf: manifest) == bytes)
+        }
+    }
+
+    @Test func aNewerCompleteManifestGetsItsOwnError() throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Review.camstudio")
+            let saved = try ProjectPackageIO.save(.empty(), to: url, expecting: nil).graph.project
+            let manifest = Project(formatVersion: 2, id: saved.id, headRevisionID: saved.headRevisionID,
+                                   saveToken: saved.saveToken, episodeIDs: saved.episodeIDs)
+            try JSONEncoder().encode(manifest).write(to: url.appending(path: "manifest.json"))
+            #expect(throws: ProjectValidationError.unsupportedFormat(2)) {
+                try ProjectPackageIO.read(from: url)
+            }
+        }
+    }
+
+    @Test(arguments: ["alien.json", "assets/sha256/zz", "assets/sha256/00/extra.jpg"])
+    func rejectsUnexpectedLeaves(path: String) throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Review.camstudio")
+            _ = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            let leaf = url.appending(path: path)
+            try FileManager.default.createDirectory(at: leaf.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: leaf)
+            #expect(throws: (any Error).self) { try ProjectPackageIO.read(from: url) }
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func rejectsLinkInPlaceOfRegularLeaf(symbolic: Bool) throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Review.camstudio")
+            _ = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            let manifest = url.appending(path: "manifest.json")
+            let outside = directory.appending(path: "outside.json")
+            let manager = FileManager.default
+            try manager.moveItem(at: manifest, to: outside)
+            if symbolic { try manager.createSymbolicLink(at: manifest, withDestinationURL: outside) }
+            else { try manager.linkItem(at: outside, to: manifest) }
+            #expect(throws: (any Error).self) { try ProjectPackageIO.read(from: url) }
+        }
+    }
+
+    @Test func refusesOversizedJSONBeforeDecoding() throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Review.camstudio")
+            _ = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            let manifest = url.appending(path: "manifest.json")
+            let handle = try FileHandle(forWritingTo: manifest)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: 4 * 1024 * 1024 + 1)
+            #expect(throws: ProjectPackageIO.Issue.boundsExceeded) { try ProjectPackageIO.read(from: url) }
+        }
+    }
+
+    @Test func refusesTooManyRecognizableFilesBeforeDecodingThem() throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Review.camstudio")
+            _ = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            for _ in 0..<1024 {
+                try Data().write(to: url.appending(path: "revisions/\(UUID().uuidString.lowercased()).json"))
+            }
+            #expect(throws: ProjectPackageIO.Issue.boundsExceeded) { try ProjectPackageIO.read(from: url) }
+        }
+    }
+
+    @Test func copiedPhotoReopensButChangedBytesDoNot() throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Photo.camstudio")
+            let bytes = try #require(Data(base64Encoded:
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jOVsAAAAASUVORK5CYII="))
+            let empty = ProjectPackage.empty().graph
+            let asset = Asset(digest: Asset.sha256(of: bytes), kind: .photo, format: .png,
+                              provenance: .init(origin: .userImport, source: "Fixture", rights: "Original"), exportUse: .cleared)
+            let revision = Revision(id: empty.project.headRevisionID, parentID: nil,
+                                    snapshot: .init(episodes: [], canonRevisionID: empty.canonRevisionIDs[0],
+                                                    assetDigests: [asset.digest]))
+            let package = ProjectPackage(graph: .init(project: empty.project, revisions: [revision], episodes: [],
+                                                      canonRevisionIDs: empty.canonRevisionIDs, assets: [asset]),
+                                         media: [asset.digest: bytes])
+            _ = try ProjectPackageIO.save(package, to: url, expecting: nil)
+            #expect(try ProjectPackageIO.read(from: url).media[asset.digest] == bytes)
+            try Data(repeating: 0, count: bytes.count).write(to: url.appending(path: asset.relativePath()))
+            #expect(throws: ProjectValidationError.assetDigestMismatch) { try ProjectPackageIO.read(from: url) }
+        }
+    }
+
+    @Test func sameHeadPublicationsInvalidateOtherWriters() throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Review.camstudio")
+            let initial = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            let stale = try ProjectPackageIO.read(from: url)
+            let root = initial.graph.project.headRevisionID
+            let extended = try appendingRevision(to: initial)
+            let advanced = try ProjectPackageIO.save(extended, to: url, expecting: initial.graph.project.saveToken)
+            let undone = try ProjectPackageIO.save(try advanced.selecting(head: root), to: url,
+                                                   expecting: advanced.graph.project.saveToken)
+            #expect(undone.graph.project.headRevisionID == stale.graph.project.headRevisionID)
+            #expect(throws: ProjectPackageIO.Issue.saveConflict) {
+                try ProjectPackageIO.save(stale, to: url, expecting: stale.graph.project.saveToken)
+            }
+            #expect(try ProjectPackageIO.read(from: url).graph.project == undone.graph.project)
+        }
+    }
+
+    @Test func interruptedStagingLeavesOldPackageAndNoPartialSibling() throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Review.camstudio")
+            let manager = FileManager.default
+            let initial = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            let manifest = url.appending(path: "manifest.json")
+            let oldBytes = try Data(contentsOf: manifest)
+            #expect(throws: CancellationError.self) {
+                try ProjectPackageIO.save(appendingRevision(to: initial), to: url,
+                                          expecting: initial.graph.project.saveToken, beforePublish: { throw CancellationError() })
+            }
+            #expect(try Data(contentsOf: manifest) == oldBytes)
+            #expect(try manager.contentsOfDirectory(atPath: directory.path) == [url.lastPathComponent])
+        }
+    }
+
+    @MainActor @Test func undoAndRedoRegisterNativeChangesWithoutDeletingHistory() async throws {
+        let document = StudioDocument()
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        let root = document.package.graph.project.headRevisionID
+        let candidate = try appendingRevision(to: document.package)
+        undo.beginUndoGrouping()
+        try document.accept(candidate, undoManager: undo)
+        undo.endUndoGrouping()
+        #expect(undo.canUndo)
+        undo.undo()
+        let undone = try await document.snapshot(contentType: CamStudioApp.projectType)
+        #expect(undone.package.graph.project.headRevisionID == root)
+        #expect(undone.package.graph.revisions == candidate.graph.revisions)
+        #expect(undo.canRedo)
+        undo.redo()
+        let redone = try await document.snapshot(contentType: CamStudioApp.projectType)
+        #expect(redone.package.graph.project.headRevisionID == candidate.graph.project.headRevisionID)
+        #expect(redone.package.graph.project.saveToken != undone.package.graph.project.saveToken)
+    }
+}
+
+func withPackageDirectory<T>(_ body: (URL) throws -> T) throws -> T {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: url) }
+    return try body(url)
+}
+
+func appendingRevision(to package: ProjectPackage) throws -> ProjectPackage {
+    let graph = package.graph
+    let parent = try #require(graph.revisions.first { $0.id == graph.project.headRevisionID })
+    let revision = Revision(id: UUID(), parentID: parent.id, snapshot: parent.snapshot)
+    return ProjectPackage(graph: PackageGraph(
+        project: Project(id: graph.project.id, headRevisionID: revision.id, episodeIDs: graph.project.episodeIDs),
+        revisions: graph.revisions + [revision], episodes: graph.episodes,
+        canonRevisionIDs: graph.canonRevisionIDs, assets: graph.assets
+    ), media: package.media)
+}
