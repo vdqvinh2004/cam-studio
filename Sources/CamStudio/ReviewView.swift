@@ -24,6 +24,7 @@ struct ReviewView: View {
             briefSection
             visualsSection
             cutSection
+            if hasCut { PromptEditView(document: document, session: session) }
             ReviewExportSection(document: document, workspace: workspace, exporter: exporter, session: session)
             AudioPackConsentSection(packs: packs)
             if cut != nil { SeriesView(document: document) }

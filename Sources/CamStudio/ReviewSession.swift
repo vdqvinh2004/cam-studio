@@ -71,7 +71,24 @@ struct ReviewProviderClient: Sendable {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var consentProposalID: UUID?
     var isRunning: Bool { [.checkingBase, .running, .receivingOutput, .cancelling].contains(status) }
-    var isEditing: Bool { false }
+    var isEditing: Bool { editTask != nil }
+    private(set) var editStatus: EditStatus = .idle
+    @ObservationIgnored private var editTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingEditID: UUID?
+
+    enum EditStatus: Equatable {
+        case idle, rendering, accepted, stale, failed
+    }
+
+    /// A local, unconfirmed scoped change. Nothing is rendered or published until `confirmEdit`.
+    struct EditProposal: Identifiable, Sendable {
+        let id = UUID()
+        let intent: EditIntent
+        let scope: EditScope
+        fileprivate let epoch: UUID
+        fileprivate let episode: Episode
+        fileprivate let measuredRanges: [UUID: AudioSampleRange]
+    }
 
     func preparePlan(via route: ProviderRoute, visuals: ReviewWorkspace.Visuals, selectedPhotos: Set<String>,
                      in document: StudioDocument) throws -> Proposal {
@@ -117,7 +134,7 @@ struct ReviewProviderClient: Sendable {
     @discardableResult
     func confirm(_ request: Proposal, in document: StudioDocument, undo: UndoManager, client: ReviewProviderClient,
                  activity: ProviderActivity, allowed: @escaping @MainActor (ProviderRoute) -> Bool) -> Task<Void, Never>? {
-        guard !isRunning, consentProposalID == request.id else { return nil }
+        guard !isRunning, !isEditing, consentProposalID == request.id else { return nil }
         consentProposalID = nil
         guard document.editEpoch == request.epoch, document.head?.id == request.operation.baseRevisionID else {
             status = .stale
@@ -158,7 +175,7 @@ struct ReviewProviderClient: Sendable {
                 try await document.commit(checking: witness) {
                     try self.checkCurrent(request, in: document)
                     guard allowed(request.operation.route) else { throw ProviderFailure.notCleared }
-                    try self.commit(next, still: acceptedStill, in: document, undo: undo)
+                    try self.commit(next, adding: acceptedStill.map { [$0] } ?? [], in: document, undo: undo)
                     self.status = .accepted
                 }
             } catch {
@@ -175,8 +192,76 @@ struct ReviewProviderClient: Sendable {
 
     func dismissProposal() { consentProposalID = nil }
 
+    func prepareEdit(_ operation: EditOperation, measuredRanges: [UUID: AudioSampleRange] = [:],
+                     in document: StudioDocument) throws -> EditProposal {
+        guard !isRunning, !isEditing, let base = document.head, let episode = document.activeEpisode else { throw ProviderFailure.denied }
+        let intent = EditIntent(baseRevisionID: base.id, episodeID: episode.id, operation: operation)
+        let scope = try intent.scope(in: episode, acceptedHead: base.id, assets: document.package.graph.assets)
+        let proposal = EditProposal(intent: intent, scope: scope, epoch: document.editEpoch, episode: episode,
+                                    measuredRanges: measuredRanges)
+        pendingEditID = proposal.id
+        editStatus = .idle
+        return proposal
+    }
+
+    func dismissEdit() { pendingEditID = nil }
+
+    /// Only the confirmation button enters here. The accepted revision registers one undo step on `undo`.
+    @discardableResult
+    func confirmEdit(_ proposal: EditProposal, in document: StudioDocument, undo: UndoManager,
+                     activity: StudioActivity = .shared) -> Task<Void, Never>? {
+        guard !isRunning, !isEditing, pendingEditID == proposal.id else { return nil }
+        pendingEditID = nil
+        guard stillCurrent(proposal, in: document) else { editStatus = .stale; return nil }
+        editStatus = .rendering
+        let lease = activity.begin(.rendering)
+        let graph = document.package.graph.assets
+        let media = document.package.media
+        let facts = (try? SeriesStore.pinnedCanon(in: document, for: proposal.episode))?.productFacts ?? []
+        let mode = ReviewExportController.renderMode(for: proposal.episode, assets: graph)
+        let digests = Set(proposal.episode.record(revisionID: UUID()).assetDigests)
+        let job = Task { [self] in
+            defer { activity.end(.rendering, lease); editTask = nil }
+            do {
+                let witness = try await document.captureDiskBase()
+                let admitted = try await ReviewExportController.admittedAssets(digests: digests.union(proposal.intent.voiceDigest),
+                                                                               assets: graph, media: media)
+                try checkEdit(proposal, in: document)
+                let candidate = try await SelectiveRender.apply(proposal.intent, to: proposal.episode,
+                                                                acceptedHead: proposal.intent.baseRevisionID,
+                                                                approvedScope: proposal.scope, assets: admitted, approvedFacts: facts,
+                                                                mode: mode, measuredRanges: proposal.measuredRanges)
+                try await document.commit(checking: witness) {
+                    try self.checkEdit(proposal, in: document)
+                    try proposal.intent.validateResult(candidate.episode, against: proposal.episode,
+                                                       acceptedHead: proposal.intent.baseRevisionID, assets: graph)
+                    try self.commit(candidate.episode, adding: candidate.createdAssets, in: document, undo: undo)
+                    self.editStatus = .accepted
+                }
+            } catch {
+                if error as? ProjectPackageIO.Issue == .saveConflict || error as? ScopedEditError == .staleBase
+                    || error as? SelectiveRender.Issue == .scopeChanged { editStatus = .stale }
+                else { editStatus = .failed }
+            }
+        }
+        editTask = job
+        return job
+    }
+
+    private func stillCurrent(_ proposal: EditProposal, in document: StudioDocument) -> Bool {
+        document.editEpoch == proposal.epoch && document.head?.id == proposal.intent.baseRevisionID
+            && document.activeEpisode?.id == proposal.episode.id
+    }
+
+    private func checkEdit(_ proposal: EditProposal, in document: StudioDocument) throws {
+        try Task.checkCancellation()
+        guard stillCurrent(proposal, in: document) else { throw ProjectPackageIO.Issue.saveConflict }
+    }
+
     func cancel() {
         dismissProposal()
+        dismissEdit()
+        editTask?.cancel()
         guard let task else { return }
         status = .cancelling
         task.cancel()
@@ -217,16 +302,16 @@ struct ReviewProviderClient: Sendable {
         return Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID, shots: shots, editions: episode.editions)
     }
 
-    private func commit(_ episode: Episode, still: MediaAdmission.Admitted?, in document: StudioDocument, undo: UndoManager) throws {
+    private func commit(_ episode: Episode, adding created: [MediaAdmission.Admitted], in document: StudioDocument, undo: UndoManager) throws {
         let package = document.package
         guard let base = document.head, let index = base.snapshot.episodes.firstIndex(where: { $0.episodeID == episode.id }) else {
             throw ProjectPackageIO.Issue.saveConflict
         }
         var assets = package.graph.assets, media = package.media, episodes = package.episodes
-        if let still {
-            guard media[still.asset.digest] == nil else { throw ProviderFailure.invalidOutput }
-            assets.append(still.asset)
-            media[still.asset.digest] = still.bytes
+        for item in created {
+            guard media[item.asset.digest] == nil else { throw ProviderFailure.invalidOutput }
+            assets.append(item.asset)
+            media[item.asset.digest] = item.bytes
         }
         let id = UUID()
         let record = episode.record(revisionID: id)
@@ -239,5 +324,12 @@ struct ReviewProviderClient: Sendable {
         let graph = PackageGraph(project: project, revisions: package.graph.revisions + [revision], episodes: package.graph.episodes + [record],
                                  canonRevisionIDs: package.graph.canonRevisionIDs, assets: assets)
         try document.accept(ProjectPackage(graph: graph, media: media, episodes: episodes, canon: package.canon), undoManager: undo)
+    }
+}
+
+private extension EditIntent {
+    /// The replacement narration is not in the accepted cut yet, so admit it explicitly.
+    var voiceDigest: Set<String> {
+        if case let .changeNarrator(_, voice) = operation { [voice.assetDigest] } else { [] }
     }
 }

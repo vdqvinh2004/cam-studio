@@ -254,7 +254,7 @@ struct ReviewExportRequest: Equatable, Sendable {
         return illustrative ? .admittedVisuals : .photoAndNative
     }
 
-    @concurrent private static func admittedAssets(digests: Set<String>, assets: [Asset],
+    @concurrent static func admittedAssets(digests: Set<String>, assets: [Asset],
                                                    media: [String: Data]) async throws -> [MediaAdmission.Admitted] {
         try Task.checkCancellation()
         return try assets.filter { digests.contains($0.digest) }.map { asset in
