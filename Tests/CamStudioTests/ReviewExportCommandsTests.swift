@@ -253,21 +253,4 @@ func exportFixturePackage(extending base: ProjectPackage = .empty(), languages: 
     return try packageWithEpisode(episode, extending: base, assets: assets, media: media)
 }
 
-private func fixtureToneWAV(frequency: Double, frames: Int = 144_000) -> Data {
-    var wav = Data()
-    func tag(_ text: String) { wav.append(contentsOf: text.utf8) }
-    func number<T: FixedWidthInteger>(_ value: T) {
-        var littleEndian = value.littleEndian
-        withUnsafeBytes(of: &littleEndian) { wav.append(contentsOf: $0) }
-    }
-    let sampleCount = frames * 2
-    tag("RIFF"); number(UInt32(sampleCount + 36)); tag("WAVE")
-    tag("fmt "); number(UInt32(16)); number(UInt16(1)); number(UInt16(1)); number(UInt32(48_000))
-    number(UInt32(96_000)); number(UInt16(2)); number(UInt16(16))
-    tag("data"); number(UInt32(sampleCount))
-    for frame in 0..<frames {
-        let value = Int16(4_000 * sin(2 * .pi * frequency * Double(frame) / 48_000))
-        number(value)
-    }
-    return wav
-}
+
