@@ -12,10 +12,6 @@ struct ProviderTranscript: Sendable {
     let stderrSummary: String?
 }
 
-struct ProviderProcessResult: Sendable {
-    let transcript: ProviderTranscript
-}
-
 struct ProviderProcess: Sendable {
     let storage: URL
     private let confirmCleanup: @Sendable (pid_t) -> Bool
@@ -27,18 +23,31 @@ struct ProviderProcess: Sendable {
 
     func run(_ operation: ProviderOperation, consent: ProviderConsent, command: ProcessCommand,
              timeout: Duration? = nil, progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in }) async
-        -> Result<ProviderProcessResult, ProviderFailure> {
+        -> Result<ProviderTranscript, ProviderFailure> {
+        await run(operation, consent: consent, command: command, timeout: timeout, progress: progress) { transcript, _ in
+            .success(transcript)
+        }
+    }
+
+    func run<Artifact: Sendable>(_ operation: ProviderOperation, consent: ProviderConsent, command: ProcessCommand,
+                                 timeout: Duration? = nil, progress: @escaping @Sendable (ProviderProgress) -> Void,
+                                 prepare: @escaping @Sendable (URL) -> ProviderFailure? = { _ in nil },
+                                 finish: @escaping @Sendable (ProviderTranscript, URL) -> Result<Artifact, ProviderFailure>) async
+        -> Result<Artifact, ProviderFailure> {
         let worker = Task.detached {
-            Result { () throws(ProviderFailure) -> ProviderProcessResult in
-                try execute(operation, consent: consent, command: command, timeout: timeout, progress: progress)
+            Result { () throws(ProviderFailure) -> Artifact in
+                try execute(operation, consent: consent, command: command, timeout: timeout, progress: progress,
+                            prepare: prepare, finish: finish)
             }
         }
         return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
     }
 
-    private func execute(_ operation: ProviderOperation, consent: ProviderConsent, command: ProcessCommand,
-                         timeout: Duration?, progress: @Sendable (ProviderProgress) -> Void)
-        throws(ProviderFailure) -> ProviderProcessResult {
+    private func execute<Artifact>(_ operation: ProviderOperation, consent: ProviderConsent, command: ProcessCommand,
+                                   timeout: Duration?, progress: @Sendable (ProviderProgress) -> Void,
+                                   prepare: (URL) -> ProviderFailure?,
+                                   finish: (ProviderTranscript, URL) -> Result<Artifact, ProviderFailure>)
+        throws(ProviderFailure) -> Artifact {
         guard !Task.isCancelled else { throw .cancelled }
         guard (operation.purpose == .still) == (operation.route.capability == .still),
               operation.route.capability == .still || operation.attachmentDigests.isEmpty,
@@ -54,6 +63,7 @@ struct ProviderProcess: Sendable {
         guard mkdir(scratch.path, 0o700) == 0 else { throw .providerUnavailable }
         var safeToRemoveScratch = true
         defer { if safeToRemoveScratch { try? FileManager.default.removeItem(at: scratch) } }
+        if let failure = prepare(scratch) { throw failure }
         let pipes = try JobPipes()
         defer { pipes.closeAll() }
         guard ExecutableIdentity.inspect(command.executable.url) == command.executable else { throw .notCleared }
@@ -81,7 +91,10 @@ struct ProviderProcess: Sendable {
         guard !Task.isCancelled else { throw .cancelled }
         let transcript = try result.get()
         guard ContinuousClock.now < deadline else { throw .timeout }
-        return ProviderProcessResult(transcript: transcript)
+        let artifact = finish(transcript, scratch)
+        guard !Task.isCancelled else { throw .cancelled }
+        guard ContinuousClock.now < deadline else { throw .timeout }
+        return try artifact.get()
     }
 }
 

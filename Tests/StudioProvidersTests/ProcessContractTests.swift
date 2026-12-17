@@ -42,9 +42,9 @@ private func operation(_ prompt: String = "Private $(false)\nTiếng Việt") ->
     let request = operation()
     let result = try await runner.run(request, consent: ProviderConsent(approving: request),
                                       command: ProcessCommand(executable: child, arguments: ["fixed"])).get()
-    #expect(result.transcript.exitStatus == 0)
-    #expect(result.transcript.stdout == Data(request.prompt.utf8))
-    #expect(result.transcript.stderrSummary == "[provider stderr omitted]")
+    #expect(result.exitStatus == 0)
+    #expect(result.stdout == Data(request.prompt.utf8))
+    #expect(result.stderrSummary == "[provider stderr omitted]")
     #expect(try FileManager.default.contentsOfDirectory(atPath: files.root.path).count == 2)
 }
 
@@ -82,8 +82,8 @@ private func operation(_ prompt: String = "Private $(false)\nTiếng Việt") ->
     let ignored = try files.script("/usr/bin/head -c 3000000 /dev/zero >&2; printf done")
     let result = try await runner.run(request, consent: ProviderConsent(approving: request),
                                       command: ProcessCommand(executable: ignored, arguments: [])).get()
-    #expect(result.transcript.stdout == Data("done".utf8))
-    #expect(result.transcript.stderrSummary == "[provider stderr omitted]")
+    #expect(result.stdout == Data("done".utf8))
+    #expect(result.stderrSummary == "[provider stderr omitted]")
 }
 
 @Test func cancellationDiscardsLateTerminalAndReapsOwnedGroupOnly() async throws {
@@ -130,7 +130,7 @@ private func operation(_ prompt: String = "Private $(false)\nTiếng Việt") ->
     let next = try files.script("printf next")
     let result = try await ProviderProcess(storage: files.root).run(request, consent: ProviderConsent(approving: request),
                      command: ProcessCommand(executable: next, arguments: [])).get()
-    #expect(result.transcript.stdout == Data("next".utf8))
+    #expect(result.stdout == Data("next".utf8))
 }
 
 @Test func deadlineRejectsLateOutputAndSpawnFailureIsNotAnAdmissionLockout() async throws {
