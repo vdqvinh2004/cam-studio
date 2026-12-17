@@ -188,13 +188,13 @@ private struct FakeInstallations {
     #expect(!FileManager.default.fileExists(atPath: marker.path))
 }
 
-@Test func openCodeVersionStaysUnsupportedWithoutVettedStdinRoute() async throws {
+@Test func openCodeStaysOffUntilGoSignInAndProfileExist() async throws {
     let files = try FakeInstallations()
     defer { files.folder.clean() }
     _ = try files.install(.opencode, version: "2.5.1")
     let route = await files.detection.discover().first { $0.route.provider == .opencode }
     #expect(route?.version == "2.5.1")
-    #expect(route?.availability == .unsupported)
-    #expect(route?.reason == .stdinUnavailable)
+    #expect(route?.availability == .notCleared)
+    #expect(route?.reason == .vendorSignInRequired)
     #expect(NativeCLIProfile.forRoute(try #require(ProviderRoute(provider: .opencode, capability: .text))) == nil)
 }

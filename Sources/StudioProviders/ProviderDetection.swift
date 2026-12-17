@@ -70,8 +70,9 @@ public struct ProviderDetection: Sendable {
             if version.compare(baseline, options: .numeric) == .orderedAscending {
                 return make(.unsupported, .unsupportedVersion, version)
             }
-            // OpenCode has no vetted stdin route or signed-in Go model on this Mac; argv prompts are not allowed.
-            if route.provider == .opencode { return make(.unsupported, .stdinUnavailable, version) }
+            // OpenCode reads a piped prompt, but detection never queries accounts and no Go sign-in is verified; keep off
+            // until a containment profile and Go sign-in exist. Argv prompts are never allowed.
+            if route.provider == .opencode { return make(.notCleared, .vendorSignInRequired, version) }
             if store?.contains(route: route, version: version, executable: binary) == true {
                 return make(.ready, .none, version)
             }

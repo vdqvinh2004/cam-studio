@@ -9,7 +9,7 @@ enum NativeCLIProfile: Equatable, Sendable {
         case (.claude, .text): .claude
         case (.codex, .text): .codex
         // Codex stills need a separate built-in-only ingress, not text proof.
-        // OpenCode stays off until a real stdin route and Go account/model are verified.
+        // OpenCode stays off until OpenCode Go sign-in and a containment profile exist (stdin prompt works).
         default: nil
         }
     }

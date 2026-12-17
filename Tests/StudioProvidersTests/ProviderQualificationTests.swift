@@ -83,7 +83,7 @@ private func codexProbe(_ payload: String = #"{"ok":true}"#, extraEvent: String 
     }
 }
 
-@Test func openCodeRouteHasNoContainmentProfileUntilStdinIsVerified() throws {
+@Test func openCodeRouteHasNoContainmentProfileUntilGoSignInIsAvailable() throws {
     let route = try #require(ProviderRoute(provider: .opencode, capability: .text))
     #expect(NativeCLIProfile.forRoute(route) == nil)
     #expect(ProviderRoute(provider: .opencode, capability: .still) == nil)
