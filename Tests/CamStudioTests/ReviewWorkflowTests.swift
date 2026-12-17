@@ -93,7 +93,7 @@ func packageWithEpisode(_ episode: Episode, extending package: ProjectPackage, a
                                                          episodeIDs: references.map(\.episodeID)),
                                        revisions: graph.revisions + [revision], episodes: graph.episodes + [record],
                                        canonRevisionIDs: graph.canonRevisionIDs, assets: graph.assets + assets),
-                          media: package.media.merging(media) { old, _ in old }, episodes: payloads)
+                          media: package.media.merging(media) { old, _ in old }, episodes: payloads, canon: package.canon)
 }
 
 func reviewFixture(in package: ProjectPackage) throws -> ProjectPackage {
@@ -104,7 +104,7 @@ func reviewFixture(in package: ProjectPackage) throws -> ProjectPackage {
     let editions = [EditionLanguage.en, .vi].map { language in
         let line = ScriptLine(id: UUID(), text: name)
         func fixtureAsset(_ kind: Asset.Kind) -> String {
-            let data = Data("\(kind)-\(language)".utf8)
+            let data = fixtureWAV(sample: (language == .en ? 1 : 2) + (kind == .mix ? 2 : 0))
             let digest = Asset.sha256(of: data)
             assets.append(Asset(digest: digest, kind: kind, format: .wav,
                                 provenance: .init(origin: .userImport, source: "Test", rights: "Original"), exportUse: .cleared))
@@ -122,4 +122,20 @@ func reviewFixture(in package: ProjectPackage) throws -> ProjectPackage {
     return try packageWithEpisode(Episode(id: UUID(), brief: .init(text: "Review the lamp", productName: name),
                                           canonRevisionID: canon, shots: shots, editions: editions),
                                   extending: package, assets: assets, media: media)
+}
+
+private func fixtureWAV(sample: UInt8) -> Data {
+    let byteCount: UInt32 = 96_000
+    var wav = Data()
+    func tag(_ text: String) { wav.append(contentsOf: text.utf8) }
+    func number<T: FixedWidthInteger>(_ value: T) {
+        var littleEndian = value.littleEndian
+        withUnsafeBytes(of: &littleEndian) { wav.append(contentsOf: $0) }
+    }
+    tag("RIFF"); number(byteCount + 36); tag("WAVE")
+    tag("fmt "); number(UInt32(16)); number(UInt16(1)); number(UInt16(1)); number(UInt32(48_000))
+    number(byteCount); number(UInt16(2)); number(UInt16(16))
+    tag("data"); number(byteCount)
+    wav.append(Data(repeating: sample, count: Int(byteCount)))
+    return wav
 }

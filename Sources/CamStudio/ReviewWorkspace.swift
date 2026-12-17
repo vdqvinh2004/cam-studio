@@ -135,7 +135,7 @@ enum ProviderPresentation: String, CaseIterable, Identifiable {
         for item in additions { media[item.asset.digest] = item.bytes }
         var episodes = package.episodes
         episodes[record.reference] = episode
-        try document.accept(ProjectPackage(graph: graph, media: media, episodes: episodes), undoManager: undoManager)
+        try document.accept(ProjectPackage(graph: graph, media: media, episodes: episodes, canon: package.canon), undoManager: undoManager)
         imported = []
     }
 

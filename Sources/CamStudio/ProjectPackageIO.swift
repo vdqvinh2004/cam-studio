@@ -7,8 +7,29 @@ struct ProjectPackage: Sendable {
     let graph: PackageGraph
     let media: [String: Data]
     var episodes: [EpisodeReference: Episode] = [:]
+    let canon: [CanonRevision]
 
-    static func empty() -> Self { Self(graph: .empty(), media: [:]) }
+    static func empty() -> Self {
+        let graph = PackageGraph.empty()
+        return Self(graph: graph, media: [:], canon: graph.canonRevisionIDs.map { CanonRevision(id: $0, facts: []) })
+    }
+
+    func validate(extending previous: Self? = nil) throws {
+        try graph.validate(extending: previous?.graph)
+        try graph.validateCanon(canon, extending: previous?.canon ?? [])
+        guard episodes.count == graph.episodes.count else { throw ProjectPackageIO.Issue.invalidLayout }
+        if let previous, !previous.episodes.allSatisfy({ episodes[$0.key] == $0.value }) {
+            throw ProjectValidationError.acceptedHistoryChanged
+        }
+        let canonByID = Dictionary(uniqueKeysWithValues: canon.map { ($0.id, $0) })
+        for record in graph.episodes {
+            guard let episode = episodes[record.reference],
+                  episode.record(revisionID: record.reference.revisionID) == record,
+                  let canon = canonByID[episode.canonRevisionID] else { throw ProjectPackageIO.Issue.invalidLayout }
+            let approved = try canon.approved(assets: graph.assets)
+            try episode.validateDraft(expectedBrief: episode.brief, approvedFacts: approved.productFacts, assets: graph.assets)
+        }
+    }
 
     func selecting(head: UUID, token: UUID? = nil) throws -> Self {
         guard let revision = graph.revisions.first(where: { $0.id == head }) else {
@@ -17,7 +38,7 @@ struct ProjectPackage: Sendable {
         let project = Project(id: graph.project.id, headRevisionID: head, saveToken: token ?? graph.project.saveToken,
                               episodeIDs: revision.snapshot.episodes.map(\.episodeID))
         return Self(graph: PackageGraph(project: project, revisions: graph.revisions, episodes: graph.episodes,
-                                       canonRevisionIDs: graph.canonRevisionIDs, assets: graph.assets), media: media, episodes: episodes)
+                                       canonRevisionIDs: graph.canonRevisionIDs, assets: graph.assets), media: media, episodes: episodes, canon: canon)
     }
 }
 
@@ -72,21 +93,20 @@ enum ProjectPackageIO {
                 throw ProjectValidationError.unsupportedFormat(project.formatVersion)
             }
             let assets = try decode([Asset].self, "assets/manifest.json")
-            var canon: [UUID] = [], episodes: [EpisodeReference: Episode] = [:], revisions: [Revision] = []
+            var canon: [CanonRevision] = [], episodes: [EpisodeReference: Episode] = [:], revisions: [Revision] = []
             var consumed: Set<String> = ["manifest.json", "assets/manifest.json"]
             for path in files.keys {
                 let parts = path.split(separator: "/").map(String.init)
                 switch parts[0] {
                 case "canon":
-                    let file = try decode(CanonFile.self, path)
-                    guard path == canonPath(file.id), file.facts.isEmpty else { throw Issue.invalidLayout }
-                    canon.append(file.id)
+                    let file = try decode(CanonRevision.self, path)
+                    guard path == canonPath(file.id) else { throw Issue.invalidLayout }
+                    canon.append(file)
                 case "episodes":
                     let episode = try decode(Episode.self, path)
                     guard let revisionID = UUID(uuidString: String(parts[2].dropLast(5))) else { throw Issue.invalidLayout }
                     let ref = EpisodeReference(episodeID: episode.id, revisionID: revisionID)
                     guard path == episodePath(ref) else { throw Issue.invalidLayout }
-                    try episode.validateDraft(expectedBrief: episode.brief, assets: assets)
                     episodes[ref] = episode
                 case "revisions":
                     let revision = try decode(Revision.self, path)
@@ -98,8 +118,8 @@ enum ProjectPackageIO {
             }
             let graph = PackageGraph(project: project, revisions: revisions.sorted { $0.id < $1.id },
                                      episodes: episodes.map { $0.value.record(revisionID: $0.key.revisionID) },
-                                     canonRevisionIDs: canon, assets: assets)
-            try graph.validate()
+                                     canonRevisionIDs: canon.map(\.id), assets: assets)
+            try ProjectPackage(graph: graph, media: [:], episodes: episodes, canon: canon).validate()
             var media: [String: Data] = [:]
             for asset in assets {
                 let path = try asset.relativePath()
@@ -109,7 +129,7 @@ enum ProjectPackageIO {
                 consumed.insert(path)
             }
             guard consumed.count == files.count else { throw Issue.invalidLayout }
-            return ProjectPackage(graph: graph, media: media, episodes: episodes)
+            return ProjectPackage(graph: graph, media: media, episodes: episodes, canon: canon)
         }
     }
 
@@ -118,7 +138,7 @@ enum ProjectPackageIO {
         let target = destination.standardizedFileURL
         let base = original?.standardizedFileURL
         let manager = FileManager.default
-        try package.graph.validate()
+        try package.validate()
         let next = try package.selecting(head: package.graph.project.headRevisionID, token: publicationToken)
         let staging = target.deletingLastPathComponent().appending(path: ".camstudio-\(UUID().uuidString).tmp")
         try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -130,10 +150,7 @@ enum ProjectPackageIO {
         if let token, let base {
             let disk = try readCoordinated(from: base)
             guard disk.graph.project.saveToken == token else { throw Issue.saveConflict }
-            try next.graph.validate(extending: disk.graph)
-            guard disk.episodes.allSatisfy({ next.episodes[$0.key] == $0.value }) else {
-                throw ProjectValidationError.acceptedHistoryChanged
-            }
+            try next.validate(extending: disk)
         } else if token != nil {
             throw Issue.saveConflict
         }
@@ -150,9 +167,6 @@ enum ProjectPackageIO {
         return next
     }
 
-    // shortcut: only the empty canon is admitted until the typed canon workflow lands in T036.
-    private struct CanonFile: Codable { let id: UUID; let facts: [String] }
-
     private static func write(_ snapshot: ProjectPackage, to root: URL) throws {
         let manager = FileManager.default
         let encoder = JSONEncoder()
@@ -167,18 +181,14 @@ enum ProjectPackageIO {
         let graph = snapshot.graph
         try put("manifest.json", encoder.encode(graph.project))
         try put("assets/manifest.json", encoder.encode(graph.assets))
-        for id in graph.canonRevisionIDs {
-            try put(canonPath(id), encoder.encode(CanonFile(id: id, facts: [])))
+        for canon in snapshot.canon {
+            try put(canonPath(canon.id), encoder.encode(canon))
         }
         for revision in graph.revisions {
             try put(revisionPath(revision.id), encoder.encode(revision))
         }
-        guard snapshot.episodes.count == graph.episodes.count else { throw Issue.invalidLayout }
-        for record in graph.episodes {
-            guard let episode = snapshot.episodes[record.reference],
-                  episode.record(revisionID: record.reference.revisionID) == record else { throw Issue.invalidLayout }
-            try episode.validateDraft(expectedBrief: episode.brief, assets: graph.assets)
-            try put(episodePath(record.reference), encoder.encode(episode))
+        for (reference, episode) in snapshot.episodes {
+            try put(episodePath(reference), encoder.encode(episode))
         }
         guard snapshot.media.count == graph.assets.count else { throw Issue.invalidLayout }
         for asset in graph.assets {
@@ -302,7 +312,7 @@ enum ProjectPackageIO {
     }
 
     private static func entries(in fd: Int32, _ body: (String) throws -> Void) throws {
-        let streamFD = dup(fd)
+        let streamFD = fcntl(fd, F_DUPFD_CLOEXEC, 0)
         guard streamFD >= 0 else { throw posixError() }
         guard let stream = fdopendir(streamFD) else { close(streamFD); throw posixError() }
         defer { closedir(stream) }

@@ -63,10 +63,7 @@ import UniformTypeIdentifiers
     }
 
     @MainActor func accept(_ candidate: ProjectPackage, undoManager: UndoManager) throws {
-        try candidate.graph.validate(extending: package.graph)
-        guard package.episodes.allSatisfy({ candidate.episodes[$0.key] == $0.value }) else {
-            throw ProjectValidationError.acceptedHistoryChanged
-        }
+        try candidate.validate(extending: package)
         let head = candidate.graph.project.headRevisionID
         guard candidate.graph.revisions.first(where: { $0.id == head })?.parentID == package.graph.project.headRevisionID,
               !package.graph.revisions.contains(where: { $0.id == head }) else { throw ProjectPackageIO.Issue.saveConflict }

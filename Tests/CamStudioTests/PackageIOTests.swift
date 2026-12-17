@@ -86,6 +86,24 @@ import Testing
         }
     }
 
+    @Test(arguments: [1, 5])
+    func mediaAndTotalByteLimitsPrecedeDecode(fileCount: Int) throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Review.camstudio")
+            _ = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            let leaves = url.appending(path: "assets/sha256/00")
+            try FileManager.default.createDirectory(at: leaves, withIntermediateDirectories: true)
+            for i in 0..<fileCount {
+                let path = leaves.appending(path: String(repeating: "0", count: 63) + "\(i).png")
+                try Data().write(to: path)
+                let handle = try FileHandle(forWritingTo: path)
+                defer { try? handle.close() }
+                try handle.truncate(atOffset: 256 * 1024 * 1024 + (fileCount == 1 ? 1 : 0))
+            }
+            #expect(throws: ProjectPackageIO.Issue.boundsExceeded) { try ProjectPackageIO.read(from: url) }
+        }
+    }
+
     @Test func refusesTooManyRecognizableFilesBeforeDecodingThem() throws {
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Review.camstudio")
@@ -102,7 +120,8 @@ import Testing
             let url = directory.appending(path: "Photo.camstudio")
             let bytes = try #require(Data(base64Encoded:
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jOVsAAAAASUVORK5CYII="))
-            let empty = ProjectPackage.empty().graph
+            let emptyPackage = ProjectPackage.empty()
+            let empty = emptyPackage.graph
             let asset = Asset(digest: Asset.sha256(of: bytes), kind: .photo, format: .png,
                               provenance: .init(origin: .userImport, source: "Fixture", rights: "Original"), exportUse: .cleared)
             let revision = Revision(id: empty.project.headRevisionID, parentID: nil,
@@ -110,7 +129,7 @@ import Testing
                                                     assetDigests: [asset.digest]))
             let package = ProjectPackage(graph: .init(project: empty.project, revisions: [revision], episodes: [],
                                                       canonRevisionIDs: empty.canonRevisionIDs, assets: [asset]),
-                                         media: [asset.digest: bytes])
+                                         media: [asset.digest: bytes], canon: emptyPackage.canon)
             _ = try ProjectPackageIO.save(package, to: url, expecting: nil)
             #expect(try ProjectPackageIO.read(from: url).media[asset.digest] == bytes)
             try Data(repeating: 0, count: bytes.count).write(to: url.appending(path: asset.relativePath()))
@@ -152,6 +171,26 @@ import Testing
         }
     }
 
+    @Test func nativeWriterChecksOriginalBeforeWritingToAnEmptyReplacementDirectory() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = root.appending(path: "Original.camstudio")
+        let replacement = root.appending(path: "Replacement.camstudio")
+        try FileManager.default.createDirectory(at: replacement, withIntermediateDirectories: false)
+        let initial = try ProjectPackageIO.save(.empty(), to: original, expecting: nil)
+        let token = initial.graph.project.saveToken
+        let progress = ProgressManager(totalCount: 2)
+        let reader = StudioDocument.Reader()
+        let previous = try await reader.read(from: original, progress: progress.subprogress(assigningCount: 1))
+        let snapshot = StudioDocument.Snapshot(package: try appendingRevision(to: initial), publicationToken: UUID(),
+                                               openedToken: token, documentURL: original)
+        try await StudioDocument.Writer().write(snapshot: snapshot, to: replacement, previous: previous,
+                                                progress: progress.subprogress(assigningCount: 1))
+        #expect(try ProjectPackageIO.read(from: replacement).graph.project.saveToken == snapshot.publicationToken)
+        #expect(try ProjectPackageIO.read(from: original).graph.project.saveToken == token)
+    }
+
     @MainActor @Test func undoAndRedoRegisterNativeChangesWithoutDeletingHistory() async throws {
         let document = StudioDocument()
         let undo = UndoManager()
@@ -189,5 +228,5 @@ func appendingRevision(to package: ProjectPackage) throws -> ProjectPackage {
         project: Project(id: graph.project.id, headRevisionID: revision.id, episodeIDs: graph.project.episodeIDs),
         revisions: graph.revisions + [revision], episodes: graph.episodes,
         canonRevisionIDs: graph.canonRevisionIDs, assets: graph.assets
-    ), media: package.media)
+    ), media: package.media, episodes: package.episodes, canon: package.canon)
 }
