@@ -211,12 +211,19 @@ public struct PackageGraph: Sendable {
         try assets.forEach { try $0.validate() }
 
         let order = try ancestry(in: revisionsByID)
+        var canonAncestry: [UUID: [Range<Int>]] = [:]
+        for revision in revisions {
+            if let interval = order[revision.id] { canonAncestry[revision.snapshot.canonRevisionID, default: []].append(interval) }
+        }
         for episode in episodes {
             guard let origin = revisionsByID[episode.reference.revisionID],
+                  let position = order[origin.id]?.lowerBound,
                   origin.snapshot.episodes.contains(episode.reference) else {
                 throw ProjectValidationError.missingEpisode
             }
-            guard canon.contains(episode.canonRevisionID) else { throw ProjectValidationError.missingCanon }
+            guard canon.contains(episode.canonRevisionID),
+                  canonAncestry[episode.canonRevisionID]?.contains(where: { $0.contains(position) }) == true
+            else { throw ProjectValidationError.missingCanon }
             guard episode.assetDigests.allSatisfy({ assetsByDigest[$0] != nil }) else {
                 throw ProjectValidationError.missingAsset
             }
