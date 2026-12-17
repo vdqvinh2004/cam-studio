@@ -126,6 +126,53 @@ import Testing
     #expect(throws: MusicPack.Issue.missing) { try MusicPack.installed(in: root) }
 }
 
+@Test func voicePackVerificationDrainLeavesExistingStemsAlone() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    let staged = root.appending(path: "staged", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let stem = root.appending(path: "accepted.wav")
+    let stemBytes = fixtureWAV(frames: 48)
+    try stemBytes.write(to: stem)
+    let good = Data("verified test-only voice payload".utf8)
+    let license = Data("synthetic test rights".utf8)
+    try license.write(to: staged.appending(path: "LICENSE"))
+    let spec = VoicePack.Offer(revision: "fixture-v1", presets: ["synthetic"], files: [
+        .init(path: "LICENSE", source: URL(string: "https://example.invalid/license")!,
+              bytes: license.count, sha256: Asset.sha256(of: license)),
+        .init(path: "voice/data.bin", source: URL(string: "https://example.invalid/data.bin")!,
+              bytes: good.count, sha256: Asset.sha256(of: good))
+    ])
+    let file = staged.appending(path: "voice/data.bin")
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: false)
+    try Data(repeating: 0, count: good.count).write(to: file)
+    let bad = VoicePack.Approval(offer: spec, folder: root)
+    await #expect(throws: VoicePack.Issue.unverifiedPack) { try await bad.activate(stagedDirectory: staged) }
+    await #expect(throws: VoicePack.Issue.consentConsumed) { try await bad.activate(stagedDirectory: staged) }
+    try good.write(to: file)
+    let cancelled = VoicePack.Approval(offer: spec, folder: root)
+    let job = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try await cancelled.activate(stagedDirectory: staged)
+    }
+    await #expect(throws: CancellationError.self) { try await job.value }
+    #expect(!FileManager.default.fileExists(atPath: root.appending(path: spec.revision).path))
+    #expect(try Data(contentsOf: stem) == stemBytes)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() == ["accepted.wav", "staged"])
+    _ = try await VoicePack.Approval(offer: spec, folder: root).activate(stagedDirectory: staged)
+    #expect(try Data(contentsOf: root.appending(path: "fixture-v1/voice/data.bin")) == good)
+    await #expect(throws: VoicePack.Issue.alreadyInstalled) {
+        try await VoicePack.Approval(offer: spec, folder: root).activate(stagedDirectory: staged)
+    }
+}
+
+@Test func unqualifiedPresetRemainsDisabled() throws {
+    #expect(VoicePack.offer.totalBytes > 500_000_000)
+    #expect(throws: VoicePack.Issue.runtimeUnqualified) {
+        try VoicePack.approveInstall(in: URL(filePath: "/unused"))
+    }
+}
+
 func fixtureAudio(kind: Asset.Kind, frames: Int, use: Asset.ExportUse = .cleared,
                   signal: (Int) -> Int16 = { fixtureTone($0, frequency: 700) }) throws -> MediaAdmission.Admitted {
     try withMediaFixture(fixtureWAV(frames: frames, signal: signal), name: "synthetic.wav") {
