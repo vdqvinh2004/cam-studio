@@ -1,0 +1,26 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "CamStudio",
+    platforms: [.macOS("27.0")],
+    products: [.executable(name: "CamStudio", targets: ["CamStudio"])],
+    dependencies: [.package(url: "https://github.com/vdqvinh2004/cam-kit.git", exact: "0.9.0")],
+    targets: [
+        .target(name: "StudioCore"),
+        .target(name: "StudioProviders", dependencies: ["StudioCore"]),
+        .target(name: "StudioLoudness"),
+        .target(name: "StudioMedia", dependencies: ["StudioCore", "StudioLoudness"], exclude: ["VoiceRuntime"]),
+        .executableTarget(
+            name: "CamStudio",
+            dependencies: ["StudioCore", "StudioProviders", "StudioMedia", .product(name: "CamKit", package: "cam-kit")],
+            exclude: ["Info.plist", "Resources/AppIcon.icon"]
+        ),
+        .testTarget(name: "StudioCoreTests", dependencies: ["StudioCore"]),
+        .testTarget(name: "StudioProvidersTests", dependencies: ["StudioProviders"], exclude: ["Evidence"]),
+        .testTarget(name: "StudioLoudnessTests", dependencies: ["StudioLoudness"]),
+        .testTarget(name: "StudioMediaTests", dependencies: ["StudioMedia"], exclude: ["Evidence"]),
+        .testTarget(name: "CamStudioTests", dependencies: ["CamStudio"], exclude: ["Evidence"]),
+    ],
+    swiftLanguageModes: [.v6]
+)

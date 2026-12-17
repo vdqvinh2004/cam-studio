@@ -1,8 +1,8 @@
 # Validation Quickstart: CamStudio Foundation
 
-This is the run guide for the future implementation. No app or QA evidence exists at the spec stage.
-Use a clean dedicated Mac profile for GUI QA; do not point update tests at any installed copy or
-invoke a real vendor CLI during offline testing.
+The foundation can stage a build-only app scaffold. The GUI and workflow checks below apply once
+those features land. Use a clean dedicated Mac profile for GUI QA; do not point update tests at any
+installed copy or invoke a real vendor CLI during offline testing.
 
 ## Prerequisites and commands
 
@@ -23,9 +23,17 @@ sh scripts/build-app.sh
 sh scripts/measure-fixture.sh
 ```
 
-Inspect `Package.resolved` for exact `0.9.0`; build logs must show the pinned source and bundle
-checks, with `CamAppKind=document` in Info.plist. `scripts/build-app.sh` stages `.build/app/CamStudio.app`; measurement uses the controlled
-fixture, not network providers. For a local release candidate use `sh scripts/release.sh --verify-only`
+Inspect `Package.resolved` for CamKit `0.9.0` at `8a0171a613592d620168f78306862c924540cf8a`.
+`scripts/build-app.sh` checks the candidate bundle before staging it as `.build/app/CamStudio.app`.
+To repeat the pinned checks from the repository root:
+
+```sh
+sh .build/checkouts/cam-kit/scripts/check-source.sh Sources
+sh .build/checkouts/cam-kit/scripts/check-app.sh .build/app/CamStudio.app
+```
+
+Expect `CamAppKind=document` in Info.plist and the current SDK stamp in the arm64 executable.
+Measurement uses the controlled fixture, not network providers. For a local release candidate use `sh scripts/release.sh --verify-only`
 to sign/repack/check a staged archive without publishing. The signer and identity must match the
 release qualification context; an ad-hoc QA bundle does not prove self-update trust.
 

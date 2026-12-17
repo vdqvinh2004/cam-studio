@@ -1,9 +1,15 @@
 .DS_Store
+Thumbs.db
+*.tmp
+*.swp
+.vscode/
+.idea/
 .build/
 build/
 dist/
 DerivedData/
-.swiftpm/
+*.swiftpm/
+Packages/
 xcuserdata/
 *.xcuserstate
 .pi/

@@ -1,0 +1,14 @@
+{
+  "fill-specializations" : [
+    { "value" : { "linear-gradient" : [ "extended-srgb:1.00000,0.97255,0.92549,1.00000", "extended-srgb:0.99216,0.91373,0.80000,1.00000" ] } },
+    { "appearance" : "dark", "value" : { "linear-gradient" : [ "extended-srgb:0.17647,0.23922,0.50196,1.00000", "extended-srgb:0.04314,0.06275,0.16078,1.00000" ] } }
+  ],
+  "groups" : [ {
+    "layers" : [
+      { "name" : "Orange clapperboard", "image-name" : "orange.svg", "glass" : false },
+      { "name" : "Stars", "image-name" : "stars.svg", "glass" : false,
+        "hidden-specializations" : [ { "value" : true }, { "appearance" : "dark", "value" : false } ] }
+    ]
+  } ],
+  "supported-platforms" : { "squares" : [ "macOS" ] }
+}

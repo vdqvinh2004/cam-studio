@@ -35,9 +35,9 @@ one worker and run those tasks serially for that worker.
 before certifying build checks. Do not substitute an older version or fork. T002/T003 may be prepared
 before dependency resolution, but the setup checkpoint waits for all three tasks.
 
-- [ ] T001 Create Swift 6 arm64/macOS 27 targets and test targets in `Package.swift`; verify the released CamKit document app tag, pin exact `0.9.0`, resolve and commit `Package.resolved`; explicitly exclude helper/evidence paths from compilation (constitution I, Platform and Release).
-- [ ] T002 Prepare document identity/type, current SDK stamp and pinned source/bundle checks in `Sources/CamStudio/Info.plist` and `scripts/build-app.sh`; stage `.build/app/CamStudio.app` and record the exact 0.9.0 checker invocation (FR-001, FR-013).
-- [ ] T003 Create app-owned icon source and generation script using CamKit orange document-app convention in `Sources/CamStudio/Resources/AppIcon.icon` and `scripts/make-app-icon.swift` (constitution I, Platform and Release).
+- [X] T001 Create Swift 6 arm64/macOS 27 targets and test targets in `Package.swift`; verify the released CamKit document app tag, pin exact `0.9.0`, resolve and commit `Package.resolved`; explicitly exclude helper/evidence paths from compilation (constitution I, Platform and Release).
+- [X] T002 Prepare document identity/type, current SDK stamp and pinned source/bundle checks in `Sources/CamStudio/Info.plist` and `scripts/build-app.sh`; stage `.build/app/CamStudio.app` and record the exact 0.9.0 checker invocation (FR-001, FR-013).
+- [X] T003 Create app-owned icon source and generation script using CamKit orange document-app convention in `Sources/CamStudio/Resources/AppIcon.icon` and `scripts/make-app-icon.swift` (constitution I, Platform and Release).
 
 ## Phase 2: Foundational (Blocking Prerequisites)
 
@@ -45,11 +45,11 @@ before dependency resolution, but the setup checkpoint waits for all three tasks
 owns subprocess trust, Media owns media admission, App owns package IO. Tests T004–T007 can start
 together; T008 lands first, then T009–T011 can run together. Use temporary synthetic data only.
 
-- [ ] T004 [P] Add schema, package graph, revision and unsafe-media value tests in `Tests/StudioCoreTests/ProjectModelTests.swift` (FR-007, FR-015).
+- [X] T004 [P] Add schema, package graph, revision and unsafe-media value tests in `Tests/StudioCoreTests/ProjectModelTests.swift` (FR-007, FR-015).
 - [ ] T005 [P] Add fake child cases for stdin, denied spawn, bounds, redaction, terminal/late return, cancellation, owned cleanup and blocked relaunch on uncertain ownership in `Tests/StudioProvidersTests/ProcessContractTests.swift` (FR-011, FR-012, SC-005).
 - [ ] T006 [P] Add import-boundary tests for decodes, misleading extensions, orientation, rights, file size and stable hashes in `Tests/StudioMediaTests/MediaAdmissionTests.swift` (FR-003, FR-004, FR-007).
 - [ ] T007 [P] Add malformed/newer package, path and wrapper limits, stale writer (including same-head undo/redo), interrupted save, move/reopen and undo/autosave fixture tests in `Tests/CamStudioTests/PackageIOTests.swift` (FR-001, FR-007, FR-015, SC-004).
-- [ ] T008 Implement shared values, package graph validation and immutable accepted revisions in `Sources/StudioCore/ProjectModel.swift` and `Sources/StudioCore/PlanModel.swift` (FR-002, FR-007, FR-015). Implement `Project.formatVersion`, `Project.id`, `Project.headRevisionID`, `Project.saveToken`, `Project.episodeIDs`, `Revision.id`, `Revision.parentID`, `Revision.snapshot`, `Asset.digest`, `Asset.kind`, `Asset.provenance` and `Asset.exportUse` as defined in [data-model.md](data-model.md).
+- [X] T008 Implement shared values, package graph validation and immutable accepted revisions in `Sources/StudioCore/ProjectModel.swift` and `Sources/StudioCore/PlanModel.swift` (FR-002, FR-007, FR-015). Implement `Project.formatVersion`, `Project.id`, `Project.headRevisionID`, `Project.saveToken`, `Project.episodeIDs`, `Revision.id`, `Revision.parentID`, `Revision.snapshot`, `Asset.digest`, `Asset.kind`, `Asset.provenance` and `Asset.exportUse` as defined in [data-model.md](data-model.md).
 - [ ] T009 [P] Implement provider interfaces, consent gate and bounded owned child runner (stdin, fixed argv, fresh scratch, env/tool policy, concurrent drains, timeout/cancel) and persisted conservative live admission in `Sources/StudioProviders/ProviderRoute.swift` and `Sources/StudioProviders/ProviderProcess.swift`; enforce [data-model.md](data-model.md)'s `Attempt.consent`, `ProviderRoute.identity` and `ProviderRoute.availability` (FR-010–012, SC-005).
 - [ ] T010 [P] Implement admitted media import with byte/decode bounds, actual hashes and rights handling in `Sources/StudioMedia/MediaAdmission.swift`, applying [data-model.md](data-model.md)'s `Asset.digest`, `Asset.kind`, `Asset.provenance` and `Asset.exportUse` (FR-003, FR-004, FR-007).
 - [ ] T011 [P] Implement coordinated package read/snapshot/save with optimistic disk-base check, validated layout and bounded traversal in `Sources/CamStudio/StudioDocument.swift` and `Sources/CamStudio/ProjectPackageIO.swift` (FR-001, FR-007, FR-015, SC-004). Enforce [data-model.md](data-model.md)'s `Project.formatVersion`, `Project.headRevisionID`, `Project.saveToken` and `Revision.snapshot` across load and save.
