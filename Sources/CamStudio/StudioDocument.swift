@@ -13,7 +13,9 @@ import UniformTypeIdentifiers
         let documentURL: URL?
     }
 
-    @MainActor private(set) var package = ProjectPackage.empty()
+    @MainActor private(set) var package: ProjectPackage
+    @MainActor private(set) var editEpoch = UUID()
+    @MainActor private var selectedEpisodeID: UUID?
     @MainActor private var openedToken: UUID?
     @MainActor let configuration: URLDocumentConfiguration?
 
@@ -22,11 +24,20 @@ import UniformTypeIdentifiers
     }
 
     @MainActor var activeEpisode: Episode? {
-        head?.snapshot.episodes.first.flatMap { package.episodes[$0] }
+        guard let refs = head?.snapshot.episodes,
+              let ref = refs.first(where: { $0.episodeID == selectedEpisodeID }) ?? refs.last else { return nil }
+        return package.episodes[ref]
     }
 
-    @MainActor init(configuration: URLDocumentConfiguration? = nil) {
+    @MainActor func selectEpisode(_ id: UUID) {
+        guard activeEpisode?.id != id, package.graph.project.episodeIDs.contains(id) else { return }
+        selectedEpisodeID = id
+        editEpoch = UUID()
+    }
+
+    @MainActor init(configuration: URLDocumentConfiguration? = nil, package: ProjectPackage = .empty()) {
         self.configuration = configuration
+        self.package = package
     }
 
     struct Reader: DocumentReader {
@@ -70,6 +81,8 @@ import UniformTypeIdentifiers
     @MainActor func apply(snapshot: sending Snapshot, previous: sending Snapshot?) async throws {
         package = snapshot.package
         openedToken = snapshot.publicationToken
+        selectedEpisodeID = nil
+        editEpoch = UUID()
     }
 
     @MainActor func snapshot(contentType: UTType) async throws -> sending Snapshot {
@@ -97,5 +110,7 @@ import UniformTypeIdentifiers
             }
         }
         package = next
+        if let id = selectedEpisodeID, !next.graph.project.episodeIDs.contains(id) { selectedEpisodeID = nil }
+        editEpoch = UUID()
     }
 }

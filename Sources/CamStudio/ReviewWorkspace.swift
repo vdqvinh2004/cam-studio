@@ -39,6 +39,13 @@ enum ProviderPresentation: String, CaseIterable, Identifiable {
         prompt = document.activeEpisode?.brief.text ?? ""
     }
 
+    func resetPhotoSelection() {
+        cancelPhotoImport()
+        imported = []
+        pendingPhotos = []
+        photoIssue = nil
+    }
+
     func stagePhotoSelection(_ urls: [URL]) { pendingPhotos = urls }
 
     func takeClearedPhotoSelection(confirmed: Bool) -> [URL] {
@@ -117,14 +124,17 @@ enum ProviderPresentation: String, CaseIterable, Identifiable {
                               canonRevisionID: existing?.canonRevisionID ?? base.snapshot.canonRevisionID)
         let additions = imported.filter { package.media[$0.asset.digest] == nil }
         let assets = package.graph.assets + additions.map(\.asset)
-        do { try episode.validateDraft(expectedBrief: brief, assets: assets) }
+        let canon = try SeriesStore.pinnedCanon(in: document, for: episode)
+        if let name = canon?.productName, !name.utf8.elementsEqual(brief.productName.utf8) { throw Issue.invalidBrief }
+        do { try episode.validateDraft(expectedBrief: brief, approvedFacts: canon?.productFacts ?? [], assets: assets) }
         catch { throw Issue.invalidBrief }
         let selectedDigests = Set(base.snapshot.assetDigests + imported.map(\.asset.digest)).sorted()
         guard existing?.brief != brief || selectedDigests != base.snapshot.assetDigests else { return }
         let accepted = UUID()
         let record = episode.record(revisionID: accepted)
         var refs = base.snapshot.episodes
-        if refs.isEmpty { refs = [record.reference] } else { refs[0] = record.reference }
+        if let index = refs.firstIndex(where: { $0.episodeID == episode.id }) { refs[index] = record.reference }
+        else { refs.append(record.reference) }
         let revision = Revision(id: accepted, parentID: base.id,
                                 snapshot: .init(episodes: refs, canonRevisionID: base.snapshot.canonRevisionID,
                                                 assetDigests: selectedDigests))

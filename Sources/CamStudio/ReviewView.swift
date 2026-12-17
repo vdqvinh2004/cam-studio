@@ -15,13 +15,19 @@ struct ReviewView: View {
 
     var body: some View {
         Form {
+            if document.package.graph.project.episodeIDs.count > 1 { episodePicker }
             briefSection
             visualsSection
             cutSection
+            if cut != nil { SeriesView(document: document) }
         }
         .formStyle(.grouped)
         .frame(minWidth: 500, minHeight: 480)
         .onChange(of: document.head?.id, initial: true) { workspace.loadBrief(from: document) }
+        .onChange(of: cut?.id) {
+            workspace.resetPhotoSelection()
+            workspace.loadBrief(from: document)
+        }
         .onDisappear(perform: workspace.cancelPhotoImport)
         .fileImporter(isPresented: $choosingPhotos, allowedContentTypes: [.png, .jpeg], allowsMultipleSelection: true) { result in
             switch result {
@@ -41,11 +47,22 @@ struct ReviewView: View {
         .focusedSceneValue(\.reviewContext, ReviewCommandContext(document: document, workspace: workspace))
     }
 
+    private var episodePicker: some View {
+        let ids = document.package.graph.project.episodeIDs
+        return Picker(studioText("Episode"), selection: Binding(get: { cut?.id }, set: { id in
+            if let id { document.selectEpisode(id) }
+        })) {
+            ForEach(ids, id: \.self) { id in
+                Text(studioText(id == ids.first ? "Episode one" : "Episode two")).tag(Optional(id))
+            }
+        }
+    }
+
     private var briefSection: some View {
         @Bindable var workspace = workspace
         return Section(studioText("Product brief")) {
             TextField(studioText("Product name"), text: $workspace.productName)
-                .disabled(hasCut)
+                .disabled(hasCut || cut.flatMap { try? SeriesStore.pinnedCanon(in: document, for: $0)?.productName } != nil)
             TextField(studioText("What should the review cover?"), text: $workspace.prompt, axis: .vertical)
                 .lineLimit(3...7)
                 .disabled(hasCut)

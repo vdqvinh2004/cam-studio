@@ -3,7 +3,7 @@ import StudioCore
 import Testing
 @testable import CamStudio
 
-@Suite struct SeriesWorkflowTests {
+@Suite @MainActor struct SeriesWorkflowTests {
     @Test func movedPackageReusesApprovedCanonAndKeepsEpisodeOneBytesAfterRejectingConflict() throws {
         try withPackageDirectory { directory in
             let fixture = try reviewFixture(in: .empty())
@@ -15,24 +15,27 @@ import Testing
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jOVsAAAAASUVORK5CYII="))
             let photo = Asset(digest: Asset.sha256(of: photoBytes), kind: .photo, format: .png,
                               provenance: .init(origin: .userImport, source: "Original test photo", rights: "Original"), exportUse: .cleared)
-            let base = CanonRevision(id: rootCanon, facts: [])
+            let base = try #require(fixture.canon.first { $0.id == rootCanon })
             let values: [CanonValue] = [.productIdentity(name: first.brief.productName), .visualReference(assetDigest: photo.digest),
                                         .palette(.warm), .narrator(language: .en, voice: firstVoice)]
             let assets = fixture.graph.assets + [photo]
-            let canon = try base.approving(.init(baseRevisionID: base.id, facts: values.map { draft($0) }), assets: assets)
-            let approvedHead = Revision(id: UUID(), parentID: fixture.graph.project.headRevisionID,
-                                        snapshot: .init(episodes: [firstRef], canonRevisionID: canon.id, assetDigests: [photo.digest]))
-            let graph = PackageGraph(project: .init(id: fixture.graph.project.id, headRevisionID: approvedHead.id,
-                                                    episodeIDs: [first.id]), revisions: fixture.graph.revisions + [approvedHead],
-                                     episodes: fixture.graph.episodes, canonRevisionIDs: [rootCanon, canon.id], assets: assets)
+            let graph = PackageGraph(project: fixture.graph.project, revisions: fixture.graph.revisions,
+                                     episodes: fixture.graph.episodes, canonRevisionIDs: fixture.graph.canonRevisionIDs, assets: assets)
             let package = ProjectPackage(graph: graph, media: fixture.media.merging([photo.digest: photoBytes]) { _, new in new },
-                                         episodes: fixture.episodes, canon: [base, canon])
+                                         episodes: fixture.episodes, canon: fixture.canon)
+            let document = StudioDocument(package: package)
+            let proposed = CanonProposal(baseRevisionID: base.id, facts: values.map { draft($0) })
+            let review = try SeriesStore.review(proposed, in: document)
+            #expect(document.package.canon == fixture.canon)
+            try SeriesStore.approve(review, confirming: [], in: document, undoManager: UndoManager())
+            let canon = try #require(SeriesStore.currentCanon(in: document))
             let start = directory.appending(path: "Episode One.camstudio")
             let moved = directory.appending(path: "Moved.camstudio")
-            _ = try ProjectPackageIO.save(package, to: start, expecting: nil)
+            _ = try ProjectPackageIO.save(document.package, to: start, expecting: nil)
             try FileManager.default.moveItem(at: start, to: moved)
             let reopened = try ProjectPackageIO.read(from: moved)
-            let persistedCanon = try #require(reopened.canon.first { $0.id == canon.id })
+            let movedDocument = StudioDocument(package: reopened)
+            let persistedCanon = try #require(SeriesStore.currentCanon(in: movedDocument))
             let approved = try persistedCanon.approved(assets: reopened.graph.assets)
             #expect(approved.productName == first.brief.productName)
             #expect(approved.visualReferences == [photo.digest])
@@ -40,21 +43,22 @@ import Testing
             #expect(approved.narrators[.en] == firstVoice)
 
             let second = try nextEpisode(approved: approved, canonID: persistedCanon.id, first: first)
-            let nextGraph = try persistedCanon.continuing(with: second, in: reopened.graph)
-            let secondRef = try #require(nextGraph.episodes.first { $0.reference.episodeID == second.id }?.reference)
-            var payloads = reopened.episodes
-            payloads[secondRef] = second
-            let twoEpisodes = ProjectPackage(graph: nextGraph, media: reopened.media, episodes: payloads, canon: reopened.canon)
+            try SeriesStore.startEpisodeTwo(second, in: movedDocument, undoManager: UndoManager())
+            #expect(movedDocument.activeEpisode?.id == second.id)
+            let secondRef = try #require(movedDocument.head?.snapshot.episodes.last)
             let oldEpisodeURL = moved.appending(path: "episodes/\(first.id.uuidString.lowercased())/\(firstRef.revisionID.uuidString.lowercased()).json")
             let canonURL = moved.appending(path: "canon/\(canon.id.uuidString.lowercased()).json")
             let oldEpisodeBytes = try Data(contentsOf: oldEpisodeURL)
             let oldCanonBytes = try Data(contentsOf: canonURL)
-            let saved = try ProjectPackageIO.save(twoEpisodes, to: moved, expecting: reopened.graph.project.saveToken)
+            let saved = try ProjectPackageIO.save(movedDocument.package, to: moved, expecting: reopened.graph.project.saveToken)
 
             let contrary = CanonProposal(baseRevisionID: canon.id, facts: [draft(.palette(.cool))])
-            let conflicts = try persistedCanon.review(contrary, assets: assets)
-            #expect(conflicts.count == 1)
-            #expect(throws: CanonError.unconfirmedConflicts) { try persistedCanon.approving(contrary, assets: assets) }
+            let conflictReview = try SeriesStore.review(contrary, in: movedDocument)
+            #expect(conflictReview.conflicts.count == 1)
+            #expect(throws: CanonError.unconfirmedConflicts) {
+                try SeriesStore.approve(conflictReview, confirming: [], in: movedDocument, undoManager: UndoManager())
+            }
+            #expect(SeriesStore.currentCanon(in: movedDocument) == persistedCanon)
             let final = try ProjectPackageIO.read(from: moved)
             #expect(final.graph.project.episodeIDs == [first.id, second.id])
             #expect(final.graph.project.saveToken == saved.graph.project.saveToken)
@@ -64,6 +68,58 @@ import Testing
             #expect(try Data(contentsOf: oldEpisodeURL) == oldEpisodeBytes)
             #expect(try Data(contentsOf: canonURL) == oldCanonBytes)
         }
+    }
+
+    @Test func episodeReviewAndBriefActionsPinTheApprovedCanonIndependently() throws {
+        let document = StudioDocument(package: try reviewFixture(in: .empty()))
+        let first = try #require(document.activeEpisode)
+        let firstRef = try #require(document.head?.snapshot.episodes.first)
+        let undo = UndoManager()
+        #expect(throws: CanonError.continuityMismatch) {
+            try SeriesStore.startEpisodeTwo(brief: "A second angle", in: document, undoManager: undo)
+        }
+        let review = try SeriesStore.reviewActiveEpisode(in: document)
+        #expect(review.proposal.facts.contains { $0.value == .productIdentity(name: first.brief.productName) })
+        #expect(review.proposal.facts.allSatisfy { $0.status == .draft })
+        try SeriesStore.approve(review, confirming: [], in: document, undoManager: undo)
+        let canon = try #require(SeriesStore.currentCanon(in: document))
+        try SeriesStore.startEpisodeTwo(brief: "  A second angle  ", in: document, undoManager: undo)
+        let second = try #require(document.activeEpisode)
+        #expect(second.brief.text == "A second angle")
+        #expect(second.brief.productName == first.brief.productName)
+        #expect(second.canonRevisionID == canon.id)
+        #expect(document.head?.snapshot.episodes.first == firstRef)
+        #expect(document.package.episodes[firstRef] == first)
+
+        document.selectEpisode(first.id)
+        #expect(document.activeEpisode == first)
+        document.selectEpisode(second.id)
+        let workspace = ReviewWorkspace()
+        workspace.loadBrief(from: document)
+        workspace.prompt = "Revise the angle"
+        try workspace.saveBrief(in: document, undoManager: undo)
+        #expect(document.activeEpisode?.id == second.id)
+        #expect(document.activeEpisode?.canonRevisionID == canon.id)
+        #expect(document.head?.snapshot.episodes.first == firstRef)
+        #expect(document.package.episodes[firstRef] == first)
+    }
+
+    @Test func aReviewDoesNotSurviveAnUndoBackToTheSameHead() throws {
+        let document = StudioDocument()
+        let base = try #require(SeriesStore.currentCanon(in: document))
+        let head = try #require(document.head)
+        let review = try SeriesStore.review(.init(baseRevisionID: base.id, facts: [draft(.palette(.neutral))]), in: document)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        try document.accept(appendingRevision(to: document.package), undoManager: undo)
+        undo.endUndoGrouping()
+        undo.undo()
+        #expect(document.head?.id == head.id)
+        #expect(throws: CanonError.staleBase) {
+            try SeriesStore.approve(review, confirming: [], in: document, undoManager: undo)
+        }
+        #expect(SeriesStore.currentCanon(in: document) == base)
     }
 
     private func draft(_ value: CanonValue) -> CanonFact {
