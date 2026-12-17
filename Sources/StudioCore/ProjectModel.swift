@@ -138,12 +138,13 @@ public struct Asset: Codable, Equatable, Sendable {
         guard Self.sha256(of: bytes) == digest else { throw ProjectValidationError.assetDigestMismatch }
     }
 
+    static func isValidDigest(_ digest: String) -> Bool {
+        digest.utf8.count == 64 && digest.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
     /// Validates an asset's package metadata, not its bytes or eligibility for a private preview.
     public func validate() throws {
-        guard digest.utf8.count == 64,
-              digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
-            throw ProjectValidationError.invalidAssetDigest
-        }
+        guard Self.isValidDigest(digest) else { throw ProjectValidationError.invalidAssetDigest }
         guard exportUse != .privatePreview, provenance.origin != .systemVoice else {
             throw ProjectValidationError.privateAsset
         }
