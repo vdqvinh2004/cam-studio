@@ -173,6 +173,93 @@ import Testing
     }
 }
 
+@Test func srtPreservesUnicodeAndRejectsInvalidRanges() throws {
+    let line = ScriptLine(id: UUID(), text: "Bình Sao, đèn dịu.")
+    func edition(_ end: Int) -> CutEdition {
+        .init(language: .vi, script: [line], captions: [
+            .init(lineID: line.id, text: line.text, range: .init(start: 48_047, end: end))
+        ])
+    }
+    let data = try ReviewExport.srt(for: edition(1_440_000))
+    #expect(data == Data("1\n00:00:01,000 --> 00:00:30,000\nBình Sao, đèn dịu.\n\n".utf8))
+    #expect(throws: ReviewAudio.Issue.timingConflict) { try ReviewExport.srt(for: edition(48_047)) }
+    #expect(throws: ReviewAudio.Issue.timingConflict) { try ReviewExport.srt(for: edition(1_440_001)) }
+}
+
+@Test func nativeShotMovieReopensAndRefusesNonLocalDataReferences() async throws {
+    let shot = Shot(id: UUID(), range: .init(start: 31, end: 35),
+                    visual: .init(template: .productCard, palette: .warm, layers: [.productName]))
+    let render = try await ReviewExport.renderShot(shot, productName: "Fixture", assets: [], mode: .photoAndNative)
+    #expect(try MediaAdmission.admit(render.asset, bytes: render.bytes) == render)
+    var modified = render.bytes
+    let entry = try #require(modified.range(of: Data([0x75, 0x72, 0x6c, 0x20, 0, 0, 0, 1])))
+    modified[entry.upperBound - 1] = 0
+    let untrusted = Asset(digest: Asset.sha256(of: modified), kind: .shotRender, format: .mp4,
+                          provenance: render.asset.provenance, exportUse: .cleared)
+    #expect(throws: MediaAdmission.Issue.invalidMedia) { try MediaAdmission.admit(untrusted, bytes: modified) }
+}
+
+@Test func publishesVerifiedVietnameseMediaPairAndRefusesReplacement() async throws {
+    let fixture = try exportFixture()
+    let root = try temporaryMediaFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let result = try await ReviewExport.export(fixture.episode, language: .vi, assets: fixture.assets,
+                                               to: root, folderName: "Review VI", mode: .photoAndNative)
+    #expect(result.loudness.meetsDeliveryTarget)
+    #expect(result.frameCount == 900)
+    #expect(try Data(contentsOf: result.captions).starts(with: Data("1\n00:00:00,000 --> 00:00:03,000\nBình Sao".utf8)))
+    let old = try Data(contentsOf: result.movie)
+    #expect(!old.isEmpty)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["Review VI"])
+    await #expect(throws: ReviewExport.Issue.destinationExists) {
+        try await ReviewExport.export(fixture.episode, language: .vi, assets: fixture.assets,
+                                      to: root, folderName: "Review VI", mode: .photoAndNative)
+    }
+    #expect(try Data(contentsOf: result.movie) == old)
+}
+
+@Test func exportCancellationAndMissingVoiceNeverPublish() async throws {
+    let fixture = try exportFixture()
+    let root = try temporaryMediaFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    await #expect(throws: ReviewAudio.Issue.missingNarration) {
+        try await ReviewExport.export(fixture.episode, language: .en, assets: fixture.assets,
+                                      to: root, folderName: "Missing", mode: .photoAndNative)
+    }
+    let cancelled = Task {
+        try await ReviewExport.export(fixture.episode, language: .vi, assets: fixture.assets,
+                                      to: root, folderName: "Cancelled", mode: .photoAndNative) { progress in
+            if progress == .rendering(frame: 1) { withUnsafeCurrentTask { $0?.cancel() } }
+        }
+    }
+    await #expect(throws: CancellationError.self) { try await cancelled.value }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+}
+
+private func exportFixture() throws -> (episode: Episode, assets: [MediaAdmission.Admitted]) {
+    let line = ScriptLine(id: UUID(), text: "Bình Sao")
+    let cue = CaptionCue(lineID: line.id, text: line.text, range: .init(start: 0, end: 144_000))
+    let stem = try fixtureAudio(kind: .narration, frames: 144_000)
+    let voice = VoiceBinding.recording(assetDigest: stem.asset.digest)
+    let draft = CutEdition(language: .vi, script: [line], voice: voice, captions: [cue])
+    let mix = try ReviewAudio.mix(edition: draft, narration: stem, music: nil)
+    let edition = CutEdition(language: .vi, script: [line], voice: voice, captions: [cue], mixAssetDigest: mix.asset.asset.digest)
+    let shots = [Palette.neutral, .cool, .warm].enumerated().map { index, palette in
+        Shot(id: UUID(), range: .init(start: index * 300, end: (index + 1) * 300),
+             visual: .init(template: .productCard, palette: palette, layers: [.accent, .productName]))
+    }
+    let episode = Episode(id: UUID(), brief: .init(text: "Original fictional product review", productName: line.text),
+                          canonRevisionID: UUID(), shots: shots,
+                          editions: [.init(language: .en, script: [line]), edition])
+    return (episode, [stem, mix.asset])
+}
+
+func temporaryMediaFolder() throws -> URL {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    return folder
+}
+
 func fixtureAudio(kind: Asset.Kind, frames: Int, use: Asset.ExportUse = .cleared,
                   signal: (Int) -> Int16 = { fixtureTone($0, frequency: 700) }) throws -> MediaAdmission.Admitted {
     try withMediaFixture(fixtureWAV(frames: frames, signal: signal), name: "synthetic.wav") {

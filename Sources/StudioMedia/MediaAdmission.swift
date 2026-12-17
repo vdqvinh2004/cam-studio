@@ -1,4 +1,4 @@
-import AVFAudio
+import AVFoundation
 import CoreGraphics
 import Darwin
 import Foundation
@@ -87,6 +87,10 @@ public enum MediaAdmission {
         try checkBounds(bytes)
         switch kind {
         case .photo, .shotRender:
+            if kind == .shotRender, bytes.count >= 8, bytes.dropFirst(4).prefix(4).elementsEqual("ftyp".utf8) {
+                try inspectShotMovie(bytes)
+                return .mp4
+            }
             return try inspectPhoto(bytes).format
         case .narration, .music, .effect, .mix:
             let format = try audioFormat(bytes)
@@ -111,6 +115,42 @@ public enum MediaAdmission {
             do { _ = try ReviewScore.decodeMIDI(bytes) } catch { throw Issue.invalidMedia }
             return .mid
         }
+    }
+
+    // Coordinated package reads are synchronous. Final export separately uses async AVFoundation admission.
+    private static func inspectShotMovie(_ bytes: Data) throws {
+        do {
+            try LocalMovieBoxes.validate(bytes, trackCount: 1)
+            try withStagedBytes(bytes, format: .mp4) { file in
+                let asset = AVURLAsset(url: file)
+                let tracks = asset.tracks(withMediaType: .video)
+                guard tracks.count == 1, let track = tracks.first, track.naturalSize == PortraitMovie.size,
+                      track.preferredTransform == .identity, track.nominalFrameRate == Float(PortraitMovie.fps),
+                      let description = track.formatDescriptions.first,
+                      CFGetTypeID(description as CFTypeRef) == CMFormatDescriptionGetTypeID(),
+                      CMFormatDescriptionGetMediaSubType(description as! CMFormatDescription) == kCMVideoCodecType_H264 else {
+                    throw Issue.invalidMedia
+                }
+                let reader = try AVAssetReader(asset: asset)
+                let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+                guard reader.canAdd(output) else { throw Issue.invalidMedia }
+                reader.add(output)
+                guard reader.startReading() else { throw Issue.invalidMedia }
+                defer { if reader.status == .reading { reader.cancelReading() } }
+                var count = 0
+                while let sample = output.copyNextSampleBuffer() {
+                    try Task.checkCancellation()
+                    guard count < Episode.frameCount, let pixel = sample.imageBuffer,
+                          CVPixelBufferGetWidth(pixel) == ShotRenderer.width, CVPixelBufferGetHeight(pixel) == ShotRenderer.height,
+                          sample.presentationTimeStamp == CMTime(value: Int64(count), timescale: PortraitMovie.fps) else {
+                        throw Issue.invalidMedia
+                    }
+                    count += 1
+                }
+                guard count > 0, reader.status == .completed else { throw Issue.invalidMedia }
+            }
+        } catch is CancellationError { throw CancellationError() }
+        catch { throw Issue.invalidMedia }
     }
 
     private static func inspectPhoto(_ bytes: Data) throws -> (format: Asset.Format, image: CGImage) {

@@ -1,0 +1,251 @@
+import AVFoundation
+import CoreGraphics
+import CoreMedia
+import CoreVideo
+import Foundation
+import StudioCore
+
+/// Bounded portrait encoder and independent native decoder. AVFoundation owns codec work.
+enum PortraitMovie {
+    typealias Issue = ReviewExport.Issue
+    static let fps = Int32(Episode.framesPerSecond)
+    static let size = CGSize(width: ShotRenderer.width, height: ShotRenderer.height)
+    private static let outputSettings: [String: any Sendable] = [
+        AVVideoCodecKey: AVVideoCodecType.h264,
+        AVVideoWidthKey: ShotRenderer.width, AVVideoHeightKey: ShotRenderer.height,
+        AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                                    AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                                    AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
+        AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 6_000_000, AVVideoExpectedSourceFrameRateKey: 30,
+                                          AVVideoMaxKeyFrameIntervalKey: 30, AVVideoAllowFrameReorderingKey: false] as [String: any Sendable]
+    ]
+
+    final class FrameSource {
+        private var items: [Item] = []
+        private var index = 0
+        private var retainedStill: CVReadOnlyPixelBuffer?
+
+        private struct Item {
+            let shot: Shot
+            let renderer: ShotRenderer.Prepared?
+            let existing: URL?
+        }
+
+        private var reader: FrameReader?
+        private var frameInShot = 0
+
+        init(_ shots: [Shot], productName: String, assets: [MediaAdmission.Admitted], mode: ShotRenderer.Mode,
+             in scratch: URL) async throws {
+            for shot in shots {
+                try Task.checkCancellation()
+                let renderer = try ShotRenderer.prepare(shot, productName: productName, assets: assets, mode: mode)
+                if let digest = shot.renderAssetDigest {
+                    guard let render = assets.first(where: { $0.asset.digest == digest && $0.asset.kind == .shotRender }),
+                          render.asset.format == .mp4 else { throw Issue.decodeFailed }
+                    try render.requireExportRights()
+                    let file = scratch.appending(path: "\(shot.id.uuidString).mp4")
+                    try render.bytes.write(to: file, options: .withoutOverwriting)
+                    items.append(Item(shot: shot, renderer: nil, existing: file))
+                } else {
+                    items.append(Item(shot: shot, renderer: renderer, existing: nil))
+                }
+            }
+        }
+
+        func frame(in pool: CVMutablePixelBuffer.Pool) async throws -> CVReadOnlyPixelBuffer {
+            guard index < items.count else { throw Issue.encodeFailed }
+            let item = items[index]
+            let output: CVReadOnlyPixelBuffer
+            if let file = item.existing {
+                if reader == nil { reader = try await FrameReader(file) }
+                guard let sample = try await reader?.next(), sample.presentationTimeStamp == CMTime(value: Int64(frameInShot), timescale: fps),
+                      case let .pixelBuffer(pixel) = sample.content, pixel.size == CVImageSize(width: ShotRenderer.width, height: ShotRenderer.height) else {
+                    throw Issue.decodeFailed
+                }
+                output = pixel
+            } else if let still = retainedStill {
+                output = still
+            } else if let renderer = item.renderer {
+                var pixel = try pool.makeMutablePixelBuffer(.init(allocationThreshold: 16))
+                try pixel.accessUnsafeMutableRawPlaneBytes { planes in
+                    guard let plane = planes.first, let context = CGContext(data: plane.bytes.baseAddress,
+                        width: ShotRenderer.width, height: ShotRenderer.height, bitsPerComponent: 8,
+                        bytesPerRow: plane.properties.bytesPerRow, space: ShotRenderer.colorSpace,
+                        bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue) else {
+                        throw Issue.encodeFailed
+                    }
+                    try renderer.draw(frame: item.shot.range.start + frameInShot, in: context)
+                }
+                output = CVReadOnlyPixelBuffer(pixel)
+                if item.shot.visual.template == .productCard || item.shot.visual.keyframes.count <= 1 { retainedStill = output }
+            } else { throw Issue.encodeFailed }
+            frameInShot += 1
+            if frameInShot == item.shot.range.end - item.shot.range.start {
+                if let reader, try await reader.next() != nil { throw Issue.decodeFailed }
+                frameInShot = 0
+                index += 1
+                reader = nil
+                retainedStill = nil
+            }
+            return output
+        }
+    }
+
+    private final class FrameReader {
+        private let reader: AVAssetReader
+        private let provider: AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>>
+
+        init(_ file: URL) async throws {
+            let asset = AVURLAsset(url: file)
+            let tracks = try await asset.loadTracks(withMediaType: .video)
+            guard tracks.count == 1, let track = tracks.first, try await track.load(.naturalSize) == size,
+                  try await track.load(.preferredTransform) == .identity else { throw Issue.decodeFailed }
+            reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            guard reader.canAdd(output) else { throw Issue.decodeFailed }
+            provider = reader.outputProvider(for: output)
+            try reader.start()
+        }
+
+        deinit { reader.cancelReading() }
+
+        func next() async throws -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent>? {
+            try await provider.next()
+        }
+    }
+
+    static func write(to url: URL, frameCount: Int, audio: [Float]?, source: FrameSource,
+                      progress: (Int) -> Void = { _ in }) async throws {
+        guard (1...Episode.frameCount).contains(frameCount) else { throw Issue.timingOutOfRange }
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let video = AVAssetWriterInput(mediaType: .video, outputSettings: outputSettings)
+        let attributes = CVPixelBufferCreationAttributes(pixelFormatType: .init(rawValue: kCVPixelFormatType_32BGRA),
+                                                         size: .init(width: ShotRenderer.width, height: ShotRenderer.height),
+                                                         compatibility: [.cgBitmapContext])
+        guard writer.canAdd(video) else { throw Issue.encodeFailed }
+        let pixels = writer.inputPixelBufferReceiver(for: video, pixelBufferAttributes: attributes)
+        let sound: AVAssetWriterInput.SampleBufferReceiver?
+        let pcmFormat: CMAudioFormatDescription?
+        if audio != nil {
+            let format = try makePCMFormat()
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: ReviewAudio.sampleRate,
+                AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192_000
+            ], sourceFormatHint: format)
+            guard writer.canAdd(input) else { throw Issue.encodeFailed }
+            sound = writer.inputReceiver(for: input)
+            pcmFormat = format
+        } else { sound = nil; pcmFormat = nil }
+        try writer.start()
+        writer.startSession(atSourceTime: .zero)
+        defer { if writer.status == .writing { writer.cancelWriting() } }
+        guard let pool = pixels.pixelBufferPool else { throw Issue.encodeFailed }
+        let deadline = ContinuousClock.now + .seconds(180)
+        var nextFrame = 0, nextAudio = 0
+        var stagedFrame: CVReadOnlyPixelBuffer?
+        let audioFrames = (audio?.count ?? 0) / 2
+        while nextFrame < frameCount || nextAudio < audioFrames {
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline, writer.status == .writing else { throw Issue.encodeFailed }
+            var didWrite = false
+            if nextFrame < frameCount {
+                if stagedFrame == nil {
+                    do { stagedFrame = try await source.frame(in: pool) }
+                    catch let error as CVError where error.rawValue == CVError.wouldExceedAllocationThreshold.rawValue {
+                        // Drain input before requesting more buffers.
+                    }
+                }
+                if let stagedFrame, try pixels.appendImmediately(stagedFrame, with: CMTime(value: Int64(nextFrame), timescale: fps)) {
+                    nextFrame += 1
+                    progress(nextFrame)
+                    if nextFrame.isMultiple(of: Int(fps)),
+                       let fileSize = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                       fileSize > ReviewExport.maximumMovieBytes { throw Issue.outputLimit }
+                    didWrite = true
+                    if nextFrame == frameCount { pixels.finish() }
+                }
+                if didWrite { stagedFrame = nil }
+            }
+            if let audio, let sound, let pcmFormat, nextAudio < audioFrames {
+                let count = min(4096, audioFrames - nextAudio)
+                let sample = try pcmBuffer(audio, start: nextAudio, count: count, format: pcmFormat)
+                if try sound.appendImmediately(sample) {
+                    nextAudio += count
+                    didWrite = true
+                    if nextAudio == audioFrames { sound.finish() }
+                }
+            }
+            if !didWrite { try await Task.sleep(for: .milliseconds(2)) }
+        }
+        try Task.checkCancellation()
+        writer.endSession(atSourceTime: CMTime(value: Int64(frameCount), timescale: fps))
+        await writer.finishWriting()
+        try Task.checkCancellation()
+        guard writer.status == .completed else { throw Issue.encodeFailed }
+    }
+
+    private static func makePCMFormat() throws -> CMAudioFormatDescription {
+        var stream = AudioStreamBasicDescription(mSampleRate: Double(ReviewAudio.sampleRate), mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: 8, mFramesPerPacket: 1,
+            mBytesPerFrame: 8, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
+        var result: CMAudioFormatDescription?
+        guard CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &stream, layoutSize: 0, layout: nil,
+                                             magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &result) == noErr,
+              let result else { throw Issue.encodeFailed }
+        return result
+    }
+
+    private static func pcmBuffer(_ audio: [Float], start: Int, count: Int,
+                                  format: CMAudioFormatDescription) throws -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent> {
+        let byteCount = count * 8
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: byteCount,
+            blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0, dataLength: byteCount,
+            flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block) == noErr, let block else { throw Issue.encodeFailed }
+        let status = audio.withUnsafeBytes { bytes in
+            CMBlockBufferReplaceDataBytes(with: bytes.baseAddress!.advanced(by: start * 8), blockBuffer: block,
+                                          offsetIntoDestination: 0, dataLength: byteCount)
+        }
+        var sample: CMSampleBuffer?
+        guard status == noErr, CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: kCFAllocatorDefault,
+            dataBuffer: block, formatDescription: format, sampleCount: count,
+            presentationTimeStamp: CMTime(value: Int64(start), timescale: Int32(ReviewAudio.sampleRate)),
+            packetDescriptions: nil, sampleBufferOut: &sample) == noErr, let sample else { throw Issue.encodeFailed }
+        return CMReadySampleBuffer(unsafeBuffer: sample)
+    }
+
+    static func check(_ url: URL, frameCount: Int, hasAudio: Bool) async throws {
+        let bytes = try MediaAdmission.readRegularFile(url, byteLimit: ReviewExport.maximumMovieBytes)
+        try LocalMovieBoxes.validate(bytes, trackCount: hasAudio ? 2 : 1)
+        let asset = AVURLAsset(url: url)
+        let expected = Double(frameCount) / Double(fps)
+        let tolerance = 1 / Double(fps) + 0.000_001
+        guard abs((try await asset.load(.duration)).seconds - expected) <= tolerance else { throw Issue.timingOutOfRange }
+        let videos = try await asset.loadTracks(withMediaType: .video)
+        let sounds = try await asset.loadTracks(withMediaType: .audio)
+        guard videos.count == 1, let video = videos.first, sounds.count == (hasAudio ? 1 : 0),
+              try await video.load(.nominalFrameRate) == Float(fps),
+              let description = try await video.load(.formatDescriptions).first,
+              CMFormatDescriptionGetMediaSubType(description) == kCMVideoCodecType_H264,
+              CMFormatDescriptionGetExtension(description, extensionKey: kCMFormatDescriptionExtension_ColorPrimaries) as? String == AVVideoColorPrimaries_ITU_R_709_2,
+              CMFormatDescriptionGetExtension(description, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String == AVVideoTransferFunction_ITU_R_709_2,
+              CMFormatDescriptionGetExtension(description, extensionKey: kCMFormatDescriptionExtension_YCbCrMatrix) as? String == AVVideoYCbCrMatrix_ITU_R_709_2 else { throw Issue.decodeFailed }
+        if let audio = sounds.first {
+            let range = try await audio.load(.timeRange)
+            guard abs(range.start.seconds) <= tolerance, abs(range.end.seconds - expected) <= tolerance,
+                  let format = try await audio.load(.formatDescriptions).first,
+                  CMFormatDescriptionGetMediaSubType(format) == kAudioFormatMPEG4AAC,
+                  let stream = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
+                  stream.mSampleRate == Double(ReviewAudio.sampleRate), stream.mChannelsPerFrame == 2 else { throw Issue.decodeFailed }
+        }
+        let reader = try await FrameReader(url)
+        var count = 0
+        while let sample = try await reader.next() {
+            try Task.checkCancellation()
+            guard count < frameCount, case .pixelBuffer = sample.content,
+                  sample.presentationTimeStamp == CMTime(value: Int64(count), timescale: fps) else { throw Issue.timingOutOfRange }
+            count += 1
+        }
+        guard count == frameCount else { throw Issue.timingOutOfRange }
+    }
+}
