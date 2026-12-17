@@ -1,11 +1,14 @@
 import SwiftUI
 import StudioCore
+import StudioProviders
 import UniformTypeIdentifiers
 
 struct ReviewView: View {
     let document: StudioDocument
+    let settings: StudioSettings
     @Environment(\.undoManager) private var undoManager
     @State private var workspace = ReviewWorkspace()
+    @State private var session = ReviewSession()
     @State private var choosingPhotos = false
     @State private var confirmingRights = false
     @State private var issue: ReviewWorkspace.Issue?
@@ -25,10 +28,11 @@ struct ReviewView: View {
         .frame(minWidth: 500, minHeight: 480)
         .onChange(of: document.head?.id, initial: true) { workspace.loadBrief(from: document) }
         .onChange(of: cut?.id) {
+            session.cancel()
             workspace.resetPhotoSelection()
             workspace.loadBrief(from: document)
         }
-        .onDisappear(perform: workspace.cancelPhotoImport)
+        .onDisappear { workspace.cancelPhotoImport(); session.cancel() }
         .fileImporter(isPresented: $choosingPhotos, allowedContentTypes: [.png, .jpeg], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
@@ -44,7 +48,7 @@ struct ReviewView: View {
         } message: {
             Text(studioText("Import only photos you have permission to use in this review. These photos stay on your Mac."))
         }
-        .focusedSceneValue(\.reviewContext, ReviewCommandContext(document: document, workspace: workspace))
+        .focusedSceneValue(\.reviewContext, ReviewCommandContext(document: document, workspace: workspace, session: session))
     }
 
     private var episodePicker: some View {
@@ -87,8 +91,13 @@ struct ReviewView: View {
             Picker(studioText("Visual source"), selection: $workspace.visuals) {
                 Text(studioText("Not selected")).tag(nil as ReviewWorkspace.Visuals?)
                 Text(studioText("Photos and native graphics")).tag(ReviewWorkspace.Visuals.photosAndGraphics)
-                Text(studioText("Codex stills — unavailable")).tag(ReviewWorkspace.Visuals.codex).disabled(true)
+                if settings.providers.canUse(ProviderRoute(provider: .codex, capability: .still)!, termsRead: !settings.showsTermsNotice) {
+                    Text(studioText("Codex illustrative stills")).tag(ReviewWorkspace.Visuals.codex)
+                } else {
+                    Text(studioText("Codex stills — unavailable")).tag(ReviewWorkspace.Visuals.codex).disabled(true)
+                }
             }
+            .disabled(session.isRunning)
             if workspace.visuals == .photosAndGraphics {
                 Button(studioText("Import Cleared Photos…")) { choosingPhotos = true }
                     .disabled(hasCut || workspace.isImporting)
@@ -103,9 +112,7 @@ struct ReviewView: View {
             if !workspace.imported.isEmpty {
                 Text(studioText("Photos are staged. Accept the brief to keep them in this project."))
             }
-            LabeledContent(studioText("Planning provider"), value: studioText("No qualified route available"))
-            Text(studioText("Provider requests require separate confirmation. Nothing is sent when you choose local visuals."))
-                .foregroundStyle(.secondary)
+            ReviewProviderControls(document: document, settings: settings, session: session, visuals: workspace.visuals)
         }
     }
 
@@ -142,6 +149,7 @@ struct ReviewView: View {
 @MainActor struct ReviewCommandContext {
     let document: StudioDocument
     let workspace: ReviewWorkspace
+    let session: ReviewSession
 }
 
 extension FocusedValues {
@@ -156,6 +164,10 @@ struct ReviewCommands: Commands {
             Button(studioText("Export Edition…")) {}
                 .disabled(true) // shortcut: T025 connects the focused document to the checked export pipeline.
                 .help(studioText("Preview playback and export are not available in this build."))
+            if let reviewContext, reviewContext.session.isRunning {
+                Button(studioText("Cancel Provider Request")) { reviewContext.session.cancel() }
+                    .disabled(reviewContext.session.status == .cancelling)
+            }
             if let reviewContext, reviewContext.workspace.isImporting {
                 Button(studioText("Cancel Import")) { reviewContext.workspace.cancelPhotoImport() }
             }

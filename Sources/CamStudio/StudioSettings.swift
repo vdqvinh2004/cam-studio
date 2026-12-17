@@ -1,39 +1,9 @@
 import AppKit
 import CamKit
+import StudioProviders
 import SwiftUI
 
 func studioText(_ key: String) -> String { CamLanguage.text(key, bundle: .module) }
-
-enum ProviderStatus: Equatable {
-    case notChecked, failed
-    var canPlan: Bool { false }
-
-    var description: String {
-        switch self {
-        case .notChecked: studioText("Not checked")
-        case .failed: studioText("Couldn’t check installation")
-        }
-    }
-
-    var recovery: String {
-        switch self {
-        case .notChecked: studioText("No route has been qualified. Sign in only through the vendor’s CLI.")
-        case .failed: studioText("Check the CLI installation and try again in Providers.")
-        }
-    }
-}
-
-extension ProviderPresentation {
-    var termsURL: URL {
-        switch self {
-        case .claude: URL(string: "https://www.anthropic.com/legal/consumer-terms")!
-        case .codex: URL(string: "https://openai.com/policies/terms-of-use/")!
-        case .opencode: URL(string: "https://opencode.ai/legal/terms-of-service")!
-        }
-    }
-
-    var defaultStatus: ProviderStatus { .notChecked }
-}
 
 @MainActor @Observable final class StudioSettings {
     enum Pane: String, CaseIterable {
@@ -56,6 +26,7 @@ extension ProviderPresentation {
         }
     }
 
+    let providers: StudioProviderSettings
     private let defaults: UserDefaults
     private let applyLanguage: (CamLanguageChoice) -> Void
     @ObservationIgnored private var settingsWindow: CamSettingsWindow?
@@ -69,8 +40,10 @@ extension ProviderPresentation {
     }
     private(set) var showsTermsNotice: Bool
 
-    init(defaults: UserDefaults = .standard, applyLanguage: @escaping (CamLanguageChoice) -> Void = { _ in }) {
+    init(defaults: UserDefaults = .standard, applyLanguage: @escaping (CamLanguageChoice) -> Void = { _ in },
+         discover: @escaping @Sendable () async -> [ProviderRouteStatus] = { await ProviderDetection().discover() }) {
         self.defaults = defaults
+        providers = StudioProviderSettings(defaults: defaults, discover: discover)
         self.applyLanguage = applyLanguage
         language = defaults.string(forKey: "studio.language").flatMap(CamLanguageChoice.init(rawValue:)) ?? .system
         showsTermsNotice = !defaults.bool(forKey: "studio.providerTermsRead")
@@ -85,7 +58,11 @@ extension ProviderPresentation {
     }
 
     func showTermsNoticeIfNeeded() {
-        guard showsTermsNotice, noticeWindow == nil else { return }
+        guard showsTermsNotice else { return }
+        if let noticeWindow {
+            noticeWindow.makeKeyAndOrderFront(nil)
+            return
+        }
         let host = NSHostingController(rootView: VStack(alignment: .leading, spacing: 14) {
             ProviderTerms()
             Button(studioText("Continue"), action: acknowledgeTermsNotice)
@@ -124,9 +101,9 @@ private struct ProviderTerms: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(studioText("Provider terms")).font(.headline).accessibilityAddTraits(.isHeader)
             Text(studioText("You are responsible for your own provider account and plan terms. CamStudio does not sign you in, switch providers, or fall back to paid API usage."))
-            ForEach(ProviderPresentation.allCases) { provider in
-                Link(provider.name, destination: provider.termsURL)
-                    .accessibilityLabel(String(format: studioText("%@ terms"), provider.name))
+            ForEach(ProviderVendor.allCases, id: \.self) { provider in
+                Link(provider.displayName, destination: provider.termsURL)
+                    .accessibilityLabel(String(format: studioText("%@ terms"), provider.displayName))
             }
         }
     }
@@ -146,14 +123,7 @@ private struct StudioSettingsPane: View {
                               launchHelp: studioText("Start CamStudio when you log in to this Mac."))
             case .providers:
                 Section(studioText("Providers")) {
-                    ForEach(ProviderPresentation.allCases) { provider in
-                        VStack(alignment: .leading, spacing: 4) {
-                            LabeledContent(provider.name, value: provider.defaultStatus.description)
-                            Text(provider.defaultStatus.recovery).font(.caption).foregroundStyle(.secondary)
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("camstudio.providers.\(provider.rawValue)")
-                    }
+                    ProviderRoutesPane(settings: settings)
                 }
                 Section { ProviderTerms() }
             case .updates:

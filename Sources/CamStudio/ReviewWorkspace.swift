@@ -2,19 +2,6 @@ import Foundation
 import StudioCore
 import StudioMedia
 
-/// Presentation choices, not provider routes or publication authority.
-enum ProviderPresentation: String, CaseIterable, Identifiable {
-    case claude, codex, opencode
-    var id: Self { self }
-    var name: String {
-        switch self {
-        case .claude: "Claude Code"
-        case .codex: "Codex"
-        case .opencode: "OpenCode"
-        }
-    }
-}
-
 @MainActor @Observable final class ReviewWorkspace {
     enum Visuals: Hashable { case photosAndGraphics, codex }
     enum PreviewVoice: Hashable { case cleared, privateSystemVoice }

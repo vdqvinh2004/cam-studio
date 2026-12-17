@@ -2,21 +2,35 @@ import Foundation
 import StudioCore
 import SwiftUI
 import UniformTypeIdentifiers
+import os
 
 @Observable final class StudioDocument: Document {
     static let readableContentTypes = [CamStudioApp.projectType]
+
+    final class WrittenTokens: Sendable {
+        private let tokens = OSAllocatedUnfairLock(initialState: [UUID]())
+        func record(_ token: UUID) { tokens.withLock { $0 = Array(($0 + [token]).suffix(4)) } }
+        func contains(_ token: UUID) -> Bool { tokens.withLock { $0.contains(token) } }
+    }
 
     struct Snapshot: Sendable {
         let package: ProjectPackage
         let publicationToken: UUID
         let openedToken: UUID?
         let documentURL: URL?
+        var writtenTokens: WrittenTokens? = nil
+    }
+
+    struct DiskBase: Equatable, Sendable {
+        let url: URL
+        let token: UUID
     }
 
     @MainActor private(set) var package: ProjectPackage
     @MainActor private(set) var editEpoch = UUID()
     @MainActor private var selectedEpisodeID: UUID?
     @MainActor private var openedToken: UUID?
+    @MainActor @ObservationIgnored private var writtenTokens = WrittenTokens()
     @MainActor let configuration: URLDocumentConfiguration?
 
     @MainActor var head: Revision? {
@@ -38,6 +52,44 @@ import UniformTypeIdentifiers
     @MainActor init(configuration: URLDocumentConfiguration? = nil, package: ProjectPackage = .empty()) {
         self.configuration = configuration
         self.package = package
+    }
+
+    @MainActor func captureDiskBase() async throws -> DiskBase? {
+        guard let configuration, let url = configuration.fileURL else { return nil }
+        let project: Project
+        do { project = try await ProjectPackageIO.observedManifest(at: url, coordinator: configuration.makeFileCoordinator()) }
+        catch { throw ProjectPackageIO.Issue.saveConflict }
+        guard configuration.fileURL == url, project.formatVersion == Project.currentFormatVersion,
+              project.id == package.graph.project.id,
+              project.saveToken == openedToken || writtenTokens.contains(project.saveToken) else { throw ProjectPackageIO.Issue.saveConflict }
+        return DiskBase(url: url, token: project.saveToken)
+    }
+
+    @MainActor func commit(checking witness: DiskBase?, _ accept: @escaping @MainActor () throws -> Void) async throws {
+        guard let witness else {
+            guard configuration?.fileURL == nil else { throw ProjectPackageIO.Issue.saveConflict }
+            try accept()
+            return
+        }
+        guard let configuration, configuration.fileURL == witness.url else { throw ProjectPackageIO.Issue.saveConflict }
+        let coordinator = configuration.makeFileCoordinator()
+        let projectID = package.graph.project.id
+        let intent = NSFileAccessIntent.readingIntent(with: witness.url, options: [])
+        try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, any Error>) in
+            // Wait for coordination off the main operation queue; only the capped manifest check and accept run on it.
+            coordinator.coordinate(with: [intent], queue: .main) { error in
+                MainActor.assumeIsolated {
+                    guard error == nil, intent.url == witness.url, configuration.fileURL == witness.url,
+                          let disk = try? ProjectPackageIO.manifestCoordinated(at: intent.url),
+                          disk.id == projectID, disk.formatVersion == Project.currentFormatVersion,
+                          disk.saveToken == witness.token else {
+                        completion.resume(throwing: ProjectPackageIO.Issue.saveConflict)
+                        return
+                    }
+                    completion.resume(with: Result { try accept() })
+                }
+            }
+        }
     }
 
     struct Reader: DocumentReader {
@@ -65,6 +117,7 @@ import UniformTypeIdentifiers
                                                          expecting: previous?.publicationToken ?? snapshot.openedToken,
                                                          publicationToken: snapshot.publicationToken,
                                                          beforePublish: { try Task.checkCancellation() })
+                snapshot.writtenTokens?.record(snapshot.publicationToken)
             } catch let issue as ProjectPackageIO.Issue {
                 throw issue
             } catch is CancellationError {
@@ -81,6 +134,7 @@ import UniformTypeIdentifiers
     @MainActor func apply(snapshot: sending Snapshot, previous: sending Snapshot?) async throws {
         package = snapshot.package
         openedToken = snapshot.publicationToken
+        writtenTokens = WrittenTokens()
         selectedEpisodeID = nil
         editEpoch = UUID()
     }
@@ -88,7 +142,8 @@ import UniformTypeIdentifiers
     @MainActor func snapshot(contentType: UTType) async throws -> sending Snapshot {
         let token = UUID()
         return Snapshot(package: try package.selecting(head: package.graph.project.headRevisionID, token: token),
-                        publicationToken: token, openedToken: openedToken, documentURL: configuration?.fileURL)
+                        publicationToken: token, openedToken: openedToken, documentURL: configuration?.fileURL,
+                        writtenTokens: writtenTokens)
     }
 
     @MainActor func accept(_ candidate: ProjectPackage, undoManager: UndoManager) throws {

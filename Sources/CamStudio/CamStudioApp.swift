@@ -15,7 +15,7 @@ struct CamStudioApp: App {
 
     var body: some Scene {
         DocumentGroup { (document: StudioDocument) in
-            ReviewView(document: document)
+            ReviewView(document: document, settings: lifecycle.settings)
         } makeDocument: { configuration, _ in
             StudioDocument(configuration: configuration)
         }

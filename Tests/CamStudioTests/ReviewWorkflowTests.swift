@@ -1,5 +1,6 @@
 import Foundation
 import StudioCore
+import StudioProviders
 import Testing
 @testable import CamStudio
 
@@ -71,7 +72,7 @@ import Testing
     }
 
     @Test func shippingProviderChoicesDoNotExposeTheTestHarness() {
-        #expect(ProviderPresentation.allCases.map(\.rawValue) == ["claude", "codex", "opencode"])
+        #expect(ProviderVendor.allCases.map(\.rawValue) == ["claude", "codex", "opencode"])
     }
 }
 

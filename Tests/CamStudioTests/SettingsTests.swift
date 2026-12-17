@@ -1,5 +1,6 @@
 import CamKit
 import Foundation
+import StudioProviders
 import Testing
 @testable import CamStudio
 
@@ -18,19 +19,35 @@ import Testing
     }
 
     @Test func threeProvidersHaveExactVendorTermsAndRemainDisabledByDefault() {
-        #expect(ProviderPresentation.allCases.map(\.termsURL.absoluteString) == [
+        #expect(ProviderVendor.allCases.map(\.termsURL.absoluteString) == [
             "https://www.anthropic.com/legal/consumer-terms",
             "https://openai.com/policies/terms-of-use/",
             "https://opencode.ai/legal/terms-of-service",
         ])
-        #expect(ProviderPresentation.allCases.allSatisfy { !$0.defaultStatus.canPlan })
+    }
+
+    @Test func togglesPersistButDoNotAuthorizeUndiscoveredRoutes() async throws {
+        let name = "CamStudio.ProviderSettingsTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let route = try #require(ProviderRoute(provider: .codex, capability: .text))
+        let still = try #require(ProviderRoute(provider: .codex, capability: .still))
+        let settings = StudioSettings(defaults: defaults, discover: { [] })
+        #expect(!settings.providers.isEnabled(route))
+        settings.acknowledgeTermsNotice()
+        settings.providers.setEnabled(true, for: route)
+        let reopened = StudioSettings(defaults: defaults, discover: { [] })
+        await reopened.providers.refresh()
+        #expect(reopened.providers.isEnabled(route))
+        #expect(!reopened.providers.isEnabled(still))
+        #expect(!reopened.providers.canUse(route, termsRead: true))
     }
 
     @Test func disabledAndErrorStatesHaveVietnameseTextAndRecovery() {
         CamLanguage.$override.withValue(true) {
-            #expect(ProviderStatus.notChecked.description == "Chưa kiểm tra")
-            #expect(ProviderStatus.failed.description == "Không thể kiểm tra bản cài đặt")
-            #expect(ProviderStatus.failed.recovery == "Kiểm tra bản cài đặt CLI rồi thử lại trong phần Nhà cung cấp.")
+            #expect(ProviderAvailability.detected.displayLabel == "Đã phát hiện — chưa sẵn sàng")
+            #expect(ProviderAvailability.unsupported.displayLabel == "Không được hỗ trợ")
+            #expect(ProviderStatusReason.billingUnverified.recovery == "Không thể xác minh rằng chỉ tính phí theo gói đăng ký. Không gửi yêu cầu.")
             #expect(studioText("Provider terms") == "Điều khoản của nhà cung cấp")
         }
     }

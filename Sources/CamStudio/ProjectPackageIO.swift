@@ -74,6 +74,28 @@ enum ProjectPackageIO {
         return try result.get()
     }
 
+    @concurrent static func observedManifest(at url: URL, coordinator: sending NSFileCoordinator) async throws -> Project {
+        var failure: NSError?
+        var result: Result<Project, any Error>?
+        coordinator.coordinate(readingItemAt: url, options: [], error: &failure) { url in
+            result = Result { try manifestCoordinated(at: url) }
+        }
+        if let failure { throw failure }
+        guard let result else { throw Issue.saveConflict }
+        return try result.get()
+    }
+
+    static func manifestCoordinated(at url: URL) throws -> Project {
+        try withDirectory(path: url.path) { fd in
+            var info = stat()
+            guard fstatat(fd, "manifest.json", &info, AT_SYMLINK_NOFOLLOW) == 0,
+                  info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+                  (1...4096).contains(info.st_size) else { throw Issue.saveConflict }
+            let data = try contents(at: "manifest.json", in: fd, sizes: ["manifest.json": Int(info.st_size)])
+            return try JSONDecoder().decode(Project.self, from: data)
+        }
+    }
+
     @discardableResult
     static func save(_ package: ProjectPackage, to url: URL, expecting token: UUID?,
                      beforePublish: () throws -> Void = {}) throws -> ProjectPackage {
