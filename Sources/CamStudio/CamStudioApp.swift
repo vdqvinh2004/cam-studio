@@ -1,14 +1,44 @@
+import AppKit
 import CamKit
+import SwiftUI
 import UniformTypeIdentifiers
 
 @main
-struct CamStudioApp {
-    static let projectType = UTType(exportedAs: "com.camstudio.project", conformingTo: .package)
-    static let identity = CamAppIdentity(
+struct CamStudioApp: App {
+    nonisolated static let projectType = UTType(exportedAs: "com.camstudio.project", conformingTo: .package)
+    nonisolated static let identity = CamAppIdentity(
         name: "CamStudio", bundleName: "CamStudio.app", bundleIdentifier: "com.camstudio.CamStudio",
         repository: "vdqvinh2004/cam-studio", assetPrefix: "CamStudio", folderName: "CamStudio"
     )
 
-    // shortcut: Bundle/build entry point only, replace with the native DocumentGroup in T023.
-    static func main() {}
+    @NSApplicationDelegateAdaptor private var lifecycle: StudioLifecycle
+
+    var body: some Scene {
+        DocumentGroup { (document: StudioDocument) in
+            ReviewView(document: document)
+        } makeDocument: { configuration, _ in
+            StudioDocument(configuration: configuration)
+        }
+        .commands {
+            CamMenus.DocumentCommands(appName: Self.identity.name, onAbout: {
+                CamAbout.show(tagline: studioText("Create bilingual product reviews."), link: Self.identity.repositoryURL)
+            }, onCheckForUpdates: {
+                lifecycle.settings.show(.updates, updates: lifecycle.updates)
+                lifecycle.updates.check()
+            }, onSettings: {
+                lifecycle.settings.show(updates: lifecycle.updates)
+            })
+            ReviewCommands()
+        }
+    }
+}
+
+@MainActor final class StudioLifecycle: NSObject, NSApplicationDelegate {
+    let settings = StudioSettings(applyLanguage: { CamLanguage.isVietnamese = CamLanguage.resolve($0) })
+    lazy var updates = StudioUpdates.forRunningApp()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        _ = updates
+        settings.showTermsNoticeIfNeeded()
+    }
 }

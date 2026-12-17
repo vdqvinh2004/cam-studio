@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stage only a local, ad-hoc signed scaffold. Never install or launch it.
+# Stage only a local, ad-hoc signed app. Never install or launch it.
 set -eu
 cd "$(dirname "$0")/.."
 app="$PWD/.build/app/CamStudio.app"
@@ -24,6 +24,7 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$bin/CamStudio" "$contents/MacOS/CamStudio"
 cp Sources/CamStudio/Info.plist "$contents/Info.plist"
 /usr/bin/ditto "$bin/CamKit_CamKit.bundle" "$contents/Resources/CamKit_CamKit.bundle"
+/usr/bin/ditto "$bin/CamStudio_CamStudio.bundle" "$contents/Resources/CamStudio_CamStudio.bundle"
 xcrun actool Sources/CamStudio/Resources/AppIcon.icon --compile "$contents/Resources" \
     --platform macosx --minimum-deployment-target 27.0 --app-icon AppIcon \
     --output-partial-info-plist "$stage/icon.plist"

@@ -1,8 +1,7 @@
 import Darwin
 import Foundation
-import ImageIO
 import StudioCore
-import UniformTypeIdentifiers
+import StudioMedia
 
 struct ProjectPackage: Sendable {
     let graph: PackageGraph
@@ -24,7 +23,7 @@ struct ProjectPackage: Sendable {
 
 enum ProjectPackageIO {
     enum Issue: Error, Equatable {
-        case invalidLayout, boundsExceeded, unsafeFile, saveConflict, unsupportedMedia
+        case invalidLayout, boundsExceeded, unsafeFile, saveConflict
     }
 
     private static let jsonLimit = 4 * 1024 * 1024
@@ -191,23 +190,7 @@ enum ProjectPackageIO {
     }
 
     private static func validateMedia(_ asset: Asset, bytes: Data) throws {
-        try asset.verifyDigest(of: bytes)
-        // shortcut: accept decoded stills only until StudioMedia supplies package-reopen validators.
-        let type: UTType
-        switch asset.format {
-        case .png: type = .png
-        case .jpeg: type = .jpeg
-        default: throw Issue.unsupportedMedia
-        }
-        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-              CGImageSourceGetType(source) as String? == type.identifier,
-              CGImageSourceGetCount(source) == 1,
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              width > 0, height > 0, width <= 24_000_000 / height,
-              CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) != nil,
-              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { throw Issue.unsupportedMedia }
+        _ = try MediaAdmission.admit(asset, bytes: bytes)
     }
 
     private struct Budget {

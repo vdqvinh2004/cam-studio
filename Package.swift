@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "CamStudio",
+    defaultLocalization: "en",
     platforms: [.macOS("27.0")],
     products: [.executable(name: "CamStudio", targets: ["CamStudio"])],
     dependencies: [.package(url: "https://github.com/vdqvinh2004/cam-kit.git", exact: "0.9.0")],
@@ -14,7 +15,8 @@ let package = Package(
         .executableTarget(
             name: "CamStudio",
             dependencies: ["StudioCore", "StudioProviders", "StudioMedia", .product(name: "CamKit", package: "cam-kit")],
-            exclude: ["Info.plist", "Resources/AppIcon.icon"]
+            exclude: ["Info.plist", "Resources/AppIcon.icon"],
+            resources: [.process("Resources/Localizable.xcstrings")]
         ),
         .testTarget(name: "StudioCoreTests", dependencies: ["StudioCore"]),
         .testTarget(name: "StudioProvidersTests", dependencies: ["StudioProviders"], exclude: ["Evidence"]),

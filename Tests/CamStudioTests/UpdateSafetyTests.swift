@@ -1,0 +1,130 @@
+import CamKit
+import Foundation
+import Testing
+@testable import CamStudio
+
+@Suite @MainActor struct UpdateSafetyTests {
+    @Test func defaultAutomaticCheckThrottlesAcrossRelaunchClockReversalAndOptOut() throws {
+        let name = "CamStudio.UpdateSafetyTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let probe = FixtureReleaseProbe()
+        let installer = FixtureInstaller()
+        let clock = FixtureClock()
+        func controller() -> UpdateController {
+            StudioUpdates.controller(defaults: defaults, now: { clock.now }, probe: { probe }, installer: installer,
+                                     version: "1.0.0", installBlocker: { nil })
+        }
+        let first = controller()
+        #expect(first.automaticChecks)
+        first.runScheduledCheckIfDue()
+        first.runScheduledCheckIfDue()
+        #expect(probe.calls == 1)
+        let reopened = controller()
+        clock.now.addTimeInterval(-30)
+        reopened.runScheduledCheckIfDue()
+        #expect(probe.calls == 1)
+        clock.now.addTimeInterval(24 * 60 * 60 + 30)
+        reopened.runScheduledCheckIfDue()
+        #expect(probe.calls == 2)
+        reopened.setAutomaticChecks(false)
+        let optedOut = controller()
+        #expect(!optedOut.automaticChecks)
+        clock.now.addTimeInterval(24 * 60 * 60)
+        optedOut.runScheduledCheckIfDue()
+        #expect(probe.calls == 2)
+        #expect(installer.downloads == 0)
+    }
+
+    @Test func offeringAnUpdateDoesNotDownloadWithoutConsentOrWhileBusy() {
+        let probe = FixtureReleaseProbe()
+        let installer = FixtureInstaller()
+        let activity = FixtureActivity()
+        let updates = StudioUpdates.controller(defaults: MemoryPreferences(), now: { .now }, probe: { probe }, installer: installer,
+                                               version: "1.0.0", installBlocker: { activity.blocker })
+        updates.check()
+        #expect(updates.snapshot.phase == .available)
+        #expect(updates.canInstall)
+        updates.installAvailable()
+        #expect(installer.downloads == 0)
+        activity.blocker = "documentsOpen"
+        updates.installAvailable(consented: true)
+        #expect(updates.snapshot.waiting)
+        #expect(installer.downloads == 0)
+        activity.blocker = nil
+        updates.refreshSafety()
+        #expect(updates.canInstall)
+        #expect(installer.downloads == 0)
+        updates.installAvailable(consented: true)
+        #expect(installer.downloads == 1)
+    }
+
+    @Test(arguments: ["signature", "signer", "identity", "version", "checksum", "insecure"])
+    func sharedTrustRejectsBadReleaseFixtures(_ fault: String) throws {
+        try withPackageDirectory { root in
+            let identity = CamStudioApp.identity
+            let installed = root.appending(path: identity.bundleName)
+            let contents = installed.appending(path: "Contents")
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            let plist: [String: Any] = ["CFBundleIdentifier": identity.bundleIdentifier, "CFBundleShortVersionString": "2.0.0"]
+            try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+                .write(to: contents.appending(path: "Info.plist"))
+            let leaf = String(repeating: "a", count: 40)
+            let file = identity.zipName(version: "2.0.0")
+            switch fault {
+            case "checksum":
+                #expect(UpdatePackage.expectedDigest(checksumFile: "\(String(repeating: "0", count: 64))  wrong.zip", zipName: file) == nil)
+            case "insecure":
+                let release = ["assets": [
+                    ["name": file, "browser_download_url": "http://github.com/fixture/\(file)"],
+                    ["name": file + ".sha256", "browser_download_url": "https://github.com/fixture/\(file).sha256"],
+                ]]
+                #expect(GitHubReleaseFeed.assets(of: release, version: "2.0.0", identity: identity) == nil)
+            default:
+                let runner = SignatureFixture(status: fault == "signature" ? 1 : 0,
+                                              leaf: fault == "signer" ? String(repeating: "b", count: 40) : leaf,
+                                              name: fault == "identity" ? "com.example.other" : identity.bundleIdentifier)
+                let refused = UpdatePackage.verifyBundle(installed, identifier: identity.bundleIdentifier, pinnedLeaf: leaf,
+                                                         version: fault == "version" ? "3.0.0" : "2.0.0", runner: runner)
+                let expected: [String: UpdatePackage.Failure] = ["signature": .signatureInvalid, "signer": .signerMismatch,
+                                                                  "identity": .identifierMismatch, "version": .versionMismatch]
+                #expect(refused == expected[fault])
+            }
+        }
+    }
+}
+
+@MainActor private final class FixtureClock { var now = Date(timeIntervalSinceReferenceDate: 90_000) }
+@MainActor private final class FixtureActivity { var blocker: String? }
+
+@MainActor private final class FixtureReleaseProbe: UpdateProbeDriver {
+    var calls = 0
+    func checkInformation(completion: @escaping @MainActor (UpdateProbeOutcome) -> Void) throws {
+        calls += 1
+        let zip = URL(string: "https://github.com/fixture/CamStudio-2.0.0-macos-arm64.zip")!
+        completion(.available("2.0.0", UpdateAssets(zipURL: zip, checksumURL: zip.appendingPathExtension("sha256"))))
+    }
+}
+
+@MainActor private final class FixtureInstaller: UpdateInstalling {
+    var downloads = 0
+    var canInstall: Bool { true }
+    func install(_ assets: UpdateAssets, version: String, current: ReleaseVersion,
+                 completion: @escaping @MainActor (UpdateInstallOutcome) -> Void) { downloads += 1 }
+}
+
+private final class MemoryPreferences: CamPreferences {
+    private var values: [String: Any] = [:]
+    func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
+    func object(forKey key: String) -> Any? { values[key] }
+    func set(_ value: Any?, forKey key: String) { values[key] = value }
+}
+
+private struct SignatureFixture: CamCommandRunning {
+    let status: Int32
+    let leaf: String
+    let name: String
+    func run(_ executable: String, _ arguments: [String]) -> (status: Int32, output: String) {
+        arguments.contains("--verify") ? (status, "") : (0, "identifier \"\(name)\" and certificate leaf = H\"\(leaf)\"")
+    }
+}

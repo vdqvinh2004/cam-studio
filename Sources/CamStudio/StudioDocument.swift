@@ -17,6 +17,14 @@ import UniformTypeIdentifiers
     @MainActor private var openedToken: UUID?
     @MainActor let configuration: URLDocumentConfiguration?
 
+    @MainActor var head: Revision? {
+        package.graph.revisions.first { $0.id == package.graph.project.headRevisionID }
+    }
+
+    @MainActor var activeEpisode: Episode? {
+        head?.snapshot.episodes.first.flatMap { package.episodes[$0] }
+    }
+
     @MainActor init(configuration: URLDocumentConfiguration? = nil) {
         self.configuration = configuration
     }
