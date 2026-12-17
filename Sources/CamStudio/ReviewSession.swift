@@ -71,6 +71,7 @@ struct ReviewProviderClient: Sendable {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var consentProposalID: UUID?
     var isRunning: Bool { [.checkingBase, .running, .receivingOutput, .cancelling].contains(status) }
+    var isEditing: Bool { false }
 
     func preparePlan(via route: ProviderRoute, visuals: ReviewWorkspace.Visuals, selectedPhotos: Set<String>,
                      in document: StudioDocument) throws -> Proposal {

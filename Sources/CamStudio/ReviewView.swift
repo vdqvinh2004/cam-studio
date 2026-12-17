@@ -9,6 +9,8 @@ struct ReviewView: View {
     @Environment(\.undoManager) private var undoManager
     @State private var workspace = ReviewWorkspace()
     @State private var session = ReviewSession()
+    @State private var exporter = ReviewExportController()
+    @State private var packs = AudioPackConsent()
     @State private var choosingPhotos = false
     @State private var confirmingRights = false
     @State private var issue: ReviewWorkspace.Issue?
@@ -22,6 +24,8 @@ struct ReviewView: View {
             briefSection
             visualsSection
             cutSection
+            ReviewExportSection(document: document, workspace: workspace, exporter: exporter, session: session)
+            AudioPackConsentSection(packs: packs)
             if cut != nil { SeriesView(document: document) }
         }
         .formStyle(.grouped)
@@ -29,10 +33,19 @@ struct ReviewView: View {
         .onChange(of: document.head?.id, initial: true) { workspace.loadBrief(from: document) }
         .onChange(of: cut?.id) {
             session.cancel()
+            exporter.stopPreview()
             workspace.resetPhotoSelection()
             workspace.loadBrief(from: document)
         }
-        .onDisappear { workspace.cancelPhotoImport(); session.cancel() }
+        .onChange(of: workspace.language) { exporter.stopPreview() }
+        .onChange(of: workspace.previewVoice) { exporter.stopPreview() }
+        .onDisappear {
+            workspace.cancelPhotoImport()
+            session.cancel()
+            exporter.cancel()
+            exporter.stopPreview()
+            packs.cancelPackInstall()
+        }
         .fileImporter(isPresented: $choosingPhotos, allowedContentTypes: [.png, .jpeg], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
@@ -48,7 +61,7 @@ struct ReviewView: View {
         } message: {
             Text(studioText("Import only photos you have permission to use in this review. These photos stay on your Mac."))
         }
-        .focusedSceneValue(\.reviewContext, ReviewCommandContext(document: document, workspace: workspace, session: session))
+        .focusedSceneValue(\.reviewContext, ReviewCommandContext(document: document, workspace: workspace, session: session, exporter: exporter))
     }
 
     private var episodePicker: some View {
@@ -138,8 +151,6 @@ struct ReviewView: View {
             }
             if workspace.exportRequest(in: document) == nil {
                 Text(studioText("Export needs an accepted cut with cleared narration, mix and captions in the selected language."))
-            } else {
-                Text(studioText("Preview playback and export are not available in this build."))
             }
         }
     }
@@ -150,6 +161,7 @@ struct ReviewView: View {
     let document: StudioDocument
     let workspace: ReviewWorkspace
     let session: ReviewSession
+    let exporter: ReviewExportController
 }
 
 extension FocusedValues {
@@ -161,9 +173,15 @@ struct ReviewCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .saveItem) {
-            Button(studioText("Export Edition…")) {}
-                .disabled(true) // shortcut: T025 connects the focused document to the checked export pipeline.
-                .help(studioText("Preview playback and export are not available in this build."))
+            Button(studioText("Export Edition…")) {
+                guard let reviewContext else { return }
+                reviewContext.exporter.chooseDestinationAndExport(in: reviewContext.document, workspace: reviewContext.workspace)
+            }
+            .disabled(!canExport)
+            .help(exportHelp)
+            if let reviewContext, reviewContext.exporter.isExporting {
+                Button(studioText("Cancel Export")) { reviewContext.exporter.cancelExport() }
+            }
             if let reviewContext, reviewContext.session.isRunning {
                 Button(studioText("Cancel Provider Request")) { reviewContext.session.cancel() }
                     .disabled(reviewContext.session.status == .cancelling)
@@ -171,6 +189,25 @@ struct ReviewCommands: Commands {
             if let reviewContext, reviewContext.workspace.isImporting {
                 Button(studioText("Cancel Import")) { reviewContext.workspace.cancelPhotoImport() }
             }
+        }
+    }
+
+    private var canExport: Bool {
+        guard let reviewContext, !reviewContext.exporter.isBusy, !reviewContext.session.isRunning,
+              !reviewContext.session.isEditing, !reviewContext.workspace.isImporting else { return false }
+        if case .ready = reviewContext.exporter.readiness(in: reviewContext.document, workspace: reviewContext.workspace) {
+            return true
+        }
+        return false
+    }
+
+    private var exportHelp: String {
+        guard let reviewContext else { return studioText("Focus a project window to export its accepted cut.") }
+        return switch reviewContext.exporter.readiness(in: reviewContext.document, workspace: reviewContext.workspace) {
+        case .ready:
+            studioText("Publish the selected language edition as a new folder with a movie and captions.")
+        case .blocked(let blocker):
+            blocker.reason
         }
     }
 }
