@@ -192,10 +192,12 @@ public struct ReviewScore: Sendable {
         try midi.requireExportRights()
         guard midi.asset.kind == .score else { throw Issue.invalidScore }
         let score = try decodeMIDI(midi.bytes)
-        return try bank.withVerifiedFile { try score.renderWithSampler(soundBank: $0) }
+        return try bank.withVerifiedFile { url in
+            try ReviewAudio.encode(score.renderPCM(soundBank: url), kind: .music, source: "FluidR3 GM 3.1 / \(MusicPack.sha256)")
+        }
     }
 
-    private func renderWithSampler(soundBank: URL) throws -> MediaAdmission.Admitted {
+    func renderPCM(soundBank: URL) throws -> [Float] {
         let events = try events()
         let engine = AVAudioEngine()
         guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(ReviewAudio.sampleRate), channels: 2),
@@ -241,6 +243,6 @@ public struct ReviewScore: Sendable {
             for i in 0..<frames { pcm.append(data[0][i]); pcm.append(data[1][i]) }
         }
         guard pcm.contains(where: { abs($0) > 0.00001 }) else { throw Issue.samplerFailed }
-        return try ReviewAudio.encode(pcm, kind: .music, source: "FluidR3 GM 3.1 / \(MusicPack.sha256)")
+        return pcm
     }
 }

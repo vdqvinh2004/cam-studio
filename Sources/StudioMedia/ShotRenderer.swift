@@ -114,6 +114,13 @@ public enum ShotRenderer {
 
     public static func prepare(_ shot: Shot, productName: String, assets: [MediaAdmission.Admitted],
                                mode: Mode) throws -> Prepared {
+        let photo = try checkedPhoto(for: shot, productName: productName, assets: assets, mode: mode)
+        let image = try photo.map { try MediaAdmission.orientedPhoto($0.asset.bytes) }
+        return Prepared(shot: shot, productName: productName, image: image, illustrative: photo?.illustrative ?? false)
+    }
+
+    static func checkedPhoto(for shot: Shot, productName: String, assets: [MediaAdmission.Admitted],
+                             mode: Mode) throws -> (asset: MediaAdmission.Admitted, illustrative: Bool)? {
         guard shot.range.start >= 0, shot.range.start < shot.range.end, shot.range.end <= Episode.frameCount,
               !productName.isEmpty, productName.utf8.count <= 256, !productName.contains(where: \.isNewline),
               (1...3).contains(shot.visual.layers.count), shot.visual.keyframes.count <= 16,
@@ -130,9 +137,7 @@ public enum ShotRenderer {
             return nil
         }
         guard photos.count == (shot.visual.template == .photoMotion ? 1 : 0) else { throw Issue.invalidVisual }
-        guard let photo = photos.first else {
-            return Prepared(shot: shot, productName: productName, image: nil, illustrative: false)
-        }
+        guard let photo = photos.first else { return nil }
         let matches = assets.filter { $0.asset.digest == photo.assetDigest && $0.asset.kind == .photo }
         guard matches.count == 1, let source = matches.first else { throw Issue.missingPhoto }
         try source.requireExportRights()
@@ -140,7 +145,6 @@ public enum ShotRenderer {
             guard mode == .admittedVisuals else { throw Issue.generatedVisualNotSelected }
             guard photo.illustrative else { throw Issue.invalidVisual }
         }
-        return try Prepared(shot: shot, productName: productName, image: MediaAdmission.orientedPhoto(source.bytes),
-                            illustrative: photo.illustrative)
+        return (source, photo.illustrative)
     }
 }

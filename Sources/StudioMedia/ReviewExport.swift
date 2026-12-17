@@ -69,8 +69,8 @@ public enum ReviewExport {
         try sidecar.write(to: captions, options: .withoutOverwriting)
         let visualScratch = stage.appending(path: "visuals", directoryHint: .isDirectory)
         try fm.createDirectory(at: visualScratch, withIntermediateDirectories: false)
-        let frameSource = try await PortraitMovie.FrameSource(episode.shots, productName: episode.brief.productName,
-                                                            assets: assets, mode: mode, in: visualScratch)
+        let frameSource = try PortraitMovie.FrameSource(episode.shots, productName: episode.brief.productName,
+                                                       assets: assets, mode: mode, in: visualScratch)
         try await PortraitMovie.write(to: movie, frameCount: Episode.frameCount, audio: pcm, source: frameSource) { i in
             progress(.rendering(frame: i))
         }
@@ -98,7 +98,7 @@ public enum ReviewExport {
         defer { try? FileManager.default.removeItem(at: root) }
         let movie = root.appending(path: "shot.mp4")
         let fresh = Shot(id: shot.id, range: shot.range, visual: shot.visual)
-        let frames = try await PortraitMovie.FrameSource([fresh], productName: productName, assets: assets, mode: mode, in: root)
+        let frames = try PortraitMovie.FrameSource([fresh], productName: productName, assets: assets, mode: mode, in: root)
         let count = shot.range.end - shot.range.start
         try await PortraitMovie.write(to: movie, frameCount: count, audio: nil, source: frames)
         try await PortraitMovie.check(movie, frameCount: count, hasAudio: false)

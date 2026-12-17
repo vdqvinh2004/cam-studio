@@ -80,6 +80,20 @@ import Testing
     }
 }
 
+@Test func r128MeterDistinguishesTruePeakAndSamplePeak() throws {
+    func stereoSine(_ frequency: Double, phase: Double = 0) -> [Float] {
+        (0..<48_000).flatMap { frame in
+            let signal = Float(0.1 * sin(2 * .pi * frequency * Double(frame) / 48_000 + phase))
+            return [signal, signal]
+        }
+    }
+    let reference = try ReviewAudio.measure(stereoSine(1_000))
+    #expect(abs(reference.integratedLUFS + 20) < 0.15)
+    #expect(abs(reference.truePeakDBTP + 20) < 0.15)
+    let undersampledPeak = try ReviewAudio.measure(stereoSine(12_000, phase: .pi / 4))
+    #expect(undersampledPeak.truePeakDBTP > -21.5) // Sample-peak-only measurement would read −23.01 dBFS.
+}
+
 @Test func rejectsUnclearedAndOutOfCutNarration() throws {
     let audio = try fixtureAudio(kind: .narration, frames: 4_800, use: .unknown)
     let line = ScriptLine(id: UUID(), text: "Fixture")
@@ -110,6 +124,19 @@ import Testing
     }
     #expect(throws: ReviewScore.Issue.invalidScore) {
         try ReviewScore(tempo: 120, tracks: [.init(program: 0, notes: [.init(startTick: 0, endTick: 28_801, pitch: 60, velocity: 127)])]).midi()
+    }
+}
+
+@Test func nativeSamplerRendersOnlyScheduledSyntheticNotes() throws {
+    let score = ReviewScore(tempo: 120, tracks: [.init(program: 0, notes: [
+        .init(startTick: 240, endTick: 480, pitch: 60, velocity: 105)
+    ])])
+    let midi = try score.midi()
+    try withMediaFixture(syntheticSoundFont(), name: "synthetic.sf2") { bank in
+        let pcm = try ReviewScore.decodeMIDI(midi.bytes).renderPCM(soundBank: bank)
+        #expect(pcm.prefix(20_000).allSatisfy { abs($0) < 0.0001 })
+        #expect(pcm[26_000..<34_000].contains { abs($0) > 0.001 })
+        #expect(pcm.count == 2 * 48_000 * 30)
     }
 }
 
@@ -199,21 +226,38 @@ import Testing
     #expect(throws: MediaAdmission.Issue.invalidMedia) { try MediaAdmission.admit(untrusted, bytes: modified) }
 }
 
-@Test func publishesVerifiedVietnameseMediaPairAndRefusesReplacement() async throws {
-    let fixture = try exportFixture()
+@Test(arguments: [EditionLanguage.en, .vi]) func publishesVerifiedMediaPairAndRefusesReplacement(language: EditionLanguage) async throws {
+    let fixture = try exportFixture(language: language)
     let root = try temporaryMediaFolder()
     defer { try? FileManager.default.removeItem(at: root) }
-    let result = try await ReviewExport.export(fixture.episode, language: .vi, assets: fixture.assets,
-                                               to: root, folderName: "Review VI", mode: .photoAndNative)
+    var assets = fixture.assets
+    var shots = fixture.episode.shots
+    let last = try #require(shots.last)
+    let reused = try await ReviewExport.renderShot(last, productName: fixture.episode.brief.productName,
+                                                  assets: assets, mode: .photoAndNative)
+    assets.append(reused)
+    shots[shots.count - 1] = Shot(id: last.id, range: last.range, visual: last.visual, renderAssetDigest: reused.asset.digest)
+    let episode = Episode(id: fixture.episode.id, brief: fixture.episode.brief, canonRevisionID: fixture.episode.canonRevisionID,
+                          shots: shots, editions: fixture.episode.editions)
+    let folder = "Review \(language.rawValue)"
+    let start = ContinuousClock.now
+    let result = try await ReviewExport.export(episode, language: language, assets: assets,
+                                               to: root, folderName: folder, mode: .photoAndNative)
+    let elapsed = start.duration(to: .now)
     #expect(result.loudness.meetsDeliveryTarget)
     #expect(result.frameCount == 900)
-    #expect(try Data(contentsOf: result.captions).starts(with: Data("1\n00:00:00,000 --> 00:00:03,000\nBình Sao".utf8)))
+    let captions = try Data(contentsOf: result.captions)
+    let line = language == .en ? "Warm light." : "Ánh đèn ấm."
+    #expect(captions == Data("1\n00:00:00,000 --> 00:00:01,500\nBình Sao\n\n2\n00:00:01,500 --> 00:00:03,000\n\(line)\n\n".utf8))
     let old = try Data(contentsOf: result.movie)
     #expect(!old.isEmpty)
-    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["Review VI"])
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [folder])
+    if ProcessInfo.processInfo.environment["CAMSTUDIO_MEDIA_EVIDENCE"] == "1" {
+        print("Media fixture \(language.rawValue): export=\(elapsed), frames=\(result.frameCount), MP4=\(old.count) bytes, SRT=\(captions.count) bytes, LUFS=\(result.loudness.integratedLUFS), dBTP=\(result.loudness.truePeakDBTP)")
+    }
     await #expect(throws: ReviewExport.Issue.destinationExists) {
-        try await ReviewExport.export(fixture.episode, language: .vi, assets: fixture.assets,
-                                      to: root, folderName: "Review VI", mode: .photoAndNative)
+        try await ReviewExport.export(episode, language: language, assets: assets,
+                                      to: root, folderName: folder, mode: .photoAndNative)
     }
     #expect(try Data(contentsOf: result.movie) == old)
 }
@@ -236,21 +280,25 @@ import Testing
     #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
 }
 
-private func exportFixture() throws -> (episode: Episode, assets: [MediaAdmission.Admitted]) {
-    let line = ScriptLine(id: UUID(), text: "Bình Sao")
-    let cue = CaptionCue(lineID: line.id, text: line.text, range: .init(start: 0, end: 144_000))
-    let stem = try fixtureAudio(kind: .narration, frames: 144_000)
+private func exportFixture(language: EditionLanguage = .vi) throws -> (episode: Episode, assets: [MediaAdmission.Admitted]) {
+    let name = ScriptLine(id: UUID(), text: "Bình Sao")
+    let fact = ProductFact(id: UUID(), text: .init(en: "Warm light.", vi: "Ánh đèn ấm."))
+    let claim = ScriptLine(id: UUID(), text: fact.text[language], factID: fact.id)
+    let cues: [CaptionCue] = [.init(lineID: name.id, text: name.text, range: .init(start: 0, end: 72_000)),
+                             .init(lineID: claim.id, text: claim.text, range: .init(start: 72_000, end: 144_000))]
+    let stem = try fixtureAudio(kind: .narration, frames: 144_000) { fixtureTone($0, frequency: language == .en ? 700 : 900) }
     let voice = VoiceBinding.recording(assetDigest: stem.asset.digest)
-    let draft = CutEdition(language: .vi, script: [line], voice: voice, captions: [cue])
+    let script = [name, claim]
+    let draft = CutEdition(language: language, script: script, voice: voice, captions: cues)
     let mix = try ReviewAudio.mix(edition: draft, narration: stem, music: nil)
-    let edition = CutEdition(language: .vi, script: [line], voice: voice, captions: [cue], mixAssetDigest: mix.asset.asset.digest)
-    let shots = [Palette.neutral, .cool, .warm].enumerated().map { index, palette in
-        Shot(id: UUID(), range: .init(start: index * 300, end: (index + 1) * 300),
-             visual: .init(template: .productCard, palette: palette, layers: [.accent, .productName]))
+    let edition = CutEdition(language: language, script: script, voice: voice, captions: cues, mixAssetDigest: mix.asset.asset.digest)
+    let ranges = [FrameRange(start: 0, end: 450), .init(start: 450, end: 896), .init(start: 896, end: 900)]
+    let shots = zip([Palette.neutral, .cool, .warm], ranges).map { palette, range in
+        Shot(id: UUID(), range: range, visual: .init(template: .productCard, palette: palette, layers: [.accent, .productName]))
     }
-    let episode = Episode(id: UUID(), brief: .init(text: "Original fictional product review", productName: line.text),
+    let episode = Episode(id: UUID(), brief: .init(text: "Original fictional product review", productName: name.text, facts: [fact]),
                           canonRevisionID: UUID(), shots: shots,
-                          editions: [.init(language: .en, script: [line]), edition])
+                          editions: [.init(language: language == .en ? .vi : .en, script: [name]), edition])
     return (episode, [stem, mix.asset])
 }
 

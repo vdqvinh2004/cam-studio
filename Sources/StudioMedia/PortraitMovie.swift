@@ -27,27 +27,33 @@ enum PortraitMovie {
 
         private struct Item {
             let shot: Shot
-            let renderer: ShotRenderer.Prepared?
             let existing: URL?
         }
 
+        private let productName: String
+        private let assets: [MediaAdmission.Admitted]
+        private let mode: ShotRenderer.Mode
+        private var prepared: ShotRenderer.Prepared?
         private var reader: FrameReader?
         private var frameInShot = 0
 
         init(_ shots: [Shot], productName: String, assets: [MediaAdmission.Admitted], mode: ShotRenderer.Mode,
-             in scratch: URL) async throws {
+             in scratch: URL) throws {
+            self.productName = productName
+            self.assets = assets
+            self.mode = mode
             for shot in shots {
                 try Task.checkCancellation()
-                let renderer = try ShotRenderer.prepare(shot, productName: productName, assets: assets, mode: mode)
+                _ = try ShotRenderer.checkedPhoto(for: shot, productName: productName, assets: assets, mode: mode)
                 if let digest = shot.renderAssetDigest {
                     guard let render = assets.first(where: { $0.asset.digest == digest && $0.asset.kind == .shotRender }),
                           render.asset.format == .mp4 else { throw Issue.decodeFailed }
                     try render.requireExportRights()
                     let file = scratch.appending(path: "\(shot.id.uuidString).mp4")
                     try render.bytes.write(to: file, options: .withoutOverwriting)
-                    items.append(Item(shot: shot, renderer: nil, existing: file))
+                    items.append(Item(shot: shot, existing: file))
                 } else {
-                    items.append(Item(shot: shot, renderer: renderer, existing: nil))
+                    items.append(Item(shot: shot, existing: nil))
                 }
             }
         }
@@ -65,7 +71,9 @@ enum PortraitMovie {
                 output = pixel
             } else if let still = retainedStill {
                 output = still
-            } else if let renderer = item.renderer {
+            } else {
+                let renderer = try prepared ?? ShotRenderer.prepare(item.shot, productName: productName, assets: assets, mode: mode)
+                prepared = renderer
                 var pixel = try pool.makeMutablePixelBuffer(.init(allocationThreshold: 16))
                 try pixel.accessUnsafeMutableRawPlaneBytes { planes in
                     guard let plane = planes.first, let context = CGContext(data: plane.bytes.baseAddress,
@@ -78,13 +86,14 @@ enum PortraitMovie {
                 }
                 output = CVReadOnlyPixelBuffer(pixel)
                 if item.shot.visual.template == .productCard || item.shot.visual.keyframes.count <= 1 { retainedStill = output }
-            } else { throw Issue.encodeFailed }
+            }
             frameInShot += 1
             if frameInShot == item.shot.range.end - item.shot.range.start {
                 if let reader, try await reader.next() != nil { throw Issue.decodeFailed }
                 frameInShot = 0
                 index += 1
                 reader = nil
+                prepared = nil
                 retainedStill = nil
             }
             return output
