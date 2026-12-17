@@ -43,6 +43,35 @@ import Testing
         #expect(!reopened.providers.canUse(route, termsRead: true))
     }
 
+    @Test func unknownVersionQualifiesOnlyAfterEnableAndExplicitCallThenRefreshes() async throws {
+        let name = "CamStudio.QualifyTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let route = try #require(ProviderRoute(provider: .claude, capability: .text))
+        let unknown = ProviderRouteStatus(route: route, availability: .detected, reason: .versionUnverified, version: "9.9.9")
+        let ready = ProviderRouteStatus(route: route, availability: .ready, reason: .none, version: "9.9.9")
+        final class Box: @unchecked Sendable { var runs = 0; var passed = false }
+        let box = Box()
+        let settings = StudioSettings(defaults: defaults, discover: { box.passed ? [ready] : [unknown] },
+                                      qualifier: { _, authorization in
+            box.runs += 1
+            return authorization.paidFallbackDisabled ? .success(()) : .failure(.notCleared)
+        })
+        await settings.providers.refresh()
+        #expect(!settings.providers.canQualify(unknown, termsRead: true))
+        await settings.providers.qualify(unknown, termsRead: true)
+        #expect(box.runs == 0)
+        settings.providers.setEnabled(true, for: route)
+        #expect(!settings.providers.canQualify(unknown, termsRead: false))
+        #expect(settings.providers.canQualify(unknown, termsRead: true))
+        #expect(!settings.providers.canQualify(ready, termsRead: true))
+        box.passed = true
+        await settings.providers.qualify(unknown, termsRead: true)
+        #expect(box.runs == 1)
+        #expect(settings.providers.qualifications[route] == .passed)
+        #expect(settings.providers.canUse(route, termsRead: true))
+    }
+
     @Test func disabledAndErrorStatesHaveVietnameseTextAndRecovery() {
         CamLanguage.$override.withValue(true) {
             #expect(ProviderAvailability.detected.displayLabel == "Đã phát hiện — chưa sẵn sàng")

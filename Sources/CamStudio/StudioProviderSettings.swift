@@ -9,10 +9,29 @@ import StudioProviders
     private var enabled: Set<String>
     private(set) var routes: [ProviderRouteStatus] = []
     private(set) var isChecking = false
+    private(set) var qualifications: [ProviderRoute: Qualification] = [:]
+    private let qualifier: Qualifier
 
-    init(defaults: UserDefaults, discover: @escaping @Sendable () async -> [ProviderRouteStatus] = { await ProviderDetection().discover() }) {
+    enum Qualification: Equatable { case running, passed, failed(ProviderFailure) }
+
+    /// Runs one consented local probe and stores the result through the Providers API. Nothing else calls it.
+    typealias Qualifier = @Sendable (ProviderRoute, ProviderAuthorization) async -> Result<Void, ProviderFailure>
+
+    static let installedQualifier: Qualifier = { route, authorization in
+        let support = URL.applicationSupportDirectory.appending(path: "CamStudio", directoryHint: .isDirectory)
+        let service = ProviderQualificationService(storage: support)
+        switch await service.prepare(route, authorization: authorization) {
+        case .failure(let failure): return .failure(failure)
+        case .success(let request):
+            return await service.qualify(request, authorization: authorization, consent: ProviderConsent(approving: request.operation)).map { _ in }
+        }
+    }
+
+    init(defaults: UserDefaults, discover: @escaping @Sendable () async -> [ProviderRouteStatus] = { await ProviderDetection().discover() },
+         qualifier: @escaping Qualifier = StudioProviderSettings.installedQualifier) {
         self.defaults = defaults
         self.discover = discover
+        self.qualifier = qualifier
         enabled = Set(defaults.stringArray(forKey: "studio.enabledProviderRoutes") ?? [])
         let support = URL.applicationSupportDirectory.appending(path: "CamStudio", directoryHint: .isDirectory)
         client = .installed(storage: support)
@@ -25,6 +44,26 @@ import StudioProviders
         let discovered = await discover()
         guard !Task.isCancelled else { return }
         routes = discovered
+    }
+
+    func canQualify(_ status: ProviderRouteStatus, termsRead: Bool) -> Bool {
+        status.route.capability == .text && status.availability == .detected && termsRead && isEnabled(status.route)
+            && [.versionUnverified, .qualificationMissing].contains(status.reason) && qualifications[status.route] != .running
+    }
+
+    /// Call only from the affirmative confirmation button. Confirmation states the one fixed request and no paid fallback.
+    func qualify(_ status: ProviderRouteStatus, termsRead: Bool) async {
+        guard canQualify(status, termsRead: termsRead) else { return }
+        let route = status.route
+        qualifications[route] = .running
+        let authorization = ProviderAuthorization(route: route, termsRead: termsRead, enabled: isEnabled(route), paidFallbackDisabled: true)
+        switch await qualifier(route, authorization) {
+        case .success:
+            qualifications[route] = .passed
+            await refresh()
+        case .failure(let failure):
+            qualifications[route] = .failed(failure)
+        }
     }
 
     func isEnabled(_ route: ProviderRoute) -> Bool { enabled.contains(route.preferenceID) }

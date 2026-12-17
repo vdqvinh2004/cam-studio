@@ -41,9 +41,10 @@ func studioText(_ key: String) -> String { CamLanguage.text(key, bundle: .module
     private(set) var showsTermsNotice: Bool
 
     init(defaults: UserDefaults = .standard, applyLanguage: @escaping (CamLanguageChoice) -> Void = { _ in },
-         discover: @escaping @Sendable () async -> [ProviderRouteStatus] = { await ProviderDetection().discover() }) {
+         discover: @escaping @Sendable () async -> [ProviderRouteStatus] = { await ProviderDetection().discover() },
+         qualifier: @escaping StudioProviderSettings.Qualifier = StudioProviderSettings.installedQualifier) {
         self.defaults = defaults
-        providers = StudioProviderSettings(defaults: defaults, discover: discover)
+        providers = StudioProviderSettings(defaults: defaults, discover: discover, qualifier: qualifier)
         self.applyLanguage = applyLanguage
         language = defaults.string(forKey: "studio.language").flatMap(CamLanguageChoice.init(rawValue:)) ?? .system
         showsTermsNotice = !defaults.bool(forKey: "studio.providerTermsRead")

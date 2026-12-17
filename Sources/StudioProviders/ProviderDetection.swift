@@ -15,6 +15,13 @@ public struct ProviderRouteStatus: Equatable, Sendable {
     /// Passive installer label, not a runtime probe or a grant of launch authority.
     public let version: String?
     public var termsURL: URL { route.provider.termsURL }
+
+    public init(route: ProviderRoute, availability: ProviderAvailability, reason: ProviderStatusReason, version: String?) {
+        self.route = route
+        self.availability = availability
+        self.reason = reason
+        self.version = version
+    }
 }
 
 public struct ProviderDetection: Sendable {
