@@ -215,10 +215,17 @@ struct ProviderTerminal {
                     payload = record["structured_output"] as? [String: Any]
                 }
             case "system":
-                guard !initialized, record["subtype"] as? String == "init",
-                      let tools = record["tools"] as? [String], tools.allSatisfy({ $0 == "StructuredOutput" }),
-                      (record["mcp_servers"] as? [Any] ?? []).isEmpty else { throw .invalidOutput }
-                initialized = true
+                guard let subtype = record["subtype"] as? String else { throw .invalidOutput }
+                if subtype == "init" {
+                    guard !initialized, let tools = record["tools"] as? [String], tools == ["StructuredOutput"],
+                          (record["mcp_servers"] as? [Any] ?? []).isEmpty,
+                          record["apiKeySource"] as? String == "none",
+                          record["permissionMode"] as? String == "dontAsk" else { throw .invalidOutput }
+                    initialized = true
+                } else {
+                    // Only observed non-tool lifecycle/status notices; hooks and external integrations stay off.
+                    guard ["ui_invalidate", "status", "thinking_tokens"].contains(subtype) else { throw .invalidOutput }
+                }
             case "rate_limit_event":
                 guard let info = record["rate_limit_info"] as? [String: Any], let status = info["status"] as? String,
                       ["allowed", "allowed_warning", "rejected"].contains(status) else { throw .invalidOutput }
@@ -256,12 +263,13 @@ struct ProviderTerminal {
 
     static func openCode(_ transcript: ProviderTranscript) throws(ProviderFailure) -> String {
         var session: String?, completed = false, response: String?, failure: ProviderFailure?
+        var messageID: String?, partID: String?
         for record in try records(transcript) {
             guard !completed, let type = record["type"] as? String, let id = record["sessionID"] as? String,
                   !id.isEmpty, session == nil || session == id else { throw .invalidOutput }
             if type == "error" {
                 guard let error = record["error"] as? [String: Any] else { throw .invalidOutput }
-                failure = problem(error["name"] as? String) ?? .providerUnavailable
+                failure = problem((error["name"] ?? error["type"]) as? String) ?? .providerUnavailable
                 completed = true
                 continue
             }
@@ -270,13 +278,19 @@ struct ProviderTerminal {
             case "step_start":
                 guard session == nil, part["type"] as? String == "step-start" else { throw .invalidOutput }
                 session = id
+                messageID = part["messageID"] as? String
             case "text":
-                guard session != nil, response == nil, part["type"] as? String == "text", let text = part["text"] as? String
-                else { throw .invalidOutput }
-                response = text
+                guard session != nil, part["type"] as? String == "text", let text = part["text"] as? String,
+                      part["messageID"] as? String == messageID else { throw .invalidOutput }
+                let id = part["id"] as? String
+                if let previous = response {
+                    guard let id, id == partID, previous.utf8.count + text.utf8.count <= 131_072 else { throw .invalidOutput }
+                }
+                partID = id
+                response = (response ?? "") + text
             case "step_finish":
-                guard session != nil, part["type"] as? String == "step-finish", let reason = part["reason"] as? String
-                else { throw .invalidOutput }
+                guard session != nil, part["type"] as? String == "step-finish", let reason = part["reason"] as? String,
+                      part["messageID"] as? String == messageID else { throw .invalidOutput }
                 completed = true
                 if reason != "stop" { failure = reason == "content-filter" ? .refused : .invalidOutput }
             default: throw .invalidOutput

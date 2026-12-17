@@ -4,6 +4,7 @@ import Foundation
 struct ProcessCommand: Sendable {
     let executable: ExecutableIdentity
     let arguments: [String]
+    var native: NativeCLIProfile? = nil
 }
 
 struct ProviderTranscript: Sendable {
@@ -194,9 +195,18 @@ private final class JobPipes {
               posix_spawn_file_actions_adddup2(&actions, ends[3], STDOUT_FILENO) == 0,
               posix_spawn_file_actions_adddup2(&actions, ends[5], STDERR_FILENO) == 0 else { throw .providerUnavailable }
 
-        let executable = command.executable.url.path
-        let args = ([executable] + command.arguments).map { strdup($0) } + [nil]
-        let environment = ["HOME=\(scratch.path)", "TMPDIR=\(scratch.path)", "PATH=/usr/bin:/bin", "LANG=en_US.UTF-8"]
+        let executable: String, arguments: [String], environment: [String]
+        if let native = command.native {
+            guard let launch = native.launch(executable: command.executable.url, arguments: command.arguments, scratch: scratch) else {
+                throw .notCleared
+            }
+            (executable, arguments, environment) = launch
+        } else {
+            executable = command.executable.url.path
+            arguments = command.arguments
+            environment = ["HOME=\(scratch.path)", "TMPDIR=\(scratch.path)", "PATH=/usr/bin:/bin", "LANG=en_US.UTF-8"]
+        }
+        let args = ([executable] + arguments).map { strdup($0) } + [nil]
         let env = environment.map { strdup($0) } + [nil]
         defer { for pointer in args + env { free(pointer) } }
         guard args.dropLast().allSatisfy({ $0 != nil }), env.dropLast().allSatisfy({ $0 != nil }) else {

@@ -1,0 +1,279 @@
+import Darwin
+import Foundation
+import Security
+
+public struct ProviderQualificationRequest: Sendable {
+    public let operation: ProviderOperation
+    public let version: String
+    fileprivate let installed: RuntimeInstallation
+}
+
+public struct ProviderQualificationResult: Sendable {
+    public let route: ProviderRoute
+    public let version: String
+}
+
+/// Redacted observation of a qualification probe. Never contains prompt text, model output or stderr.
+struct ProviderProbeObservation: Sendable {
+    let argv: [String]
+    let eventTypes: [String]
+    let duration: Duration
+    let stdoutBytes: Int
+    let exitStatus: Int32?
+}
+
+/// A user-approved fixed probe can qualify an exact installed text runtime, not an account or a still route.
+public struct ProviderQualificationService: Sendable {
+    private let process: ProviderProcess
+    private let testInstallation: RuntimeInstallation?
+    private let store: RuntimeQualificationStore
+
+    public init(storage: URL) {
+        process = ProviderProcess(storage: storage)
+        testInstallation = nil
+        store = RuntimeQualificationStore(storage: storage)
+    }
+
+    init(process: ProviderProcess, testExecutable: ExecutableIdentity, version: String) {
+        self.process = process
+        testInstallation = RuntimeInstallation(executable: testExecutable, version: version, native: nil)
+        store = RuntimeQualificationStore(storage: process.storage)
+    }
+
+    public func prepare(_ route: ProviderRoute, authorization: ProviderAuthorization,
+                        explicitChoice: URL? = nil) async -> Result<ProviderQualificationRequest, ProviderFailure> {
+        if let failure = authorization.failure(for: route) { return .failure(failure) }
+        guard route.capability == .text else { return .failure(.unsupported) }
+        guard case .success(let installed) = await installation(route, explicitChoice: explicitChoice) else {
+            return .failure(.notCleared)
+        }
+        let operation = ProviderOperation(id: UUID(), baseRevisionID: UUID(), route: route, purpose: .qualification, prompt: Self.prompt)
+        return .success(ProviderQualificationRequest(operation: operation, version: installed.version, installed: installed))
+    }
+
+    public func qualify(_ request: ProviderQualificationRequest, authorization: ProviderAuthorization, consent: ProviderConsent,
+                        progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in }) async
+        -> Result<ProviderQualificationResult, ProviderFailure> {
+        await qualify(request, authorization: authorization, consent: consent, progress: progress, observe: nil)
+    }
+
+    func qualify(_ request: ProviderQualificationRequest, authorization: ProviderAuthorization, consent: ProviderConsent,
+                 progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in },
+                 observe: (@Sendable (ProviderProbeObservation) -> Void)?) async -> Result<ProviderQualificationResult, ProviderFailure> {
+        let operation = request.operation
+        if let failure = authorization.failure(for: operation.route) { return .failure(failure) }
+        guard operation.purpose == .qualification, operation.route.capability == .text, operation.prompt == Self.prompt else {
+            return .failure(.denied)
+        }
+        let explicit = request.installed.executable.url
+        let current = await installation(operation.route, explicitChoice: explicit)
+        guard case .success(let installed) = current, installed == request.installed else { return .failure(.notCleared) }
+        if store.contains(installed, for: operation.route) { return .failure(.denied) }
+        let started = ContinuousClock.now
+        let observed = Observation()
+        let probe = await TextCLICommand.run(process, installed: installed, operation: operation, consent: consent,
+                                             shape: Self.schema, timeout: .seconds(45), progress: progress,
+                                             observe: { transcript in
+            observed.record(transcript)
+        }, decode: { payload in
+            ProviderJSON.bool(payload["ok"]) == true ? .success(true) : .failure(.invalidOutput)
+        })
+        let elapsed = ContinuousClock.now - started
+        if let observe {
+            observe(ProviderProbeObservation(argv: Self.argv(for: installed, route: operation.route),
+                                             eventTypes: observed.eventTypes, duration: elapsed,
+                                             stdoutBytes: observed.stdoutBytes, exitStatus: observed.exitStatus))
+        }
+        if case .failure(let failure) = probe { return .failure(failure) }
+        guard !Task.isCancelled else { return .failure(.cancelled) }
+        guard store.record(installed, for: operation.route) else { return .failure(.providerUnavailable) }
+        return .success(ProviderQualificationResult(route: operation.route, version: request.version))
+    }
+
+    public func hasEvidence(for route: ProviderRoute, authorization: ProviderAuthorization, explicitChoice: URL? = nil) async -> Bool {
+        if case .success = await authorizedInstallation(route, authorization: authorization, explicitChoice: explicitChoice) { return true }
+        return false
+    }
+
+    func authorizedInstallation(_ route: ProviderRoute, authorization: ProviderAuthorization?, explicitChoice: URL?) async
+        -> Result<RuntimeInstallation, ProviderFailure> {
+        guard let authorization else { return .failure(.denied) }
+        if let failure = authorization.failure(for: route) { return .failure(failure) }
+        let result = await installation(route, explicitChoice: explicitChoice)
+        guard case .success(let installed) = result else { return result }
+        guard store.contains(installed, for: route) else { return .failure(.notCleared) }
+        return result
+    }
+
+    private func installation(_ route: ProviderRoute, explicitChoice: URL?) async -> Result<RuntimeInstallation, ProviderFailure> {
+        if let testInstallation { return .success(testInstallation) }
+        return await Task.detached(priority: .utility) { RuntimeInstallation.resolve(route, explicitChoice: explicitChoice) }.value
+    }
+
+    private static func argv(for installed: RuntimeInstallation, route: ProviderRoute) -> [String] {
+        guard let schema = try? JSONSerialization.data(withJSONObject: schema.schema, options: [.sortedKeys]) else { return [] }
+        return TextCLICommand.arguments(for: route.provider, schema: schema)
+    }
+
+    private static let prompt = "Return exactly the JSON object {\"ok\":true}. Do not use tools, shell, web, or attachments."
+    private static let schema: ProviderShape = .object(["ok": .boolean])
+}
+
+private final class Observation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var types: [String] = []
+    private var bytes = 0
+    private var exit: Int32?
+
+    var eventTypes: [String] { lock.withLock { types } }
+    var stdoutBytes: Int { lock.withLock { bytes } }
+    var exitStatus: Int32? { lock.withLock { exit } }
+
+    func record(_ transcript: ProviderTranscript) {
+        let events = Self.eventTypes(transcript)
+        lock.withLock {
+            types = events
+            bytes = transcript.stdout.count
+            exit = transcript.exitStatus
+        }
+    }
+
+    private static func eventTypes(_ transcript: ProviderTranscript) -> [String] {
+        guard let records = try? ProviderTerminal.records(transcript) else { return [] }
+        return records.map { record in
+            let type = record["type"] as? String ?? "?"
+            if let item = record["item"] as? [String: Any], let kind = item["type"] as? String { return "\(type):\(kind)" }
+            if let part = record["part"] as? [String: Any], let kind = part["type"] as? String { return "\(type):\(kind)" }
+            if let event = record["event"] as? [String: Any], let kind = event["type"] as? String { return "\(type):\(kind)" }
+            if let subtype = record["subtype"] as? String { return "\(type):\(subtype)" }
+            return type
+        }
+    }
+}
+
+struct RuntimeInstallation: Equatable, Sendable {
+    let executable: ExecutableIdentity
+    let version: String
+    let native: NativeCLIProfile?
+
+    static func resolve(_ route: ProviderRoute, explicitChoice: URL?) -> Result<Self, ProviderFailure> {
+        let vendor = route.provider
+        let detection = ProviderDetection()
+        switch detection.locate(vendor, explicit: explicitChoice) {
+        case .missing: return .failure(.missing)
+        case .untrusted: return .failure(.notCleared)
+        case let .found(executable, label):
+            guard executable.architecture == .arm64, executable.isSigned(by: vendor) else { return .failure(.notCleared) }
+            guard let label, label.compare(vendor.reviewedVersion, options: .numeric) != .orderedAscending else { return .failure(.unsupported) }
+            guard let profile = NativeCLIProfile.forRoute(route) else { return .failure(.notCleared) }
+            return .success(Self(executable: executable, version: label, native: profile))
+        }
+    }
+}
+
+private extension ExecutableIdentity {
+    func isSigned(by vendor: ProviderVendor) -> Bool {
+        let (team, identifier) = switch vendor {
+        case .claude: ("Q6L2SF6YDW", "com.anthropic.claude-code")
+        case .codex: ("2DC432GLL2", "codex")
+        case .opencode: ("5NZ4Q7NXJ4", "opencode")
+        }
+        var code: SecStaticCode?, requirement: SecRequirement?
+        let expression = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and identifier \"\(identifier)\""
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(expression as CFString, [], &requirement) == errSecSuccess, let requirement else { return false }
+        // CSCommon.h defines kSecCSNoNetworkAccess outside the Swift-imported flag group.
+        let flags = SecCSFlags(rawValue: (1 << 29) | kSecCSStrictValidate)
+        return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
+    }
+}
+
+struct RuntimeQualificationStore: Sendable {
+    let storage: URL
+    private let builtIns: [Record]
+    // Rotate on any change to commands, containment or terminal/schema checks.
+    static let policyRevision = 1
+
+    struct Record: Codable, Equatable, Sendable {
+        let vendor: String
+        let capability: String
+        let version: String
+        let binarySHA256: String
+        let policyRevision: Int
+    }
+
+    /// Only insert records from verified live runs on this Mac's signed vendor binaries, never from
+    /// fake process fixtures, a version label alone, or a different binary build.
+    static let builtIn: [Record] = [
+        Record(vendor: "claude", capability: "text", version: "2.1.351",
+               binarySHA256: "d316f1795018b33bfe2eac19fc06fce658b99e8ac23a5615faae97c934c6d6a4",
+               policyRevision: 1),
+    ]
+
+    init(storage: URL, builtIns: [Record]? = nil) {
+        self.storage = storage
+        self.builtIns = builtIns ?? Self.builtIn
+    }
+
+    static func digest(_ executable: ExecutableIdentity) -> String {
+        executable.digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func record(for route: ProviderRoute, version: String, executable: ExecutableIdentity) -> Record? {
+        guard ProviderVendor.validVersion(version) else { return nil }
+        return Record(vendor: route.provider.rawValue, capability: route.capability.rawValue, version: version,
+                      binarySHA256: digest(executable), policyRevision: policyRevision)
+    }
+
+    private func filename(_ record: Record) -> String { "\(record.vendor)-\(record.capability)-\(record.version).json" }
+
+    private func openDirectory(create: Bool) -> Int32? {
+        let root = open(storage.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard root >= 0 else { return nil }
+        defer { close(root) }
+        var info = stat()
+        guard fstat(root, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o022 == 0 else { return nil }
+        if create, mkdirat(root, "ProviderQualification", 0o700) != 0, errno != EEXIST { return nil }
+        let fd = openat(root, "ProviderQualification", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        guard fstat(fd, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o777 == 0o700 else { close(fd); return nil }
+        return fd
+    }
+
+    private func stored(_ exact: Record) -> Bool {
+        guard let dir = openDirectory(create: false) else { return false }
+        defer { close(dir) }
+        let file = openat(dir, filename(exact), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+        guard file >= 0 else { return false }
+        defer { close(file) }
+        var info = stat()
+        guard fstat(file, &info) == 0, info.st_uid == getuid(), info.st_nlink == 1, info.st_mode & S_IFMT == S_IFREG,
+              info.st_mode & 0o777 == 0o600, (1...1024).contains(info.st_size) else { return false }
+        var bytes = [UInt8](repeating: 0, count: 1025)
+        let count = read(file, &bytes, bytes.count)
+        guard count == info.st_size, let data = try? ProviderJSON.object(Data(bytes.prefix(count))),
+              Set(data.keys) == ["vendor", "capability", "version", "binarySHA256", "policyRevision"] else { return false }
+        return (try? JSONDecoder().decode(Record.self, from: Data(bytes.prefix(count)))) == exact
+    }
+
+    func contains(route: ProviderRoute, version: String, executable: ExecutableIdentity) -> Bool {
+        guard let exact = Self.record(for: route, version: version, executable: executable) else { return false }
+        return builtIns.contains(exact) || stored(exact)
+    }
+
+    func contains(_ runtime: RuntimeInstallation, for route: ProviderRoute) -> Bool {
+        contains(route: route, version: runtime.version, executable: runtime.executable)
+    }
+
+    func record(_ runtime: RuntimeInstallation, for route: ProviderRoute) -> Bool {
+        guard let exact = Self.record(for: route, version: runtime.version, executable: runtime.executable),
+              let data = try? JSONEncoder().encode(exact), let dir = openDirectory(create: true) else { return false }
+        defer { close(dir) }
+        let temporary = ".\(UUID().uuidString)"
+        let fd = openat(dir, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return false }
+        defer { close(fd); _ = unlinkat(dir, temporary, 0) }
+        return data.withUnsafeBytes { write(fd, $0.baseAddress!, $0.count) == $0.count }
+            && fsync(fd) == 0 && renameat(dir, temporary, dir, filename(exact)) == 0 && fsync(dir) == 0
+    }
+}

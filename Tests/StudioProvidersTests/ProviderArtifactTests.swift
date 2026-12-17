@@ -44,7 +44,10 @@ private func envelope(_ vendor: ProviderVendor, payload: [String: Any]) throws -
     let answer = String(try record(payload).dropLast())
     switch vendor {
     case .claude:
-        return try record(["type": "system", "subtype": "init", "tools": ["StructuredOutput"]])
+        return try record(["type": "system", "subtype": "ui_invalidate"])
+            + record(["type": "system", "subtype": "init", "tools": ["StructuredOutput"], "mcp_servers": [],
+                      "apiKeySource": "none", "permissionMode": "dontAsk"])
+            + record(["type": "system", "subtype": "status", "status": "requesting"])
             + record(["type": "result", "subtype": "success", "is_error": false, "structured_output": payload])
     case .codex:
         return try record(["type": "thread.started", "thread_id": "fixture-thread"])
@@ -155,14 +158,30 @@ private let planContext = ProviderPlanContext(episodeID: episodeID, canonRevisio
     for vendor in ProviderVendor.allCases {
         let operation = planOperation(vendor)
         let result = await adapter.plan(operation, consent: ProviderConsent(approving: operation), context: planContext)
-        #expect(result.failure == (vendor == .opencode ? .unsupported : .notCleared))
+        #expect(result.failure == .denied)
     }
     #expect(try FileManager.default.contentsOfDirectory(atPath: files.root.path).isEmpty)
     let operation = planOperation(.codex)
     let stream = try envelope(.codex, payload: planPayload())
-    let executable = try files.script("[ \"$(/bin/cat)\" = 'Review this lamp' ] || exit 10\nprintf '%s' '\(stream)'")
-    let fixture = TextPlanning(process: ProviderProcess(storage: files.root), testExecutable: executable)
-    #expect(try await fixture.plan(operation, consent: ProviderConsent(approving: operation), context: planContext).get().shots.count == 3)
+    let executable = try files.script("""
+        prompt=$(/bin/cat)
+        if [ "$prompt" = 'Review this lamp' ]; then
+            printf '%s' '\(stream)'
+        elif [ -n "$prompt" ]; then
+            printf '%s\\n' '{"type":"thread.started","thread_id":"fixture"}' '{"type":"turn.started"}' \\
+            '{"type":"item.completed","item":{"type":"agent_message","id":"1","text":"{\\\"ok\\\":true}"}}' \\
+            '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'
+        else exit 10; fi
+        """)
+    let process = ProviderProcess(storage: files.root)
+    let fixture = TextPlanning(process: process, testExecutable: executable, version: "0.179.0")
+    let authorization = ProviderAuthorization(route: operation.route, termsRead: true, enabled: true, paidFallbackDisabled: true)
+    let approval = ProviderConsent(approving: operation)
+    #expect(await fixture.plan(operation, consent: approval, context: planContext, authorization: authorization).failure == .notCleared)
+    let service = ProviderQualificationService(process: process, testExecutable: executable, version: "0.179.0")
+    let probe = try await service.prepare(operation.route, authorization: authorization).get()
+    _ = try await service.qualify(probe, authorization: authorization, consent: ProviderConsent(approving: probe.operation)).get()
+    #expect(try await fixture.plan(operation, consent: approval, context: planContext, authorization: authorization).get().shots.count == 3)
 }
 
 private func syntheticPNG() throws -> Data {
@@ -190,8 +209,9 @@ private func syntheticPNG() throws -> Data {
         + record(["type": "item.completed", "item": ["type": "tool_call", "id": "image", "tool": "image_generation"]])
         + record(["type": "turn.completed", "usage": ["input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 1]])
     let operation = CodexStills.operation(id: UUID(), baseRevisionID: base, prompt: "Illustrative lamp", references: [])
+    let authorization = ProviderAuthorization(route: operation.route, termsRead: true, enabled: true, paidFallbackDisabled: true)
     #expect(await CodexStills(storage: files.root).generate(operation, consent: ProviderConsent(approving: operation),
-                                                          references: []).failure == .notCleared)
+                                                          references: [], authorization: authorization).failure == .notCleared)
     let output = "output/result.png"
     let copy = "/bin/cp '\(input.path)' '\(output)'"
     let rights = StillOutputRights(model: "fixture-image-model", record: "fixture rights; not live evidence")
@@ -208,7 +228,8 @@ private func syntheticPNG() throws -> Data {
     for (command, events, allowed, failure) in variants {
         let executable = try files.script("\(command) || exit 1\nprintf '%s' '\(events)'")
         let adapter = CodexStills(process: ProviderProcess(storage: files.root), testExecutable: executable, rights: allowed)
-        let result = await adapter.generate(operation, consent: ProviderConsent(approving: operation), references: [])
+        let result = await adapter.generate(operation, consent: ProviderConsent(approving: operation), references: [],
+                                            authorization: authorization)
         #expect(result.failure == failure)
         if failure == nil {
             let still = try result.get()
@@ -222,9 +243,10 @@ private func syntheticPNG() throws -> Data {
     let reference = StillReference(png: png, approvedForUpload: true)
     let boundOperation = CodexStills.operation(id: UUID(), baseRevisionID: base, prompt: "Illustrative lamp", references: [reference])
     #expect(await adapter.generate(boundOperation, consent: ProviderConsent(approving: operation),
-                                   references: [reference]).failure == .denied)
+                                   references: [reference], authorization: authorization).failure == .denied)
     #expect(await adapter.generate(boundOperation, consent: ProviderConsent(approving: boundOperation),
-                                   references: [StillReference(png: png, approvedForUpload: false)]).failure == .denied)
+                                   references: [StillReference(png: png, approvedForUpload: false)],
+                                   authorization: authorization).failure == .denied)
     #expect(await adapter.generate(boundOperation, consent: ProviderConsent(approving: boundOperation),
-                                   references: [reference]).failure == nil)
+                                   references: [reference], authorization: authorization).failure == nil)
 }

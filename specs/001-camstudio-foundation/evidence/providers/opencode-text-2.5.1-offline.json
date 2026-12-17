@@ -1,0 +1,19 @@
+{
+  "binarySHA256": "4f257ba99f62159f66a449b3142b094789a65b24cdfc6954aecb4d707dd3bd05",
+  "bundleIdentifier": "opencode",
+  "date": "2026-12-18",
+  "decision": "ProviderDetection reports unsupported/stdinUnavailable and NativeCLIProfile.forRoute returns nil for opencode.",
+  "liveCalls": 0,
+  "outcome": "kept off",
+  "platform": "macOS 27.0.1 arm64",
+  "policyRevision": 1,
+  "provider": "opencode",
+  "reasons": [
+    "opencode auth list reports no authenticated integrations; opencode models lists only opencode/* entries, not the requested opencode-go default/Go model.",
+    "opencode run help documents a positional message argument and no stdin input flag; no real stdin route was qualified, so argv prompts are not allowed."
+  ],
+  "route": "opencode/text",
+  "signedTeamID": "5NZ4Q7NXJ4",
+  "stage": "not_probed",
+  "version": "2.5.1"
+}

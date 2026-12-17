@@ -40,7 +40,7 @@ private struct FakeInstallations {
     let results = await files.detection.discover()
     let text = results.filter { $0.route.capability == .text }
     #expect(text.map(\.route.provider) == [.claude, .codex, .opencode])
-    #expect(text.map(\.availability) == [.notCleared, .missing, .unsupported])
+    #expect(text.map(\.availability) == [.detected, .missing, .unsupported])
     #expect(text.map(\.reason) == [.qualificationMissing, .notInstalled, .unsupportedVersion])
     #expect(text.map(\.version) == ["2.1.351", nil, "2.4.0"])
     #expect(results.first { $0.route.capability == .still }?.route.provider == .codex)
@@ -67,52 +67,128 @@ private struct FakeInstallations {
         .first { $0.route.provider == .codex }?.reason == .untrustedInstallation)
 }
 
-@Test func qualificationKeepsCapabilityAccountBillingAndQuotaSeparate() async throws {
+@Test func runtimeQualificationRecordMakesOnlyItsExactRouteVersionAndBinaryReady() async throws {
     let files = try FakeInstallations()
     defer { files.folder.clean() }
     let binary = try files.install(.codex, version: "0.178.0")
     let identity = try #require(ExecutableIdentity.inspect(binary.resolvingSymlinksInPath()))
     let text = try #require(ProviderRoute(provider: .codex, capability: .text))
-    var proof = ProviderQualification(route: text, identity: identity, version: "0.178.0")
-    func status(_ evidence: ProviderQualification) async throws -> ProviderRouteStatus {
-        let results = await ProviderDetection(home: files.home, installerPrefixes: [files.prefix], qualifications: [evidence]).discover()
-        return try #require(results.first { $0.route == text })
+    let still = try #require(ProviderRoute(provider: .codex, capability: .still))
+    let root = files.folder.root.appending(path: "storage")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+    let store = RuntimeQualificationStore(storage: root)
+    let detection = ProviderDetection(home: files.home, installerPrefixes: [files.prefix], store: store)
+    func status(_ route: ProviderRoute) async throws -> ProviderRouteStatus {
+        try #require(await detection.discover().first { $0.route == route })
     }
-    #expect(try await status(proof).reason == .termsUnverified)
-    proof.termsCleared = true
-    #expect(try await status(proof).reason == .capabilityUnverified)
-    proof.capabilityVerified = true
-    #expect(try await status(proof).reason == .stdinUnavailable)
-    proof.stdinSupported = true
-    #expect(try await status(proof).reason == .isolationUnverified)
-    proof.isolated = true
-    #expect(try await status(proof).reason == .accountUnverified)
-    proof.account = .signedOut
-    #expect(try await status(proof).availability == .signInNeeded)
-    proof.account = .signedIn
-    #expect(try await status(proof).reason == .billingUnverified)
-    proof.billing = .paidExtrasPossible
-    #expect(try await status(proof).reason == .paidExtrasPossible)
-    proof.billing = .subscriptionOnly
-    #expect(try await status(proof).reason == .quotaUnverified)
-    proof.quota = .exhausted
-    #expect(try await status(proof).availability == .quotaBlocked)
-    proof.quota = .available
-    #expect(try await status(proof).availability == .ready)
-    let still = await ProviderDetection(home: files.home, installerPrefixes: [files.prefix], qualifications: [proof]).discover()
-    #expect(still.first { $0.route.capability == .still }?.reason == .qualificationMissing)
-    let expired = proof.validUntil
-    proof.validUntil = .distantPast
-    #expect(try await status(proof).reason == .qualificationMissing)
-    proof.validUntil = expired
-    // Same trusted path and version label, but a different file identity.
+    #expect(try await status(text).availability == .detected)
+    #expect(try await status(text).reason == .qualificationMissing)
+    #expect(try await status(still).availability == .notCleared)
+    #expect(try await status(still).reason == .qualificationMissing)
+    let runtime = RuntimeInstallation(executable: identity, version: "0.178.0", native: .codex)
+    #expect(store.record(runtime, for: text))
+    #expect(try await status(text).availability == .ready)
+    #expect(try await status(text).reason == .none)
+    #expect(try await status(still).availability == .notCleared)
+    // Same trusted path and version label, but a different file identity does not reuse the record.
     var changed = try Data(contentsOf: binary)
     changed.append(0)
     try changed.write(to: binary)
-    #expect(try await status(proof).reason == .qualificationMissing)
+    #expect(try await status(text).availability == .detected)
+    #expect(try await status(text).reason == .qualificationMissing)
+    // A newer installed version is locally qualifiable, not permanently unavailable.
+    try FileManager.default.removeItem(at: files.prefix.appending(path: "bin/codex"))
+    let newer = try files.install(.codex, version: "0.179.0")
+    #expect(try await status(text).version == "0.179.0")
+    #expect(try await status(text).availability == .detected)
+    #expect(try await status(text).reason == .versionUnverified)
+    let newerIdentity = try #require(ExecutableIdentity.inspect(newer.resolvingSymlinksInPath()))
+    #expect(store.record(RuntimeInstallation(executable: newerIdentity, version: "0.179.0", native: .codex), for: text))
+    #expect(try await status(text).availability == .ready)
+    #expect(try await status(text).reason == .none)
 }
 
-@Test func matchingOpenCodeVersionIsDetectedButCannotUseArgvForThePrompt() async throws {
+@Test func builtInRecordsApplyOnlyToTheExactLiveVerifiedBinaryAndPolicy() async throws {
+    let files = try FakeInstallations()
+    defer { files.folder.clean() }
+    let binary = try files.install(.claude, version: "2.1.351")
+    let identity = try #require(ExecutableIdentity.inspect(binary.resolvingSymlinksInPath()))
+    let text = try #require(ProviderRoute(provider: .claude, capability: .text))
+    #expect(RuntimeQualificationStore.builtIn.contains(RuntimeQualificationStore.Record(
+        vendor: "claude", capability: "text", version: "2.1.351",
+        binarySHA256: "d316f1795018b33bfe2eac19fc06fce658b99e8ac23a5615faae97c934c6d6a4",
+        policyRevision: RuntimeQualificationStore.policyRevision)))
+    let root = files.folder.root.appending(path: "builtin-storage")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    let defaultStore = RuntimeQualificationStore(storage: root)
+    let defaultDetection = ProviderDetection(home: files.home, installerPrefixes: [files.prefix], store: defaultStore)
+    // The fixture binary has a different digest, so the Mac's built-in record must not match it.
+    #expect(try await defaultDetection.discover().first { $0.route == text }?.availability == .detected)
+    let exact = try #require(RuntimeQualificationStore.record(for: text, version: "2.1.351", executable: identity))
+    let injectedStore = RuntimeQualificationStore(storage: root, builtIns: [exact])
+    let injected = ProviderDetection(home: files.home, installerPrefixes: [files.prefix], store: injectedStore)
+    #expect(try await injected.discover().first { $0.route == text }?.availability == .ready)
+    let still = try #require(ProviderRoute(provider: .codex, capability: .still))
+    #expect(injectedStore.contains(route: text, version: "2.1.351", executable: identity))
+    #expect(!injectedStore.contains(route: text, version: "2.1.352", executable: identity))
+    #expect(!injectedStore.contains(route: still, version: "2.1.351", executable: identity))
+}
+
+@Test func staleOrCorruptStoredQualificationNeverEnablesRoute() async throws {
+    let files = try FakeInstallations()
+    defer { files.folder.clean() }
+    let binary = try files.install(.codex, version: "0.178.0")
+    let identity = try #require(ExecutableIdentity.inspect(binary.resolvingSymlinksInPath()))
+    let text = try #require(ProviderRoute(provider: .codex, capability: .text))
+    let root = files.folder.root.appending(path: "stale-storage")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    let store = RuntimeQualificationStore(storage: root)
+    let detection = ProviderDetection(home: files.home, installerPrefixes: [files.prefix], store: store)
+    let folder = root.appending(path: "ProviderQualification", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    let recordPath = folder.appending(path: "codex-text-0.178.0.json")
+    let exact = try #require(RuntimeQualificationStore.record(for: text, version: "0.178.0", executable: identity))
+    let stale = RuntimeQualificationStore.Record(vendor: exact.vendor, capability: exact.capability, version: exact.version,
+                                                  binarySHA256: exact.binarySHA256, policyRevision: exact.policyRevision - 1)
+    try JSONEncoder().encode(stale).write(to: recordPath)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: recordPath.path)
+    #expect(!store.contains(route: text, version: "0.178.0", executable: identity))
+    #expect(try await detection.discover().first { $0.route == text }?.availability == .detected)
+    try Data("{\"binarySHA256\":\"corrupt\"}".utf8).write(to: recordPath)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: recordPath.path)
+    #expect(!store.contains(route: text, version: "0.178.0", executable: identity))
+    #expect(try await detection.discover().first { $0.route == text }?.availability == .detected)
+    try JSONEncoder().encode(exact).write(to: recordPath)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: recordPath.path)
+    #expect(store.contains(route: text, version: "0.178.0", executable: identity))
+    #expect(try await detection.discover().first { $0.route == text }?.availability == .ready)
+}
+
+@Test func accountStateFilesDoNotMakeRoutesReadyOrGetExecuted() async throws {
+    let files = try FakeInstallations()
+    defer { files.folder.clean() }
+    _ = try files.install(.claude, version: "2.1.351")
+    _ = try files.install(.codex, version: "0.178.0")
+    let marker = files.folder.root.appending(path: "launched")
+    for path in [".claude.json", ".codex/auth.json", ".codex/config.toml", ".local/share/opencode/auth.json",
+                 ".local/share/opencode/opencode.db"] {
+        let file = files.home.appending(path: path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("/usr/bin/touch '\(marker.path)'\n{\"sentinel\":\"account state must not be queried\"}".utf8).write(to: file)
+    }
+    let root = files.folder.root.appending(path: "account-storage")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    let detection = ProviderDetection(home: files.home, installerPrefixes: [files.prefix], store: RuntimeQualificationStore(storage: root))
+    let statuses = await detection.discover().filter { $0.route.capability == .text }
+    let claude = try #require(statuses.first { $0.route.provider == .claude })
+    let codex = try #require(statuses.first { $0.route.provider == .codex })
+    #expect(claude.availability == .detected && claude.reason == .qualificationMissing)
+    #expect(codex.availability == .detected && codex.reason == .qualificationMissing)
+    #expect(!FileManager.default.fileExists(atPath: marker.path))
+}
+
+@Test func openCodeVersionStaysUnsupportedWithoutVettedStdinRoute() async throws {
     let files = try FakeInstallations()
     defer { files.folder.clean() }
     _ = try files.install(.opencode, version: "2.5.1")
@@ -120,4 +196,5 @@ private struct FakeInstallations {
     #expect(route?.version == "2.5.1")
     #expect(route?.availability == .unsupported)
     #expect(route?.reason == .stdinUnavailable)
+    #expect(NativeCLIProfile.forRoute(try #require(ProviderRoute(provider: .opencode, capability: .text))) == nil)
 }

@@ -12,17 +12,22 @@ errors and accessibility labels. Interface language is independent of narration 
 
 ### II. User-Owned Providers, Bounded Effects, No Silent Spending
 
-CamStudio MUST use only the user's already-installed, unmodified vendor CLIs for subscription
-calls, as that user on that Mac. Show the terms notice and vendor links on first run and in
-Providers settings. Detection proves neither authorization nor entitlement; each enabled route
-requires documented terms, capability, and safe runtime evidence. User consent is not vendor
-permission. No token extraction, account sharing, credential proxy, silent fallback, or silent
-charges. Provider calls and any attached data MUST be explicitly in scope of a user action; no
-live call when subscription-only billing, consent, or isolation cannot be established.
+CamStudio MUST use only the user's already-installed, signed-in, unmodified vendor CLIs
+(`claude`, `codex`, `opencode`) for subscription calls, as that user on that Mac. Show the terms
+notice with vendor links on first run and in Settings > Providers. A call is allowed only when:
+(a) the user has read the notice and enabled that route in Settings > Providers; (b) the user
+started the action and explicitly approved the operation and any data sent; and (c) runtime safety
+qualification passes for that installed CLI version. Vendor written permission is not a gate;
+detection proves neither authorization nor entitlement. Keep subscription-only behavior and no
+silent spending: no token extraction, account sharing, credential proxy, API-key fallback, paid
+fallback, or silent charges. If subscription-only use or isolation cannot be established, block
+the call.
 
-Resolve and verify the executable by absolute path, launch directly with fixed arguments and a
-minimal environment, deliver prompts over stdin, and use a fresh private scratch directory. Deny
-unneeded tools, project/home access by model tools, external integrations, hooks, and inherited
+Runtime safety qualification MUST verify an absolute executable path, prompt delivery over stdin,
+fixed arguments, no model tools, web or shell access, a fresh private scratch directory, a minimal
+environment, schema-validated output, cancellation and owned-process cleanup, and no API-key or
+paid fallback. Codex stills may enable only their built-in image tool and need separate
+qualification. Deny project/home access by model tools, external integrations, hooks, and inherited
 API credentials. A working directory or a CLI flag alone is not proof of isolation. Bound time,
 concurrency and input/output; drain streams separately, cancel and reap owned work, and never
 retry an uncertain billable outcome automatically. Require terminal success and schema plus domain
@@ -85,6 +90,15 @@ in a feature. Each amendment documents its rationale, affected artifacts, and an
 compatibility work. Use semantic versions: major for incompatible removals or changes, minor for
 new or expanded rules, patch for non-semantic corrections. Review compliance before implementation
 and before release. [Owner decisions](../../docs/research/DECISIONS.md) control product scope where
-research recommendations differ; they do not establish vendor clearance or runtime evidence.
+research recommendations differ; they do not substitute for runtime safety evidence, and vendor
+written permission is not a gate.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-17 | **Last Amended**: 2026-12-17
+**Amendment 2.0.0 (owner decision 2026-12-17)**: Replaced the vendor permission gate with the
+three-part gate: (a) read the terms notice and enable the route in Settings > Providers, (b) start
+the action with explicit per-operation consent, and (c) pass runtime safety qualification for that
+installed CLI version. Prior detection or permission records cannot enable a route. Built-in
+qualification records apply only to verified CLI versions; a different installed version or binary
+needs a user-approved local self-qualification before creative work. Existing subscription-only,
+no-token-extraction, no-proxy, no-silent-spending and isolation rules remain in force.
+
+**Version**: 2.0.0 | **Ratified**: 2026-12-17 | **Last Amended**: 2026-12-17

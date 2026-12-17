@@ -59,6 +59,7 @@ public struct CodexStills: Sendable {
     }
 
     public func generate(_ operation: ProviderOperation, consent: ProviderConsent, references: [StillReference],
+                         authorization: ProviderAuthorization? = nil,
                          progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in }) async
         -> Result<CodexStillCandidate, ProviderFailure> {
         guard operation.route == Self.route, operation.purpose == .still,
@@ -66,11 +67,13 @@ public struct CodexStills: Sendable {
               references.allSatisfy({ $0.approvedForUpload && !$0.digest.isEmpty }),
               references.reduce(0, { $0 + $1.png.count }) <= StillPNG.byteLimit,
               operation.attachmentDigests == references.map(\.digest) else { return .failure(.denied) }
+        guard let authorization else { return .failure(.denied) }
+        if let failure = authorization.failure(for: Self.route) { return .failure(failure) }
         guard let executable, let rights,
               !rights.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !rights.record.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .failure(.notCleared) }
         let names = references.indices.map { "references/reference-\($0 + 1).png" }
-        let args = TextPlanning.codexBaseArgs + ["--sandbox", "read-only", "--disable", "shell_tool", "--enable", "image_generation"]
+        let args = TextCLICommand.codexBaseArgs + ["--sandbox", "read-only", "--disable", "shell_tool", "--enable", "image_generation"]
             + names.flatMap { ["--image", $0] } + ["-"]
         return await process.run(operation, consent: consent, command: ProcessCommand(executable: executable, arguments: args),
                                  progress: progress, prepare: { scratch in

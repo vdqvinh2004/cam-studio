@@ -32,72 +32,64 @@ public struct ProviderEditContext: Sendable {
 
 public struct TextPlanning: Sendable {
     private let process: ProviderProcess
-    private let executable: ExecutableIdentity?
+    private let qualification: ProviderQualificationService
 
     public init(storage: URL) {
         process = ProviderProcess(storage: storage)
-        executable = nil // Detection never supplies launch authority. No CLI has qualified isolation or billing evidence.
+        qualification = ProviderQualificationService(storage: storage)
     }
 
-    init(process: ProviderProcess, testExecutable: ExecutableIdentity) {
+    init(process: ProviderProcess, testExecutable: ExecutableIdentity, version: String) {
         self.process = process
-        executable = testExecutable
+        qualification = ProviderQualificationService(process: process, testExecutable: testExecutable, version: version)
     }
 
     public func plan(_ operation: ProviderOperation, consent: ProviderConsent, context: ProviderPlanContext,
+                     authorization: ProviderAuthorization? = nil, explicitChoice: URL? = nil,
                      progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in }) async -> Result<Episode, ProviderFailure> {
         guard operation.purpose == .plan else { return .failure(.denied) }
-        return await run(operation, consent: consent, shape: Self.planShape, progress: progress) {
-            Self.decodePlan($0, operation: operation, context: context)
+        return await run(operation, consent: consent, authorization: authorization, explicitChoice: explicitChoice,
+                         shape: Self.planShape, progress: progress) { payload in
+            Self.plan(payload, operation: operation, context: context)
         }
     }
 
     public func edit(_ operation: ProviderOperation, consent: ProviderConsent, context: ProviderEditContext,
+                     authorization: ProviderAuthorization? = nil, explicitChoice: URL? = nil,
                      progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in }) async -> Result<EditIntent, ProviderFailure> {
         guard operation.purpose == .edit else { return .failure(.denied) }
-        return await run(operation, consent: consent, shape: Self.editShape, progress: progress) {
-            Self.decodeEdit($0, operation: operation, context: context)
+        return await run(operation, consent: consent, authorization: authorization, explicitChoice: explicitChoice,
+                         shape: Self.editShape, progress: progress) { payload in
+            Self.edit(payload, operation: operation, context: context)
         }
     }
 
-    private func run<Candidate: Sendable>(_ operation: ProviderOperation, consent: ProviderConsent, shape: ProviderShape,
+    private func run<Candidate: Sendable>(_ operation: ProviderOperation, consent: ProviderConsent,
+                                          authorization: ProviderAuthorization?, explicitChoice: URL?, shape: ProviderShape,
                                           progress: @escaping @Sendable (ProviderProgress) -> Void,
-                                          decode: @escaping @Sendable (ProviderTranscript) -> Result<Candidate, ProviderFailure>) async
+                                          decode: @escaping @Sendable ([String: Any]) -> Result<Candidate, ProviderFailure>) async
         -> Result<Candidate, ProviderFailure> {
         guard operation.route.capability == .text, operation.attachmentDigests.isEmpty else { return .failure(.denied) }
-        let provider = operation.route.provider
-        // The documented OpenCode prompt is argv, not private stdin; parse fixtures but never launch it.
-        guard provider != .opencode else { return .failure(.unsupported) }
-        guard let executable else { return .failure(.notCleared) }
-        guard let schema = try? JSONSerialization.data(withJSONObject: shape.schema, options: [.sortedKeys]) else {
-            return .failure(.providerUnavailable)
+        switch await qualification.authorizedInstallation(operation.route, authorization: authorization, explicitChoice: explicitChoice) {
+        case .failure(let failure): return .failure(failure)
+        case .success(let installed):
+            return await TextCLICommand.run(process, installed: installed, operation: operation, consent: consent,
+                                            shape: shape, progress: progress, decode: decode)
         }
-        let arguments: [String] = switch provider {
-        case .claude:
-            ["-p", "--input-format", "text", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-             "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}",
-             "--tools", "", "--disable-slash-commands", "--permission-mode", "dontAsk", "--json-schema", String(decoding: schema, as: UTF8.self)]
-        case .codex:
-            Self.codexBaseArgs + ["--sandbox", "read-only", "--disable", "shell_tool", "--disable", "image_generation",
-                                  "--output-schema", "schema.json", "-"]
-        case .opencode: []
-        }
-        return await process.run(operation, consent: consent, command: ProcessCommand(executable: executable, arguments: arguments),
-                                 progress: progress, prepare: { scratch in
-            guard provider == .codex else { return nil }
-            do { try schema.write(to: scratch.appending(path: "schema.json"), options: .withoutOverwriting); return nil }
-            catch { return .providerUnavailable }
-        }, finish: { transcript, _ in decode(transcript) })
     }
-
-    static let codexBaseArgs = ["--ask-for-approval", "never", "-c", "web_search=\"disabled\"", "exec", "--json", "--color", "never",
-                                "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules"]
 
     static func decodePlan(_ transcript: ProviderTranscript, operation: ProviderOperation,
                            context: ProviderPlanContext) -> Result<Episode, ProviderFailure> {
         guard operation.route.capability == .text, operation.purpose == .plan else { return .failure(.denied) }
-        return Result { () throws(ProviderFailure) -> Episode in
-            let output: PlanOutput = try decode(transcript, provider: operation.route.provider, shape: planShape)
+        return Result { () throws(ProviderFailure) -> [String: Any] in
+            try TextCLICommand.payload(from: transcript, provider: operation.route.provider, shape: planShape)
+        }.flatMap { plan($0, operation: operation, context: context) }
+    }
+
+    private static func plan(_ payload: [String: Any], operation: ProviderOperation,
+                             context: ProviderPlanContext) -> Result<Episode, ProviderFailure> {
+        Result { () throws(ProviderFailure) -> Episode in
+            let output: PlanOutput = try decode(payload)
             guard output.version == 1, output.baseRevisionID == operation.baseRevisionID else { throw .invalidOutput }
             let episode = Episode(id: output.id, brief: context.brief, canonRevisionID: output.canonRevisionID,
                                   shots: output.shots, editions: output.editions)
@@ -112,8 +104,15 @@ public struct TextPlanning: Sendable {
     static func decodeEdit(_ transcript: ProviderTranscript, operation: ProviderOperation,
                            context: ProviderEditContext) -> Result<EditIntent, ProviderFailure> {
         guard operation.route.capability == .text, operation.purpose == .edit else { return .failure(.denied) }
-        return Result { () throws(ProviderFailure) -> EditIntent in
-            let output: EditOutput = try decode(transcript, provider: operation.route.provider, shape: editShape)
+        return Result { () throws(ProviderFailure) -> [String: Any] in
+            try TextCLICommand.payload(from: transcript, provider: operation.route.provider, shape: editShape)
+        }.flatMap { edit($0, operation: operation, context: context) }
+    }
+
+    private static func edit(_ payload: [String: Any], operation: ProviderOperation,
+                             context: ProviderEditContext) -> Result<EditIntent, ProviderFailure> {
+        Result { () throws(ProviderFailure) -> EditIntent in
+            let output: EditOutput = try decode(payload)
             guard output.version == 1 else { throw .invalidOutput }
             if case let .changeNarrator(language, voice) = output.intent.operation {
                 guard context.eligibleVoices[language]?.contains(voice) == true else { throw .invalidOutput }
@@ -125,17 +124,8 @@ public struct TextPlanning: Sendable {
         }
     }
 
-    private static func decode<Output: Decodable>(_ transcript: ProviderTranscript, provider: ProviderVendor, shape: ProviderShape)
-        throws(ProviderFailure) -> Output {
-        let object: [String: Any]
-        switch provider {
-        case .claude: object = try ProviderTerminal.claude(transcript)
-        case .codex:
-            guard let text = try ProviderTerminal.codex(transcript, still: false).finalText else { throw .invalidOutput }
-            object = try ProviderJSON.object(Data(text.utf8))
-        case .opencode: object = try ProviderJSON.object(Data(ProviderTerminal.openCode(transcript).utf8))
-        }
-        guard shape.accepts(object), let bytes = try? JSONSerialization.data(withJSONObject: object),
+    private static func decode<Output: Decodable>(_ object: [String: Any]) throws(ProviderFailure) -> Output {
+        guard let bytes = try? JSONSerialization.data(withJSONObject: object),
               let output = try? JSONDecoder().decode(Output.self, from: bytes) else { throw .invalidOutput }
         return output
     }

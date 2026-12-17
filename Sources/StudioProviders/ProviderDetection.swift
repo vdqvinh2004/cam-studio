@@ -20,17 +20,19 @@ public struct ProviderRouteStatus: Equatable, Sendable {
 public struct ProviderDetection: Sendable {
     private let home: URL
     private let installerPrefixes: [URL]
-    private let qualifications: [ProviderQualification]
+    private let store: RuntimeQualificationStore?
 
     public init() {
+        let support = URL.applicationSupportDirectory.appending(path: "CamStudio", directoryHint: .isDirectory)
         self.init(home: FileManager.default.homeDirectoryForCurrentUser,
-                  installerPrefixes: [URL(filePath: "/opt/homebrew"), URL(filePath: "/usr/local")])
+                  installerPrefixes: [URL(filePath: "/opt/homebrew"), URL(filePath: "/usr/local")],
+                  store: RuntimeQualificationStore(storage: support))
     }
 
-    init(home: URL, installerPrefixes: [URL], qualifications: [ProviderQualification] = []) {
+    init(home: URL, installerPrefixes: [URL], store: RuntimeQualificationStore? = nil) {
         self.home = home
         self.installerPrefixes = installerPrefixes
-        self.qualifications = qualifications
+        self.store = store
     }
 
     /// Checks fixed installer locations and optional explicit file choices. Never executes a CLI,
@@ -46,7 +48,7 @@ public struct ProviderDetection: Sendable {
         return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
     }
 
-    private enum Installation {
+    enum Installation {
         case missing, untrusted, found(ExecutableIdentity, version: String?)
     }
 
@@ -68,17 +70,19 @@ public struct ProviderDetection: Sendable {
             if version.compare(baseline, options: .numeric) == .orderedAscending {
                 return make(.unsupported, .unsupportedVersion, version)
             }
-            guard version == baseline else { return make(.detected, .versionUnverified, version) }
-            guard route.provider != .opencode else { return make(.unsupported, .stdinUnavailable, version) }
-            let matches = qualifications.filter {
-                $0.route == route && $0.identity == binary && $0.version == version && Date.now < $0.validUntil
+            // OpenCode has no vetted stdin route or signed-in Go model on this Mac; argv prompts are not allowed.
+            if route.provider == .opencode { return make(.unsupported, .stdinUnavailable, version) }
+            if store?.contains(route: route, version: version, executable: binary) == true {
+                return make(.ready, .none, version)
             }
-            guard matches.count == 1, let proof = matches.first else { return make(.notCleared, .qualificationMissing, version) }
-            return make(proof.status.0, proof.status.1, version)
+            // Runtime safety qualification is local, user-approved, and per exact vendor version and binary.
+            // Text routes can self-qualify with the stdin probe; other capabilities need built-in evidence.
+            guard NativeCLIProfile.forRoute(route) != nil else { return make(.notCleared, .qualificationMissing, version) }
+            return make(.detected, version == baseline ? .qualificationMissing : .versionUnverified, version)
         }
     }
 
-    private func locate(_ vendor: ProviderVendor, explicit choice: URL?) -> Installation {
+    func locate(_ vendor: ProviderVendor, explicit choice: URL?) -> Installation {
         let name = vendor.rawValue
         let localPath = vendor == .opencode ? ".opencode/bin/\(name)" : ".local/bin/\(name)"
         let candidates = [(location: home.appending(path: localPath), prefix: home, local: true)] + installerPrefixes.map {
@@ -128,8 +132,7 @@ public struct ProviderDetection: Sendable {
         let version: String?
 
         init(label: String? = nil) {
-            guard let label, label.utf8.count <= 32,
-                  label.wholeMatch(of: /[0-9]+\.[0-9]+\.[0-9]+/) != nil else { version = nil; return }
+            guard let label, ProviderVendor.validVersion(label) else { version = nil; return }
             version = label
         }
     }
@@ -145,8 +148,16 @@ public struct ProviderDetection: Sendable {
                 if components.count == 5, components.prefix(4) == [".local", "share", "claude", "versions"] {
                     return Layout(label: String(components[4]))
                 }
+                if components.count == 10, components.prefix(5) == [".local", "share", "claude", "versions", "bundles"],
+                   components.suffix(4) == ["claude.app", "Contents", "MacOS", "claude"] {
+                    return Layout(label: components[5].split(separator: "@").first.map(String.init))
+                }
             case .codex:
                 if path == ".local/bin/codex" { return Layout() }
+                if components.count == 7, components.prefix(4) == [".codex", "packages", "standalone", "releases"],
+                   components.suffix(2) == ["bin", "codex"], components[4].hasSuffix("-aarch64-apple-darwin") {
+                    return Layout(label: String(components[4].dropLast("-aarch64-apple-darwin".count)))
+                }
                 if components.count == 6, components.prefix(4) == [".local", "share", "codex", "versions"], components[5] == "codex" {
                     return Layout(label: String(components[4]))
                 }
@@ -173,54 +184,17 @@ public struct ProviderDetection: Sendable {
     }
 }
 
-private extension ProviderVendor {
+extension ProviderVendor {
+    static func validVersion(_ label: String) -> Bool {
+        label.utf8.count <= 32 && label.wholeMatch(of: /[0-9]+\.[0-9]+\.[0-9]+/) != nil
+    }
+
     /// The researched protocol baselines, not blanket support for these or any later versions.
     var reviewedVersion: String {
         switch self {
         case .claude: "2.1.351"
         case .codex: "0.178.0"
         case .opencode: "2.5.1"
-        }
-    }
-}
-
-/// Internal evidence only. The production detection and attempt APIs have no user-supplied qualification override.
-struct ProviderQualification: Sendable {
-    enum Account: Sendable { case unknown, signedOut, signedIn }
-    enum Billing: Sendable { case unknown, paidExtrasPossible, subscriptionOnly }
-    enum Quota: Sendable { case unknown, exhausted, available }
-
-    let route: ProviderRoute
-    let identity: ExecutableIdentity
-    let version: String
-    var validUntil = Date.now.addingTimeInterval(60)
-    var termsCleared = false
-    var capabilityVerified = false
-    var stdinSupported = false
-    var isolated = false
-    var account = Account.unknown
-    var billing = Billing.unknown
-    var quota = Quota.unknown
-
-    var status: (ProviderAvailability, ProviderStatusReason) {
-        guard termsCleared else { return (.notCleared, .termsUnverified) }
-        guard capabilityVerified else { return (.notCleared, .capabilityUnverified) }
-        guard stdinSupported else { return (.unsupported, .stdinUnavailable) }
-        guard isolated else { return (.notCleared, .isolationUnverified) }
-        switch account {
-        case .unknown: return (.notCleared, .accountUnverified)
-        case .signedOut: return (.signInNeeded, .vendorSignInRequired)
-        case .signedIn: break
-        }
-        switch billing {
-        case .unknown: return (.notCleared, .billingUnverified)
-        case .paidExtrasPossible: return (.notCleared, .paidExtrasPossible)
-        case .subscriptionOnly: break
-        }
-        switch quota {
-        case .unknown: return (.notCleared, .quotaUnverified)
-        case .exhausted: return (.quotaBlocked, .quotaExhausted)
-        case .available: return (.ready, .none)
         }
     }
 }

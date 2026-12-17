@@ -1,0 +1,76 @@
+import Foundation
+
+/// Qualification and creative operations exercise the same vendor command and parser.
+enum TextCLICommand {
+    static let codexBaseArgs = ["--ask-for-approval", "never", "-c", "web_search=\"disabled\"", "exec", "--json", "--color", "never",
+                                "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules"]
+
+    static func run<Candidate: Sendable>(_ process: ProviderProcess, installed: RuntimeInstallation, operation: ProviderOperation,
+                                         consent: ProviderConsent, shape: ProviderShape, timeout: Duration? = nil,
+                                         progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in },
+                                         observe: (@Sendable (ProviderTranscript) -> Void)? = nil,
+                                         decode: @escaping @Sendable ([String: Any]) -> Result<Candidate, ProviderFailure>) async
+        -> Result<Candidate, ProviderFailure> {
+        let provider = operation.route.provider
+        guard let schema = try? JSONSerialization.data(withJSONObject: shape.schema, options: [.sortedKeys]) else {
+            return .failure(.providerUnavailable)
+        }
+        let command = ProcessCommand(executable: installed.executable, arguments: arguments(for: provider, schema: schema),
+                                     native: installed.native)
+        return await process.run(operation, consent: consent, command: command, timeout: timeout, progress: progress, prepare: { scratch in
+            guard provider == .codex else { return nil }
+            do {
+                try schema.write(to: scratch.appending(path: "schema.json"), options: .withoutOverwriting)
+                guard installed.native == .codex else { return nil }
+                let home = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath()
+                let state = scratch.appending(path: ".codex", directoryHint: .isDirectory)
+                try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false,
+                                                        attributes: [.posixPermissions: 0o700])
+                try FileManager.default.createSymbolicLink(at: state.appending(path: "auth.json"),
+                                                           withDestinationURL: home.appending(path: ".codex/auth.json"))
+                return nil
+            } catch { return .providerUnavailable }
+        }, finish: { transcript, _ in
+            observe?(transcript)
+            return Result { () throws(ProviderFailure) -> [String: Any] in
+                try payload(from: transcript, provider: provider, shape: shape)
+            }.flatMap(decode)
+        })
+    }
+
+    static func arguments(for provider: ProviderVendor, schema: Data) -> [String] {
+        switch provider {
+        case .claude:
+            ["-p", "--input-format", "text", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+             "--no-session-persistence", "--safe-mode", "--restricted", "--setting-sources", "", "--strict-mcp-config",
+             "--mcp-config", "{\"mcpServers\":{}}", "--tools", "", "--disable-slash-commands", "--no-chrome",
+             "--permission-mode", "dontAsk", "--permission-prompts", "none", "--settings",
+             "{\"forceLoginMethod\":\"claudeai\",\"disableAllHooks\":true,\"disableClaudeAiConnectors\":true}",
+             "--json-schema", String(decoding: schema, as: UTF8.self)]
+        case .codex:
+            codexBaseArgs + ["--sandbox", "read-only", "-c", "forced_login_method=\"chatgpt\"", "-c", "model_provider=\"openai\"",
+                             "-c", "tools.update_plan.enabled=false", "-c", "tools.experimental_request_user_input.enabled=false",
+                             "-c", "project_doc_max_bytes=0", "-c", "check_for_update_on_startup=false",
+                             "--disable", "shell_tool", "--disable", "shell_snapshot", "--disable", "view_image", "--disable", "sleep_tool",
+                             "--disable", "code_mode", "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "apps",
+                             "--disable", "hooks", "--disable", "image_generation", "--output-schema", "schema.json", "-"]
+        case .opencode:
+            ["run", "--standalone", "--format", "json", "--model", "opencode-go/kimi-k3", "--agent", "camstudio",
+             "--title", "CamStudio", "--archived"]
+        }
+    }
+
+    static func payload(from transcript: ProviderTranscript, provider: ProviderVendor, shape: ProviderShape)
+        throws(ProviderFailure) -> [String: Any] {
+        let object: [String: Any]
+        switch provider {
+        case .claude: object = try ProviderTerminal.claude(transcript)
+        case .codex:
+            guard let text = try ProviderTerminal.codex(transcript, still: false).finalText else { throw .invalidOutput }
+            object = try ProviderJSON.object(Data(text.utf8))
+        case .opencode: object = try ProviderJSON.object(Data(ProviderTerminal.openCode(transcript).utf8))
+        }
+        guard shape.accepts(object) else { throw .invalidOutput }
+        return object
+    }
+}

@@ -1,0 +1,18 @@
+{
+  "binarySHA256": "0c74a23811249746933bfb63fa345d14486cd88f199701b600ea503466e27532",
+  "bundleIdentifier": "codex",
+  "date": "2026-12-18",
+  "liveCalls": 0,
+  "outcome": "kept off",
+  "platform": "macOS 27.0.1 arm64",
+  "policyRevision": 1,
+  "provider": "codex",
+  "reasons": [
+    "The Codex text probe on this account returned a vendor ChatGPT/Codex usage limit; no still attempt was made against exhausted quota.",
+    "Built-in image_generation/$imagegen tool isolation and approved output/result.png handoff remain unqualified; production CodexStills has no executable/rights and requires separate authorization and qualification."
+  ],
+  "route": "codex/still",
+  "signedTeamID": "2DC432GLL2",
+  "stage": "not_probed",
+  "version": "0.178.0"
+}

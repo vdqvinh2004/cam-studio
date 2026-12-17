@@ -14,7 +14,7 @@
 
 - Q: Does “bilingual” mean one mixed soundtrack or two editions? → A: Two narration and caption editions of the same cut, one language per export (R2 and R3).
 - Q: Must image generation work to make the review? → A: No. Codex is the only AI stills route; use explicitly chosen photo/native graphics when it is unavailable (Decisions 1–2 and R1).
-- Q: Does detecting a signed-in CLI make it safe to generate? → A: No. Block any route without established terms, safety and subscription-only usage; fixture runs confer no permission (Decision 1 and R3).
+- Q: Does detecting a signed-in CLI make it safe to generate? → A: No. The user reads the vendor terms notice, enables the route in Providers and confirms each call. Each version and capability needs runtime safety qualification and subscription-only use; vendor written permission is not a gate (owner decision 2026-12-17).
 - Q: Does saving an episode make its new facts canon? → A: No. Canon approval is separate from saving a draft; episode one stays unchanged (Decision 6 and R3).
 
 ## User Scenarios & Testing
@@ -147,10 +147,20 @@ Settings in both languages; switch update checks off, relaunch, and exercise a b
 - **FR-010**: The app MUST detect the three existing CLIs without installing them, advertising mere
   presence as usability, or asking for credentials. Show the notice and vendor terms links on first
   run and in Providers. Sign-in happens through the respective vendor CLI outside CamStudio.
-- **FR-011**: The app MUST use only a user-selected, cleared subscription route. Before live work it
-  MUST disclose provider, prompt and attachments being sent, and quota implications; it MUST not send
-  unapproved media, use paid extra usage or API fallback, or silently switch routes. If eligibility,
-  billing or safety cannot be verified, block live use and explain why.
+- **FR-011**: The app MUST use the user's own installed, signed-in, unmodified CLI. A call is allowed
+  only when: (a) the user has read the vendor terms notice and enabled that route in Settings >
+  Providers; (b) the user started the action and explicitly approved the provider, prompt,
+  attachments and quota implications; and (c) runtime safety qualification passes for that installed
+  CLI version. Qualification checks an absolute executable path, stdin prompt, fixed argv, no model
+  tools, web or shell access, a fresh scratch directory, a minimal environment, schema-validated
+  output, cancellation, and no API-key or paid fallback. Verified versions may use built-in
+  qualification records. A different installed version or binary requires a user-consented local
+  self-qualification: a tiny no-tools structured-output probe over stdin that checks terminal
+  success, schema decode and absence of tool/web events, recorded per vendor and version in app
+  storage. Keep detection free of account queries. Codex stills may use only the built-in image
+  tool and need separate qualification. Vendor written permission is not a gate. Block unsafe or
+  unverifiable subscription use; never send unapproved media, use paid extra usage or API fallback,
+  or silently switch routes.
 - **FR-012**: The app MUST show progress, offer cancellation, and report missing setup, exhausted
   quota, provider refusal, invalid output, timeout or unknown completion distinctly. Failed, late or
   uncertain results cannot advance the saved project; resuming uses accepted checkpoints only.
@@ -214,7 +224,7 @@ Settings in both languages; switch update checks off, relaunch, and exercise a b
 - Same visual cut; choose one narration language per export and receive its matching captions. Use
   approved recordings for the offline proof or when the optional voice engine is not available.
 - A local test fixture can stand in for authorized planning in acceptance runs. It is not a user
-  provider and does not satisfy live qualification. The owner's unmodified CLI route is the only
-  live route in scope; a route remains disabled until its gates are met.
+  provider and does not satisfy live qualification. The user's unmodified CLI is the only live route
+  in scope. A route stays off until the user opts in and the exact installed runtime is qualified.
 - The app uses the shared CamKit document-app standard, not a menu-bar utility workaround.
   Built-in macOS menu labels follow the system language; app-owned labels follow app language.
