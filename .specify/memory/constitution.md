@@ -1,50 +1,90 @@
-# [PROJECT_NAME] Constitution
-<!-- Example: Spec Constitution, TaskFlow Constitution, etc. -->
+# CamStudio Constitution
 
 ## Core Principles
 
-### [PRINCIPLE_1_NAME]
-<!-- Example: I. Library-First -->
-[PRINCIPLE_1_DESCRIPTION]
-<!-- Example: Every feature starts as a standalone library; Libraries must be self-contained, independently testable, documented; Clear purpose required - no organizational-only libraries -->
+### I. Native macOS, with CamKit as the Standard
 
-### [PRINCIPLE_2_NAME]
-<!-- Example: II. CLI Interface -->
-[PRINCIPLE_2_DESCRIPTION]
-<!-- Example: Every library exposes functionality via CLI; Text in/out protocol: stdin/args → stdout, errors → stderr; Support JSON + human-readable formats -->
+Current Apple platform behavior and the Apple HIG come first. CamStudio MUST be a regular Dock
+and document app with native windows, active-document commands, Settings, and accessible input.
+CamKit defines shared Cam behavior and controls. Add shared gaps to CamKit first; do not copy a
+sibling app or bypass a checker. UI strings MUST be complete in English and Vietnamese, including
+errors and accessibility labels. Interface language is independent of narration and caption language.
 
-### [PRINCIPLE_3_NAME]
-<!-- Example: III. Test-First (NON-NEGOTIABLE) -->
-[PRINCIPLE_3_DESCRIPTION]
-<!-- Example: TDD mandatory: Tests written → User approved → Tests fail → Then implement; Red-Green-Refactor cycle strictly enforced -->
+### II. User-Owned Providers, Bounded Effects, No Silent Spending
 
-### [PRINCIPLE_4_NAME]
-<!-- Example: IV. Integration Testing -->
-[PRINCIPLE_4_DESCRIPTION]
-<!-- Example: Focus areas requiring integration tests: New library contract tests, Contract changes, Inter-service communication, Shared schemas -->
+CamStudio MUST use only the user's already-installed, unmodified vendor CLIs for subscription
+calls, as that user on that Mac. Show the terms notice and vendor links on first run and in
+Providers settings. Detection proves neither authorization nor entitlement; each enabled route
+requires documented terms, capability, and safe runtime evidence. User consent is not vendor
+permission. No token extraction, account sharing, credential proxy, silent fallback, or silent
+charges. Provider calls and any attached data MUST be explicitly in scope of a user action; no
+live call when subscription-only billing, consent, or isolation cannot be established.
 
-### [PRINCIPLE_5_NAME]
-<!-- Example: V. Observability, VI. Versioning & Breaking Changes, VII. Simplicity -->
-[PRINCIPLE_5_DESCRIPTION]
-<!-- Example: Text I/O ensures debuggability; Structured logging required; Or: MAJOR.MINOR.BUILD format; Or: Start simple, YAGNI principles -->
+Resolve and verify the executable by absolute path, launch directly with fixed arguments and a
+minimal environment, deliver prompts over stdin, and use a fresh private scratch directory. Deny
+unneeded tools, project/home access by model tools, external integrations, hooks, and inherited
+API credentials. A working directory or a CLI flag alone is not proof of isolation. Bound time,
+concurrency and input/output; drain streams separately, cancel and reap owned work, and never
+retry an uncertain billable outcome automatically. Require terminal success and schema plus domain
+validation before accepting outputs. Model output is data, never executable code.
 
-## [SECTION_2_NAME]
-<!-- Example: Additional Constraints, Security Requirements, Performance Standards, etc. -->
+### III. Rights-Clean Media and Honest Exports
 
-[SECTION_2_CONTENT]
-<!-- Example: Technology stack requirements, compliance standards, deployment policies, etc. -->
+Each shipped or downloaded dependency, model, voice, and asset MUST have exact-version provenance
+and rights for distribution and intended output use. Check code, model weights, preset consent and
+assets separately. Do not copy restricted reference implementations or accept unknown rights for
+export. System Voices are for private personal previews only and MUST NOT enter exports; do not
+use Personal Voice or OS Live Captions as product media. An unavailable provider or asset MUST
+produce a clear, no-spend recovery path, never a silent substitute. The user installs no media
+runtime by hand. Optional app-managed downloads require affirmative consent, verified pinned
+artifacts, and atomic activation; no downloaded scripts run as part of installation or rendering.
 
-## [SECTION_3_NAME]
-<!-- Example: Development Workflow, Review Process, Quality Gates, etc. -->
+### IV. Portable Projects, Approved Canon, Scoped Regeneration
 
-[SECTION_3_CONTENT]
-<!-- Example: Code review requirements, testing gates, deployment approval process, etc. -->
+A `.camstudio` package MUST own its accepted project data, portable media, series canon, and
+revision history, not depend on a provider chat or machine-local paths. Keep credentials, raw
+provider traces and rebuildable caches out of it. The user alone approves canon changes. Older
+episodes remain intact, and later episodes use the approved facts, assets and revisions. Prompt
+edits MUST preserve unaffected accepted artifacts, show the proposed scope, and commit only
+validated current results as a new revision. Cancelled, failed or late results never replace the
+last good revision. Protect existing documents against corrupt or unsupported packages, interrupted
+saves, and stale work across windows.
+
+### V. Testable Claims and Evidence
+
+Every feature MUST define verifiable success and failure cases. Prove document round-trips,
+scoped edits, cancellation, provider guards, media rights boundaries, and export properties with
+local fixtures before any live qualification. Synthetic evidence does not prove vendor entitlement,
+voice quality, signed release behavior, or native UX. Before release, record real Mac export and
+resource measurements, EN/VI quality checks, and native UI results for both appearances and
+languages, keyboard, accessibility and supported window states. Mark anything unverified as such.
+
+## Platform and Release
+
+CamStudio MUST use the exact CamKit release that supports document apps, with a committed lockfile,
+and pass its source and app checks in build and release. Use current SDK behavior on supported
+Apple Silicon Macs. Follow the CamKit release contract: check GitHub at most daily by default,
+keep user opt-out, and require consent before download or install. Verify digest, signature,
+original signer leaf, app identity and newer tag-matching version. Block replacement while a
+save, render or recovery is active; preserve a manual rollback. Do not claim notarization for a
+project certificate build.
+
+## Quality Gates
+
+Keep design small and separate provider, media, document and revision ownership. Record decisions,
+contract changes, test results and known limits in the feature artifacts. Review source isolation,
+rights and billing gates independently of successful output. Release qualification MUST use the
+actual pinned build and approved routes; drafts and tests grant no live account, spend, or
+publication permission.
 
 ## Governance
-<!-- Example: Constitution supersedes all other practices; Amendments require documentation, approval, migration plan -->
 
-[GOVERNANCE_RULES]
-<!-- Example: All PRs/reviews must verify compliance; Complexity must be justified; Use [GUIDANCE_FILE] for runtime development guidance -->
+This constitution governs specifications, plans, tasks, changes and release reviews. Resolve
+conflicts in the artifacts, or seek an explicit owner-approved amendment; do not waive a rule
+in a feature. Each amendment documents its rationale, affected artifacts, and any transition or
+compatibility work. Use semantic versions: major for incompatible removals or changes, minor for
+new or expanded rules, patch for non-semantic corrections. Review compliance before implementation
+and before release. [Owner decisions](../../docs/research/DECISIONS.md) control product scope where
+research recommendations differ; they do not establish vendor clearance or runtime evidence.
 
-**Version**: [CONSTITUTION_VERSION] | **Ratified**: [RATIFICATION_DATE] | **Last Amended**: [LAST_AMENDED_DATE]
-<!-- Example: Version: 2.1.1 | Ratified: 2025-06-13 | Last Amended: 2025-07-16 -->
+**Version**: 1.0.0 | **Ratified**: 2026-12-17 | **Last Amended**: 2026-12-17
