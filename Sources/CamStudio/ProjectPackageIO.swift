@@ -43,8 +43,18 @@ struct ProjectPackage: Sendable {
 }
 
 enum ProjectPackageIO {
-    enum Issue: Error, Equatable {
-        case invalidLayout, boundsExceeded, unsafeFile, saveConflict
+    enum Issue: LocalizedError, Equatable {
+        case invalidLayout, boundsExceeded, unsafeFile, saveConflict, unsupportedVersion, saveFailed
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidLayout, .unsafeFile: studioText("CamStudio can’t open this damaged or unsafe project.")
+            case .boundsExceeded: studioText("This project exceeds the supported package limits.")
+            case .saveConflict: studioText("This project changed on disk. Reopen it before saving again.")
+            case .unsupportedVersion: studioText("This project uses an unsupported format. Open it with a compatible version of CamStudio.")
+            case .saveFailed: studioText("CamStudio couldn’t save this project. The original hasn’t been replaced.")
+            }
+        }
     }
 
     private static let jsonLimit = 4 * 1024 * 1024

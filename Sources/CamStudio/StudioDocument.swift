@@ -31,20 +31,36 @@ import UniformTypeIdentifiers
 
     struct Reader: DocumentReader {
         @concurrent func read(from source: sending URL, progress: consuming Subprogress) async throws -> sending Snapshot {
-            let package = try ProjectPackageIO.readCoordinated(from: source)
-            let token = package.graph.project.saveToken
-            return Snapshot(package: package, publicationToken: token, openedToken: token, documentURL: nil)
+            do {
+                let package = try ProjectPackageIO.readCoordinated(from: source)
+                let token = package.graph.project.saveToken
+                return Snapshot(package: package, publicationToken: token, openedToken: token, documentURL: nil)
+            } catch ProjectValidationError.unsupportedFormat {
+                throw ProjectPackageIO.Issue.unsupportedVersion
+            } catch let issue as ProjectPackageIO.Issue {
+                throw issue
+            } catch {
+                throw ProjectPackageIO.Issue.invalidLayout
+            }
         }
     }
 
     struct Writer: DocumentWriter {
         @concurrent func write(snapshot: sending Snapshot, to destination: sending URL, previous: sending Snapshot?,
                                progress: consuming Subprogress) async throws {
-            _ = try ProjectPackageIO.saveCoordinated(snapshot.package, to: destination,
-                                                     original: snapshot.documentURL,
-                                                     expecting: previous?.publicationToken ?? snapshot.openedToken,
-                                                     publicationToken: snapshot.publicationToken,
-                                                     beforePublish: { try Task.checkCancellation() })
+            do {
+                _ = try ProjectPackageIO.saveCoordinated(snapshot.package, to: destination,
+                                                         original: snapshot.documentURL,
+                                                         expecting: previous?.publicationToken ?? snapshot.openedToken,
+                                                         publicationToken: snapshot.publicationToken,
+                                                         beforePublish: { try Task.checkCancellation() })
+            } catch let issue as ProjectPackageIO.Issue {
+                throw issue
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw ProjectPackageIO.Issue.saveFailed
+            }
         }
     }
 

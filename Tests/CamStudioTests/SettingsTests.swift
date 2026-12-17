@@ -35,6 +35,17 @@ import Testing
         }
     }
 
+    @Test func packageFailuresExplainRecoveryInBothLanguages() {
+        CamLanguage.$override.withValue(false) {
+            #expect(ProjectPackageIO.Issue.saveConflict.errorDescription ==
+                    "This project changed on disk. Reopen it before saving again.")
+        }
+        CamLanguage.$override.withValue(true) {
+            #expect(ProjectPackageIO.Issue.saveConflict.errorDescription ==
+                    "Dự án này đã thay đổi trên đĩa. Hãy mở lại dự án trước khi lưu lần nữa.")
+        }
+    }
+
     @Test func navigationUsesNativeSettingsCommandAndOrderedPanes() {
         #expect(StudioSettings.Pane.allCases == [.general, .providers, .updates])
         // CamMenus.DocumentCommands owns Cmd-, and CamSettingsWindow owns keyboard navigation.

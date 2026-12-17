@@ -3,6 +3,8 @@
   "strings": {
     "%@ terms": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Điều khoản của %@"}}}},
     "Accept Brief": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Chấp nhận bản mô tả"}}}},
+    "CamStudio can’t open this damaged or unsafe project.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"CamStudio không thể mở dự án bị hỏng hoặc không an toàn này."}}}},
+    "CamStudio couldn’t save this project. The original hasn’t been replaced.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"CamStudio không thể lưu dự án này. Bản gốc chưa bị thay thế."}}}},
     "Cancel": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Hủy"}}}},
     "Cancel Import": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Hủy nhập ảnh"}}}},
     "Check the CLI installation and try again in Providers.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Kiểm tra bản cài đặt CLI rồi thử lại trong phần Nhà cung cấp."}}}},
@@ -43,6 +45,9 @@
     "Shots": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Cảnh quay"}}}},
     "Start CamStudio when you log in to this Mac.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Mở CamStudio khi bạn đăng nhập vào máy Mac này."}}}},
     "System Voice — private preview only": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Giọng hệ thống — chỉ dùng để xem trước riêng tư"}}}},
+    "This project changed on disk. Reopen it before saving again.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Dự án này đã thay đổi trên đĩa. Hãy mở lại dự án trước khi lưu lần nữa."}}}},
+    "This project exceeds the supported package limits.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Dự án này vượt quá giới hạn của gói tài liệu được hỗ trợ."}}}},
+    "This project uses an unsupported format. Open it with a compatible version of CamStudio.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Định dạng của dự án này không được hỗ trợ. Hãy mở bằng phiên bản CamStudio tương thích."}}}},
     "Updates": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Cập nhật"}}}},
     "Visual source": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Nguồn hình ảnh"}}}},
     "Visuals & planning": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Hình ảnh và lập kế hoạch"}}}},
