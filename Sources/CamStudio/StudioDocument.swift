@@ -111,6 +111,8 @@ import os
     struct Writer: DocumentWriter {
         @concurrent func write(snapshot: sending Snapshot, to destination: sending URL, previous: sending Snapshot?,
                                progress: consuming Subprogress) async throws {
+            let lease = StudioActivity.shared.begin(.saving)
+            defer { StudioActivity.shared.end(.saving, lease) }
             do {
                 _ = try ProjectPackageIO.saveCoordinated(snapshot.package, to: destination,
                                                          original: snapshot.documentURL,

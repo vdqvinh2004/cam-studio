@@ -59,6 +59,20 @@ import Testing
         #expect(installer.downloads == 1)
     }
 
+    @Test func activeRenderSaveOrRecoveryDefersInstallAndUnqualifiedInstallStaysClosed() {
+        let activity = StudioActivity()
+        #expect(StudioUpdates.blocker(activity: activity, documentsOpen: false) == "installationNotQualified")
+        #expect(StudioUpdates.blocker(activity: activity, documentsOpen: true) == "documentsOpen")
+        for (kind, reason) in [(StudioActivity.Kind.saving, "savingDocument"), (.rendering, "renderingDocument"),
+                               (.recovering, "recoveringProject")] {
+            let lease = activity.begin(kind)
+            #expect(StudioUpdates.blocker(activity: activity, documentsOpen: true) == reason)
+            #expect(StudioUpdates.describe(reason, waiting: true) != nil)
+            activity.end(kind, lease)
+        }
+        #expect(StudioUpdates.blocker(activity: activity, documentsOpen: false) == "installationNotQualified")
+    }
+
     @Test(arguments: ["signature", "signer", "identity", "version", "checksum", "insecure"])
     func sharedTrustRejectsBadReleaseFixtures(_ fault: String) throws {
         try withPackageDirectory { root in
