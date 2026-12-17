@@ -130,7 +130,7 @@ struct ProviderTerminal {
 
     static func records(_ transcript: ProviderTranscript) throws(ProviderFailure) -> [[String: Any]] {
         guard transcript.stdout.count <= 2_097_152, transcript.stdout.isEmpty || transcript.stdout.last == 10 else { throw .invalidOutput }
-        let lines = transcript.stdout.split(separator: 10, omittingEmptySubsequences: false).dropLast()
+        let lines = transcript.stdout.split(separator: 10, maxSplits: 4097, omittingEmptySubsequences: false).dropLast()
         guard lines.count <= 4096 else { throw .invalidOutput }
         var records: [[String: Any]] = []
         for line in lines { records.append(try ProviderJSON.object(Data(line))) }

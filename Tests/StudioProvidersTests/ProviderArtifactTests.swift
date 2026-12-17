@@ -214,6 +214,7 @@ private func syntheticPNG() throws -> Data {
             let still = try result.get()
             #expect(still.png == png)
             #expect(still.width == 4 && still.height == 3)
+            #expect(still.asset.isExportable && still.asset.digest == Asset.sha256(of: png))
         }
     }
     let executable = try files.script("[ -f references/reference-1.png ] || exit 9\n\(copy)\nprintf '%s' '\(stream)'")

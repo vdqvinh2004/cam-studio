@@ -96,6 +96,7 @@ struct ExecutableIdentity: Equatable, Sendable {
     let url: URL
     let digest: SHA256.Digest
     let owner: uid_t
+    let architecture: CLIArchitecture
     private let file: FileStamp
 
     private struct FileStamp: Equatable, Sendable {
@@ -116,8 +117,15 @@ struct ExecutableIdentity: Equatable, Sendable {
         }
     }
 
+    static func canonical(_ url: URL) -> URL? {
+        guard url.isFileURL, url.path.hasPrefix("/"), !url.path.utf8.contains(0), let path = realpath(url.path, nil) else { return nil }
+        defer { free(path) }
+        guard let text = String(validatingCString: path) else { return nil }
+        return URL(filePath: text)
+    }
+
     static func inspect(_ url: URL) -> Self? {
-        guard url.isFileURL, url.path.hasPrefix("/") else { return nil }
+        guard let canonical = canonical(url) else { return nil }
         let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
@@ -125,18 +133,20 @@ struct ExecutableIdentity: Equatable, Sendable {
         guard fstat(fd, &info) == 0, valid(info), access(url.path, X_OK) == 0 else { return nil }
         let stamp = FileStamp(info)
         let owner = info.st_uid
+        let architecture = CLIArchitecture.inspect(fd, size: info.st_size)
         var hash = SHA256()
         var bytes = [UInt8](repeating: 0, count: 64 * 1024)
         var remaining = stamp.size
         while remaining > 0 {
+            guard !Task.isCancelled else { return nil }
             let count = read(fd, &bytes, min(bytes.count, Int(remaining)))
             if count == -1 && errno == EINTR { continue }
             guard count > 0 else { return nil }
             hash.update(data: bytes.prefix(count))
             remaining -= off_t(count)
         }
-        guard lstat(url.path, &info) == 0, valid(info), FileStamp(info) == stamp else { return nil }
-        return Self(url: url, digest: hash.finalize(), owner: owner, file: stamp)
+        guard lstat(canonical.path, &info) == 0, valid(info), FileStamp(info) == stamp else { return nil }
+        return Self(url: canonical, digest: hash.finalize(), owner: owner, architecture: architecture, file: stamp)
     }
 
     private static func valid(_ value: stat) -> Bool {

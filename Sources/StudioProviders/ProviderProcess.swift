@@ -256,17 +256,20 @@ private final class JobPipes {
     func stopAndReap(_ pid: pid_t) -> Bool {
         closeEnd(1)
         // In production, each qualified runtime must prove that owned children cannot leave this group.
-        guard case .success = terminalStatus(pid), pid > 1 else { return false }
-        if !Self.groupStopped(pid), kill(-pid, SIGKILL) != 0, !Self.groupStopped(pid) { return false }
+        guard pid > 1 else { return false }
         let limit = ContinuousClock.now.advanced(by: .seconds(1))
         var buffer = [UInt8](repeating: 0, count: 8192)
         while ContinuousClock.now < limit {
             for index in [2, 4] where ends[index] >= 0 {
                 if read(ends[index], &buffer, buffer.count) == 0 { closeEnd(index) }
             }
-            if case .success(.some) = terminalStatus(pid), Self.groupStopped(pid) {
+            guard case .success(let terminal) = terminalStatus(pid) else { return false }
+            if terminal != nil, Self.groupStopped(pid) {
                 var status: Int32 = 0
-                return waitpid(pid, &status, WNOHANG) == pid
+                if waitpid(pid, &status, WNOHANG) == pid { return true }
+            } else {
+                // Darwin may return EPERM for a group whose last members are exiting. Only observed cleanup opens admission.
+                _ = kill(-pid, SIGKILL)
             }
             usleep(10_000)
         }

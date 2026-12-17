@@ -75,9 +75,11 @@ private func operation(_ prompt: String = "Private $(false)\nTiếng Việt") ->
     let request = operation()
     let tooLong = try files.script("/usr/bin/head -c 131073 /dev/zero | /usr/bin/tr '\\000' a")
     let tooMuch = try files.script("/usr/bin/yes a")
-    for executable in [tooLong, tooMuch] {
-        #expect(await runner.run(request, consent: ProviderConsent(approving: request),
-                                 command: ProcessCommand(executable: executable, arguments: [])).failure == .invalidOutput)
+    // Exercise a pipeline exiting near the limit as well as a child still flooding when stopped.
+    for executable in [tooLong, tooMuch, tooLong, tooMuch] {
+        let result = await runner.run(request, consent: ProviderConsent(approving: request),
+                                      command: ProcessCommand(executable: executable, arguments: []))
+        #expect(result.failure == .invalidOutput)
     }
     let ignored = try files.script("/usr/bin/head -c 3000000 /dev/zero >&2; printf done")
     let result = try await runner.run(request, consent: ProviderConsent(approving: request),
