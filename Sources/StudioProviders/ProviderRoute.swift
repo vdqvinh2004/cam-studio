@@ -1,0 +1,147 @@
+import CryptoKit
+import Darwin
+import Foundation
+import os
+
+public enum ProviderVendor: String, CaseIterable, Sendable {
+    case claude, codex, opencode
+
+    public var termsURL: URL {
+        switch self {
+        case .claude: URL(string: "https://www.anthropic.com/legal/consumer-terms")!
+        case .codex: URL(string: "https://openai.com/policies/terms-of-use/")!
+        case .opencode: URL(string: "https://opencode.ai/legal/terms-of-service")!
+        }
+    }
+}
+
+public enum ProviderCapability: String, Sendable {
+    case text, still
+
+    var timeout: Duration { self == .text ? .seconds(120) : .seconds(300) }
+}
+
+public struct ProviderRoute: Equatable, Hashable, Sendable {
+    public let provider: ProviderVendor
+    public let capability: ProviderCapability
+
+    public init?(provider: ProviderVendor, capability: ProviderCapability) {
+        guard capability == .text || provider == .codex else { return nil }
+        self.provider = provider
+        self.capability = capability
+    }
+}
+
+public enum ProviderAvailability: Equatable, Sendable {
+    case missing, detected, unsupported, notCleared, signInNeeded, ready, quotaBlocked
+}
+
+public enum ProviderFailure: Error, Equatable, Sendable {
+    case missing, unsupported, signInNeeded, notCleared, denied, quotaBlocked, refused
+    case busy, providerUnavailable, invalidOutput, timeout, cancelled, unknownCompletion, ownershipUncertain
+}
+
+public enum ProviderPurpose: Sendable {
+    case plan, edit, still
+}
+
+public enum ProviderProgress: Sendable {
+    case running, receivingOutput
+}
+
+public struct ProviderOperation: Equatable, Sendable {
+    public let id: UUID
+    public let baseRevisionID: UUID
+    public let route: ProviderRoute
+    public let purpose: ProviderPurpose
+    public let prompt: String
+    public let attachmentDigests: [String]
+
+    public init(id: UUID, baseRevisionID: UUID, route: ProviderRoute, purpose: ProviderPurpose,
+                prompt: String, attachmentDigests: [String] = []) {
+        self.id = id
+        self.baseRevisionID = baseRevisionID
+        self.route = route
+        self.purpose = purpose
+        self.prompt = prompt
+        self.attachmentDigests = attachmentDigests
+    }
+}
+
+/// Construct only after showing the exact operation and subscription quota notice and receiving affirmative consent.
+/// Every approval is subscription-only with no paid extras or fallback, and is never serialized.
+public final class ProviderConsent: Sendable {
+    private let operation: ProviderOperation
+    private let expiry: ContinuousClock.Instant
+    private let consumed = OSAllocatedUnfairLock(initialState: false)
+
+    public init(approving operation: ProviderOperation, validFor: Duration = .seconds(60)) {
+        self.operation = operation
+        expiry = ContinuousClock.now.advanced(by: min(validFor, .seconds(300)))
+    }
+
+    func consume(for operation: ProviderOperation) -> Bool {
+        guard self.operation == operation,
+              self.operation.prompt.utf8.elementsEqual(operation.prompt.utf8),
+              ContinuousClock.now < expiry else { return false }
+        return consumed.withLock { used in
+            guard !used else { return false }
+            used = true
+            return true
+        }
+    }
+}
+
+struct ExecutableIdentity: Equatable, Sendable {
+    let url: URL
+    let digest: SHA256.Digest
+    let owner: uid_t
+    private let file: FileStamp
+
+    private struct FileStamp: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let modified: Int
+        let modifiedNS: Int
+        let changed: Int
+        let changedNS: Int
+
+        init(_ value: stat) {
+            device = value.st_dev
+            inode = value.st_ino
+            size = value.st_size
+            (modified, modifiedNS) = (value.st_mtimespec.tv_sec, value.st_mtimespec.tv_nsec)
+            (changed, changedNS) = (value.st_ctimespec.tv_sec, value.st_ctimespec.tv_nsec)
+        }
+    }
+
+    static func inspect(_ url: URL) -> Self? {
+        guard url.isFileURL, url.path.hasPrefix("/") else { return nil }
+        let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, valid(info), access(url.path, X_OK) == 0 else { return nil }
+        let stamp = FileStamp(info)
+        let owner = info.st_uid
+        var hash = SHA256()
+        var bytes = [UInt8](repeating: 0, count: 64 * 1024)
+        var remaining = stamp.size
+        while remaining > 0 {
+            let count = read(fd, &bytes, min(bytes.count, Int(remaining)))
+            if count == -1 && errno == EINTR { continue }
+            guard count > 0 else { return nil }
+            hash.update(data: bytes.prefix(count))
+            remaining -= off_t(count)
+        }
+        guard lstat(url.path, &info) == 0, valid(info), FileStamp(info) == stamp else { return nil }
+        return Self(url: url, digest: hash.finalize(), owner: owner, file: stamp)
+    }
+
+    private static func valid(_ value: stat) -> Bool {
+        value.st_mode & S_IFMT == S_IFREG && value.st_mode & 0o7022 == 0
+            && value.st_size > 0 && value.st_size <= 512 * 1024 * 1024
+            && (value.st_uid == getuid() || value.st_uid == 0)
+    }
+}
