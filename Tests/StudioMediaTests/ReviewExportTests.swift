@@ -51,6 +51,92 @@ import Testing
     #expect(try pixels(render(.darker)) != pixels(render(.neutral)))
 }
 
+@Test func recordingMixKeepsScriptTimingNormalizesAndDucksMusic() throws {
+    let line = ScriptLine(id: UUID(), text: "Bình Sao")
+    let cue = CaptionCue(lineID: line.id, text: line.text, range: .init(start: 48_000, end: 96_000))
+    let narration = try fixtureAudio(kind: .narration, frames: 144_000) { frame in
+        (48_000..<96_000).contains(frame) ? fixtureTone(frame, frequency: 600) : 0
+    }
+    let music = try fixtureAudio(kind: .music, frames: 144_000) { fixtureTone($0, frequency: 1000) }
+    let effect = try fixtureAudio(kind: .effect, frames: 2_400) { fixtureTone($0, frequency: 1400) }
+    let edition = CutEdition(language: .vi, script: [line], voice: .recording(assetDigest: narration.asset.digest), captions: [cue])
+    let mix = try ReviewAudio.mix(edition: edition, narration: narration, music: music,
+                                   effects: [.init(asset: effect, startSample: 24_000, gain: 0.2)])
+    #expect(mix.asset.asset.kind == .mix)
+    #expect(mix.captions == [cue])
+    #expect(abs(mix.loudness.integratedLUFS + 23) <= 0.5)
+    #expect(mix.loudness.truePeakDBTP <= -1)
+    let pcm = try ReviewAudio.decode(mix.asset)
+    #expect(pcm.count == 2 * 48_000 * 30)
+    func musicAmplitude(at start: Int) -> Double {
+        abs((start..<(start + 4_800)).reduce(0.0) { value, i in
+            value + Double(pcm[2 * i]) * sin(2 * .pi * 1000 * Double(i) / 48_000)
+        })
+    }
+    #expect(musicAmplitude(at: 60_000) < musicAmplitude(at: 12_000) / 3)
+    #expect(throws: ReviewAudio.Issue.timingConflict) {
+        try ReviewAudio.mix(edition: edition, narration: narration, music: nil,
+                            effects: [.init(asset: effect, startSample: 1_440_000 - 1, gain: 0.2)])
+    }
+}
+
+@Test func rejectsUnclearedAndOutOfCutNarration() throws {
+    let audio = try fixtureAudio(kind: .narration, frames: 4_800, use: .unknown)
+    let line = ScriptLine(id: UUID(), text: "Fixture")
+    func edition(_ audio: MediaAdmission.Admitted) -> CutEdition {
+        .init(language: .en, script: [line], voice: .recording(assetDigest: audio.asset.digest), captions: [
+            .init(lineID: line.id, text: line.text, range: .init(start: 0, end: 4_801))
+        ])
+    }
+    #expect(throws: MediaAdmission.Issue.exportRights) {
+        try ReviewAudio.mix(edition: edition(audio), narration: audio, music: nil)
+    }
+    let cleared = try fixtureAudio(kind: .narration, frames: 4_800)
+    #expect(throws: ReviewAudio.Issue.timingConflict) {
+        try ReviewAudio.mix(edition: edition(cleared), narration: cleared, music: nil)
+    }
+}
+
+@Test func boundedScoreProducesMIDIAndRejectsInvalidNotes() throws {
+    let note = ReviewScore.Note(startTick: 0, endTick: 480, pitch: 60, velocity: 96)
+    let score = ReviewScore(tempo: 120, tracks: [.init(program: 0, notes: [note])])
+    let midi = try score.midi()
+    #expect(midi.bytes.prefix(4) == Data("MThd".utf8))
+    #expect(midi.asset.format == .mid)
+    #expect(try MediaAdmission.admit(midi.asset, bytes: midi.bytes) == midi)
+    let seventeenthVoice = (0..<17).map { ReviewScore.Note(startTick: 0, endTick: 480, pitch: 48 + $0, velocity: 96) }
+    #expect(throws: ReviewScore.Issue.invalidScore) {
+        try ReviewScore(tempo: 120, tracks: [.init(program: 0, notes: seventeenthVoice)]).midi()
+    }
+    #expect(throws: ReviewScore.Issue.invalidScore) {
+        try ReviewScore(tempo: 120, tracks: [.init(program: 0, notes: [.init(startTick: 0, endTick: 28_801, pitch: 60, velocity: 127)])]).midi()
+    }
+}
+
+@Test func musicPackDoesNotFallBackOrReuseRejectedConsent() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    #expect(throws: MusicPack.Issue.missing) { try MusicPack.installed(in: root) }
+    let staged = root.appending(path: "candidate.sf2")
+    try Data("synthetic bad bank".utf8).write(to: staged)
+    let approval = MusicPack.approveInstall(in: root)
+    await #expect(throws: MusicPack.Issue.unverified) { try await approval.activate(stagedFile: staged) }
+    await #expect(throws: MusicPack.Issue.consentConsumed) { try await approval.activate(stagedFile: staged) }
+    #expect(throws: MusicPack.Issue.missing) { try MusicPack.installed(in: root) }
+}
+
+func fixtureAudio(kind: Asset.Kind, frames: Int, use: Asset.ExportUse = .cleared,
+                  signal: (Int) -> Int16 = { fixtureTone($0, frequency: 700) }) throws -> MediaAdmission.Admitted {
+    try withMediaFixture(fixtureWAV(frames: frames, signal: signal), name: "synthetic.wav") {
+        try MediaAdmission.importFile($0, kind: kind, provenance: fixtureRights, exportUse: use)
+    }
+}
+
+private func fixtureTone(_ frame: Int, frequency: Double) -> Int16 {
+    Int16(4_000 * sin(2 * .pi * frequency * Double(frame) / 48_000))
+}
+
 private func pixels(_ image: CGImage) throws -> Data {
     let data = try #require(image.dataProvider?.data)
     return data as Data

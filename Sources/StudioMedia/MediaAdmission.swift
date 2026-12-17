@@ -108,7 +108,8 @@ public enum MediaAdmission {
             }
             return format
         case .score:
-            throw Issue.invalidMedia
+            do { _ = try ReviewScore.decodeMIDI(bytes) } catch { throw Issue.invalidMedia }
+            return .mid
         }
     }
 
