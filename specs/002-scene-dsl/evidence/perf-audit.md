@@ -81,9 +81,12 @@ antialiased edge differences on macOS 27.0.1. Explicit flatness did not cure the
 shared `CGContext`, a CamStudio font cache, or a shared mutable `CIFilter`: raster contexts and
 text layout are local to each frame, and the SDK's `CIContext.h` explicitly permits concurrent
 renders on the same immutable `CIContext`. Keep the per-paint Quartz guard for scene nodes and
-backgrounds; Core Image and integer overlays no longer hold it. Export admits up to four scene
-frames (bounded by active cores and the writer pool), including across adjacent shots. The writer
-still appends in frame order, with unchanged timestamps, cancellation, and 180 s deadline.
+backgrounds; Core Image and integer overlays no longer hold it. As a negative control, deleting
+only the scene-paint lock in a scratch copy of `4ad2198` failed the serial-pixel comparison on the
+first repetition (`review`). The guarded candidate passed 20 repetitions of concurrent reference
+paints (3,200 draws) and 20 repetitions of concurrent mixed effects. Export admits up to four
+scene frames (bounded by active cores and the writer pool), including across adjacent shots. The
+writer still appends in frame order, with unchanged timestamps, cancellation, and 180 s deadline.
 
 **Release measurements (macOS 27.0.1, SDK 27.2, Apple M5):** unmodified `4ad2198` vs. the
 items 2/3 candidate. Average of 25 warmed serial draws; speedup for the same draws on four
@@ -93,14 +96,14 @@ allocation measurement. Host load was shared, so the draw and speedup columns ar
 
 | Style | Serial draw ms/frame, before → after | Four-lane draw speedup vs. serial, before → after | 5 s shot export, before → after |
 |---|---:|---:|---:|
-| Pixel | 27.71 → 31.31 | 1.43× → 2.06× | 8.21 s → 4.03 s |
-| Flat | 125.80 → 67.12 | 1.35× → 1.36× | 18.28 s → 8.05 s |
-| Motion | 96.42 → 63.89 | 1.10× → 1.22× | 18.82 s → 10.91 s |
-| Review | 80.54 → 66.62 | 0.86× → 1.62× | 15.58 s → 8.93 s |
+| Pixel | 27.71 → 28.01 | 1.43× → 1.88× | 8.21 s → 3.42 s |
+| Flat | 125.80 → 66.80 | 1.35× → 1.14× | 18.28 s → 9.76 s |
+| Motion | 96.42 → 62.60 | 1.10× → 1.24× | 18.82 s → 9.58 s |
+| Review | 80.54 → 61.58 | 0.86× → 1.64× | 15.58 s → 7.56 s |
 
-Peak RSS: 1,456 → 596 MiB. All 600 decoded BGRA frame hashes in the four exports match
+Peak RSS: 1,456 → 570 MiB. All 600 decoded BGRA frame hashes in the four exports match
 (`122f44393fa29225373bfe7fe4923178d3524c1a8f15aa91515491c662325355`, SHA-256 of manifest).
-The timing pass took 81 s before and 46 s after on warm builds, including decoding and hashing.
+The timing pass took 81 s before and 44 s after on warm builds, including decoding and hashing.
 Reproduce with `scripts/scene-perf-audit.sh timings /tmp/audit-dir [--skip-build]`.
 
 ### 3. Every effect allocates a new full-frame bitmap and CoreImage round trip
