@@ -9,6 +9,7 @@ enum SceneLint {
         static let minContrastRatio = 4.5
         static let safeMarginFraction = 0.06
         static let maxTextOverlapFraction = 0.25
+        static let maxObjectOverlapFraction: CGFloat = 0.30
         static let canvas = CGRect(x: 0, y: 0, width: 1080, height: 1920)
     }
 
@@ -130,6 +131,62 @@ enum SceneLint {
                                               vi: "Phần tử \(other.id) che khuất hơn 25% hộp văn bản trên \(node.id)."))
                         break
                     }
+                }
+            }
+        }
+        result.append(contentsOf: objectOverlapFindings(in: scene, input: input, palette: palette, canvas: canvas))
+        return result
+    }
+
+    private static func objectOverlapFindings(in scene: SceneV1, input: Input, palette: [String],
+                                              canvas: CGRect) -> [Finding] {
+        struct Target {
+            let en: String
+            let vi: String
+            let bounds: CGRect
+            let members: Set<Int>
+            let lastIndex: Int
+        }
+        let shapeKinds: Set<SceneNode.Kind> = [.rect, .ellipse, .poly, .path, .pixelGrid, .gradient]
+        var targets: [Target] = []
+        for (index, node) in scene.nodes.enumerated() where node.kind == .image {
+            guard let bounds = nodeBounds(node, input: input, palette: palette, canvas: canvas),
+                  bounds.width > 0, bounds.height > 0 else { continue }
+            targets.append(Target(en: "the image \(node.id)", vi: "hình ảnh \(node.id)",
+                                  bounds: bounds, members: [index], lastIndex: index))
+        }
+        if scene.style == .review,
+           let firstText = scene.nodes.firstIndex(where: { $0.kind == .text }) {
+            var members = Set<Int>()
+            var boxes: [CGRect] = []
+            for (index, node) in scene.nodes.enumerated() where index < firstText && shapeKinds.contains(node.kind) {
+                guard let bounds = nodeBounds(node, input: input, palette: palette, canvas: canvas),
+                      bounds.width > 0, bounds.height > 0 else { continue }
+                members.insert(index)
+                boxes.append(bounds)
+            }
+            if let box = unionBox(boxes), let last = members.max(),
+               box.width > 0, box.height > 0 {
+                targets.append(Target(en: "the hero product", vi: "sản phẩm chính",
+                                      bounds: box, members: members, lastIndex: last))
+            }
+        }
+        guard !targets.isEmpty else { return [] }
+        var result: [Finding] = []
+        for (index, node) in scene.nodes.enumerated() where node.kind != .text && node.kind != .particles {
+            guard let bounds = nodeBounds(node, input: input, palette: palette, canvas: canvas),
+                  bounds.width > 0, bounds.height > 0 else { continue }
+            for target in targets {
+                guard !target.members.contains(index), index > target.lastIndex else { continue }
+                let intersection = bounds.intersection(target.bounds)
+                guard !intersection.isNull, !intersection.isEmpty else { continue }
+                let fraction = (intersection.width * intersection.height)
+                    / (target.bounds.width * target.bounds.height)
+                if fraction > Policy.maxObjectOverlapFraction {
+                    result.append(finding(.overlap, nodeID: node.id,
+                                          en: "The node \(node.id) covers more than 30% of \(target.en).",
+                                          vi: "Phần tử \(node.id) che khuất hơn 30% \(target.vi)."))
+                    break
                 }
             }
         }

@@ -119,11 +119,12 @@ private func expectBilingualLintFindings(_ result: [Finding], sourceLocation: So
 
 @Suite("Scene lint behaviour (T046)")
 struct SceneLintBehaviourTests {
-    @Test("fixed thresholds are 4.5:1 contrast, 6% margins and 25% text overlap")
+    @Test("fixed thresholds are 4.5:1 contrast, 6% margins, 25% text overlap and 30% object overlap")
     func policyThresholds() {
         #expect(SceneLint.Policy.minContrastRatio == 4.5)
         #expect(SceneLint.Policy.safeMarginFraction == 0.06)
         #expect(SceneLint.Policy.maxTextOverlapFraction == 0.25)
+        #expect(SceneLint.Policy.maxObjectOverlapFraction == 0.30)
     }
 
     @Test("a safe, high-contrast scene with readable short text has no findings")
@@ -214,6 +215,41 @@ struct SceneLintBehaviourTests {
             LintFixtures.rect("corner", x: 0.05, y: 0.05, w: 0.1, h: 0.1),
         ])
         #expect(!findings(clear, makeInput()).contains { $0.kind == .overlap })
+    }
+
+    @Test("a large foreground node over the hero product or an image reports object overlap")
+    func objectOverlap() throws {
+        let review = try SceneReferenceFixtures.scene("review")
+        let hero = SceneNode(id: "hero", kind: .character, x: 0.26, y: 0.16, size: 0.48,
+                             ref: "mira", pose: "point", expression: "happy")
+        let covered = SceneV1(style: review.style, palette: review.palette,
+                              background: review.background, lowres: review.lowres,
+                              nodes: review.nodes + [hero], camera: review.camera,
+                              effects: review.effects)
+        let text = try SceneReferenceFixtures.slotTextInput()
+        let input = SceneLint.Input(productName: text.productName, lines: text.lines, facts: text.facts)
+        let productFindings = findings(covered, input)
+        expectBilingualLintFindings(productFindings)
+        #expect(productFindings.contains { $0.kind == .overlap && $0.nodeID == "hero" })
+
+        let image = SceneNode(id: "photo", kind: .image, x: 0.2, y: 0.2, w: 0.4, h: 0.4,
+                              assetDigest: "sha256:" + String(repeating: "0", count: 64))
+        let occluder = SceneNode(id: "panel", kind: .rect, x: 0.25, y: 0.25, w: 0.3, h: 0.3)
+        let imageScene = SceneV1(style: .flat, nodes: [image, occluder])
+        let imageFindings = findings(imageScene, makeInput())
+        expectBilingualLintFindings(imageFindings)
+        #expect(imageFindings.contains { $0.kind == .overlap && $0.nodeID == "panel" })
+    }
+
+    @Test("all four reference scenes lint clean in both editions")
+    func referenceScenesLintClean() throws {
+        let text = try SceneReferenceFixtures.slotTextInput()
+        let input = SceneLint.Input(productName: text.productName, lines: text.lines, facts: text.facts)
+        for style in SceneReferenceFixtures.styles {
+            let scene = try SceneReferenceFixtures.scene(style)
+            let result = findings(scene, input)
+            #expect(result.isEmpty, "\(style) findings: \(result)")
+        }
     }
 
     @Test("an empty shot reports empty with no node ID and a scene with visible nodes does not")

@@ -15,8 +15,8 @@ Golden hashes are not pinned in tests yet.
 | `motion-strip.png` | `c736cfc310b1ecae05e4f5196ddeab3736fe3016ae88c567db92f653de0b2d94` |
 | `motion.png` | `6c42daa1f8304f5f0ec23d872a678dc055312d9b38f99125628da6daec504f32` |
 | `pixel.png` | `ef663323bb855539c36247cda1629b8cfffe61eb8df9b7bea300d5819d3743af` |
-| `review-en.png` | `e5191290e61db5b737997bc3c6c2320856270a127251eb43a767a9269a90ab6f` |
-| `review-vi.png` | `38417f9bb611b5c20064a074dec125cdc0c381205c0dc82e304c7398ff128b19` |
+| `review-en.png` | `8edfd3da917d472d0cccdfe2ab0bb2570d5504584d9a974f7e333206132bd544` |
+| `review-vi.png` | `15d00687ae54fe774ca6bf4de4a98e89d59ab807eb43b63d7f3e15d5bfcd82bf` |
 
 Regenerate from the repository root:
 
