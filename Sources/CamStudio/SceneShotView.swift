@@ -456,13 +456,13 @@ struct SceneShotView: View {
 
     let model: SceneShotModel
     let language: EditionLanguage
-    let acceptedHead: (() -> UUID)?
+    let acceptedHead: (() -> UUID?)?
     let onAccept: (SceneV1) -> Void
     let onFollowUp: () -> Void
     let resolveText: (SceneTextSlot, EditionLanguage) -> String
 
     init(model: SceneShotModel, language: EditionLanguage = .en,
-         acceptedHead: (() -> UUID)? = nil,
+         acceptedHead: (() -> UUID?)? = nil,
          onAccept: @escaping (SceneV1) -> Void = { _ in },
          onFollowUp: @escaping () -> Void = {},
          resolveText: @escaping (SceneTextSlot, EditionLanguage) -> String = SceneShotView.defaultSlotText) {

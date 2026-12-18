@@ -132,7 +132,7 @@ package struct ProviderSceneReply: Sendable {
     package let operationID: UUID
     package let payload: Data
 
-    init(operationID: UUID, payload: Data) {
+    package init(operationID: UUID, payload: Data) {
         self.operationID = operationID
         self.payload = payload
     }

@@ -3,56 +3,59 @@
 **Status:** prepared only; **not run**. T084 stays open until the run records results and gaps in
 `specs/002-scene-dsl/evidence/ui-qa.md` and updates `specs/002-scene-dsl/tasks.md`.
 
-Prepared against main at `a709551` (T052 merged). T084 is still not run, and **the shipping document window
-still needs a fixture-host check**: `SceneShotView` exists as a real SwiftUI view but `Sources/CamStudio`
-has no `SceneShotView(` call site yet, the shipping `StyleReleases.json` is `[]` (no style is offered), and
-installed provider routes require live qualification. Do not substitute a live provider. This plan uses
-only the tests' fake-provider fixture route and a QA-only host seam that mounts the real views; if a later
-app wiring supplies the pane, use it and record that instead of the host glue.
+Prepared against main at `a709551` (T052 merged) and updated for the shipping scene entry point. The document
+window now hosts the real `SceneShotView` in `ReviewView`: the `Add Scene Shot` toolbar button and `Add Scene Shot`
+menu command (shortcut ⌘⇧A, enabled only when an open cut has shots) prepare one `SceneApprovalRequest`, the
+approval sheet's `SceneApprovalBatch` is the single owner for draft, follow-ups and cancellation, and Accept
+commits through the live head. The shipping `StyleReleases.json` is `[]` (no style is offered), and installed
+provider routes require live qualification, so this plan still uses only the tests' fake-provider fixture route
+with a QA-only fixture host that injects the real `ReviewProviderClient.sceneApproval` closure and `StyleRelease`
+override; never substitute a live provider. Record the host glue used and any gap in `ui-qa.md`.
 
 ## Prerequisites and T052 landing gate
 
-1. T052 is merged on `main` at `a709551`; `specs/002-scene-dsl/tasks.md` has T052 ticked. The landed
-   `SceneShotView.swift`, `ReviewSession.swift`, `SceneApprovalSheet.swift`, `Localizable.xcstrings`,
-   `CharacterCanonView.swift` and `PromptEditView.swift` are the source of truth; read them before running.
-   T052 added the optional follow-up controls (`Revise Scene` / `Repair Scene`) and the
-   `No scene findings.` state, but did **not** add a document-window call site or a generate/add-scene button.
-   The QA-only fixture host therefore supplies the single host-owned `Add Scene Shot` trigger described below
-   (role `button`); every other target below is an existing landed SwiftUI label/identifier. If app wiring or
-   a T052 follow-up changes a label, update the selector row and record it in `ui-qa.md` before running.
+1. T052 and the shipping scene entry point are merged on `main`; `specs/002-scene-dsl/tasks.md` has T052
+   ticked. The landed `ReviewView.swift`, `SceneShotEntry.swift`, `SceneShotView.swift`,
+   `ReviewSession.swift`, `SceneApprovalSheet.swift`, `Localizable.xcstrings`, `CharacterCanonView.swift` and
+   `PromptEditView.swift` are the source of truth; read them before running. The shipping `Add Scene Shot`
+   toolbar button and menu command are the entry controls, the document window embeds the real `SceneShotView`,
+   and the optional follow-up controls (`Revise Scene` / `Repair Scene`) plus the `No scene findings.` state
+   are part of that pane. Do not add or use a host-owned `Add Scene Shot` trigger.
 2. The runner provides a **QA-only fixture host** built from the real sources/views (never a shipping
    provider switch):
-   - Mount the real `SceneShotView(model:language:acceptedHead:onAccept:onFollowUp:resolveText:)` and
-     `SceneApprovalSheet`; for the pane steps drive it through `SceneShotModel(approval:)` and a fixture
-     `SceneApprovalBatch(approving:)` from `SceneApprovalRequest` (the same route/request shape used by
-     `SceneShotFlowTests` and `CriticFlowFixture`). The host supplies the one QA-only button `Add Scene Shot`
-     that opens `SceneApprovalSheet` for that request; approving it calls `SceneShotModel.runCall` with the
-     stored raw `ProviderSceneReply`, and `onFollowUp` calls `SceneShotModel.runFollowUp` with the stored
-     revised reply. `onAccept` must exercise the real accepted-scene path/document commit (or `ReviewSession`
-     scene flow) and expose the accepted head/render digest in the host receipt.
+   - Mount the real `ReviewView(document:settings:)` document window with the injected `StudioSettings`; do
+     not mount a separate `SceneShotView` or a host-owned add-scene button. The shipping `Add Scene Shot`
+     toolbar/menu control prepares the fixture `SceneApprovalRequest` through `SceneShotEntry.addSceneShot`;
+     clicking `Approve Up to 3 Calls` in the real `SceneApprovalSheet` creates the single
+     `SceneApprovalBatch` and the document window embeds `SceneShotView(model:language:acceptedHead:onAccept:onFollowUp:)` for it.
+     The fake `ReviewProviderClient.sceneApproval` closure consumes the claim consent, reports the spawned
+     fixture call and returns the stored raw `ProviderSceneReply` for `.sceneDraft`/`.sceneRevise` (including
+     the refusal payload); follow-up uses the shipping `SceneShotEntry.followUpScene` binding and stays in
+     the same batch; Cancel uses the pane's `Cancel scene request` control; Accept uses the pane's
+     `Accept Scene` control and commits through `ReviewSession.acceptSceneShot`. Expose the accepted
+     head/render digest and fixture call purposes in the host receipt.
    - For `PromptEditView`, `CharacterCanonView` and `StudioSettings`, use the existing test seams:
      `StudioSettings.init(defaults:applyLanguage:discover:providerStorage:providerClient:)` with a clean QA
      `UserDefaults` domain and a fake `ReviewProviderClient` (never `.installed`), and
      `CharacterCanonView.init(document:settings:client:)` with a fake `CharacterProposeClient`. If
      `SeriesView` still calls the default `.installed()`, inject the client only in the QA-only host/copy.
-   - The fake `ReviewProviderClient.plan` and `.still` closures return `.failure(.denied)`; only scene
-     closures are used if the host wires `ReviewSession`. The fake `CharacterProposeClient.run` returns the
+   - The fake `ReviewProviderClient.plan` and `.still` closures return `.failure(.denied)`; the scene calls
+     go only through `.sceneApproval` (never `.installed`). The fake `CharacterProposeClient.run` returns the
      stored character definition.
    - Offer only the fixture style `.review` through the same test override the tests use
      (`StyleRelease.$override.withValue([.review: true])`) or a QA-only bundle copy; **do not edit the
      shipping `Sources/CamStudio/Resources/StyleReleases.json`**.
    - Pre-seed `termsRead == true`, route enabled, billing attested and `providerAuthorization(for:)` ready
      for the fixture routes; never click provider qualification or terms approval in the shipping app.
-   - Record in `ui-qa.md` that the document window currently lacks a `SceneShotView(` call site and identify
-     the host glue used; this is a wiring gap to report, not something to hide.
+   - Record in `ui-qa.md` the QA-only client injection and StyleRelease override used by the host (the
+     shipping document window itself embeds `SceneShotView` and uses the real `Add Scene Shot` control).
 3. Build/stage the QA app with `sh scripts/build-app.sh` (or its QA copy), read
    `CFBundleIdentifier` with `/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist"`,
    and `lsregister -f "$APP"` once only if that build product has never been registered. Do not use `open`.
 4. **Abort / report a blocker** if the landed `SceneShotView` follow-up controls (`Revise scene from lint
-   findings` / `Repair scene with the approved batch`) are absent, if any route would spawn a vendor CLI, or
-   if the shipping `StyleReleases.json` or provider seam would need to be changed. The missing document-window
-   `SceneShotView(` call site and host-owned `Add Scene Shot` trigger on `a709551` are expected; record that
-   gap in `ui-qa.md` rather than hiding it. Do not substitute a live call.
+   findings` / `Repair scene with the approved batch`) or the shipping `Add Scene Shot` toolbar/menu control
+   and document-window `SceneShotView` call site are absent, if any route would spawn a vendor CLI, or if the
+   shipping `StyleReleases.json` or provider seam would need to be changed. Do not substitute a live call.
 
 ## Fake-provider fixture route (zero live calls)
 
@@ -78,9 +81,10 @@ The fake route mirrors the tests:
     `x:0.5, y:0.2, slot:.productName, size:0.08, color:"p0", align:.center, weight:.bold`
     (1 text element); camera `t:0, scale:1, x:0, y:0` and `t:1, scale:1.05, x:0.02, y:-0.01`.
     `title` uses `p0` on `p0`, so `SceneLint.findings` reports a deterministic `.lint`/`.contrast`
-    finding on node `title` without any model call. The pane fixture passes
-    `Draft(scene: draft, findings: [that lint finding], validation: report)` and a matching raw
-    `ProviderSceneReply` payload (`scene.canonicalBytes`) to `SceneShotModel`.
+    finding on node `title` without any model call. The fake `ReviewProviderClient.sceneApproval`
+    closure consumes the claim consent, reports the spawned fixture call and returns a matching raw
+    `ProviderSceneReply` payload (`scene.canonicalBytes`) for `.sceneDraft`; the shipping
+    `SceneShotEntry` path computes the lint findings and passes the reply to `SceneShotModel`.
     Its deterministic AX description is:
     - EN: `Product review scene with 2 elements: 1 rectangle, 1 text element. Text shows: product name. Motion: camera with 2 keyframes.`
     - VI: `Cảnh đánh giá sản phẩm với 2 phần tử: 1 hình chữ nhật, 1 văn bản. Văn bản hiển thị: tên sản phẩm. Chuyển động: camera với 2 điểm khóa.`
@@ -111,20 +115,20 @@ The fake route mirrors the tests:
   one scene follow-up count and record it. The fake closures must not invoke `ProviderProcess`,
   `ReviewProviderClient.installed` or `CharacterProposeClient.installed`.
 
-## Verified selectors (main at `a709551` plus QA fixture trigger)
+## Verified selectors (shipping `Add Scene Shot` entry plus QA fixture host)
 
 The JSON below targets by effective AX role/name (`run_steps` name matching uses the accessibility label;
 `accessibilityIdentifier` values are listed for postcondition inspection). Verified labels come from the
 landed `SceneShotView.swift`, `SceneApprovalSheet.swift`, `CharacterCanonView.swift`, `PromptEditView.swift`,
-`ReviewView.swift`, `SeriesView.swift` and `Localizable.xcstrings` at `a709551`. **`Add Scene Shot` is the one
-QA fixture-host trigger** (no shipping add/generate control or `SceneShotView(` call site exists on main);
-all other targets below are landed SwiftUI labels/identifiers. If app wiring lands before the run and changes
+`ReviewView.swift`, `SceneShotEntry.swift`, `SeriesView.swift` and `Localizable.xcstrings`. The shipping
+`Add Scene Shot` toolbar button and menu command (⌘⇧A, enabled only when an open cut has shots) open the real
+`SceneApprovalSheet`; all other targets below are landed SwiftUI labels/identifiers. If the run base changes
 the trigger or follow-up names, update the selector row and record it in `ui-qa.md`; do not guess or click
 an unrelated control.
 
 | Control / purpose | AX role | Effective name (EN) | Effective name (VI) | Identifier / notes |
 |---|---|---|---|---|
-| Add scene shot (QA fixture-host trigger; no shipping call site on `a709551`) | button | `Add Scene Shot` | `Add Scene Shot` | host-owned QA trigger; opens fixture `SceneApprovalSheet`. If landed app wiring adds a generate control, use its actual label and record it. |
+| Add scene shot | button | `Add Scene Shot` | `Thêm cảnh quay` | `camstudio.sceneShot.add`; shipping toolbar button and menu command (⌘⇧A), enabled only when an open cut has shots; opens the real `SceneApprovalSheet` for the fixture request. |
 | Follow-up revise (candidate with lint findings) | button | `Revise scene from lint findings` | `Chỉnh sửa cảnh theo các phát hiện kiểm tra` | `camstudio.sceneShot.followUp`; visible title `Revise Scene`/`Chỉnh sửa cảnh` |
 | Follow-up repair (refused draft/failure) | button | `Repair scene with the approved batch` | `Sửa cảnh bằng lô đã được duyệt` | `camstudio.sceneShot.followUp`; visible title `Repair Scene`/`Sửa cảnh` |
 | Scene pane container | group | `Scene shot pane` | `Bảng cảnh quay` | `camstudio.sceneShot`; inner label `Scene shot`/`Cảnh quay` |
@@ -201,9 +205,10 @@ exact VI names from the selector table (and see the matrix below). Screenshots a
 
 ### Step 1 — Add a scene shot
 
-**Precondition:** fixture cut is open; the review style is offered by the QA override; the real
-`SceneShotView` is hosted by the QA fixture host for the target shot. The host-owned `Add Scene Shot`
-trigger opens `SceneApprovalSheet` for the fixture request; T052 has no shipping add/generate button.
+**Precondition:** fixture cut is open; the review style is offered by the QA override; the shipping
+`ReviewView` document window embeds the real `SceneShotView` for the target shot. The shipping `Add Scene Shot`
+toolbar button/menu command (⌘⇧A, enabled because a cut is open) prepares the fixture request and opens the
+real `SceneApprovalSheet`.
 
 **1a. Open the scene approval sheet:**
 
@@ -410,9 +415,9 @@ removes the action; either run it at the Step 2 checkpoint before Step 3, or sta
 request, approve the batch, and stop at the draft candidate. Do not click it after Step 3. The fixture
 draft carries the contrast lint finding, so the landed button is labelled by its accessibility label
 `Revise scene from lint findings` (visible title `Revise Scene`; identifier
-`camstudio.sceneShot.followUp`; VI label `Chỉnh sửa cảnh theo các phát hiện kiểm tra`). The host's
-`onFollowUp` invokes `SceneShotModel.runFollowUp` with the revised raw reply; no new approval sheet is
-shown because the call stays inside the same approved batch. While running, the pane shows the combined
+`camstudio.sceneShot.followUp`; VI label `Chỉnh sửa cảnh theo các phát hiện kiểm tra`). The shipping
+`SceneShotEntry.followUpScene` binding invokes `SceneShotModel.runFollowUp` with the revised fake reply; no new
+approval sheet is shown because the call stays inside the same approved batch. While running, the pane shows the combined
 loading label `Generating a follow-up scene` (visible `Generating a follow-up…`). Expected after the revised
 reply: findings list disappears, `No scene findings.`/`camstudio.sceneShot.findingsEmpty` appears, the
 follow-up button disappears, counter becomes `Provider calls used: 2 of 3`, and `Accept scene candidate` /
@@ -789,10 +794,11 @@ VoiceOver traversal if it was not performed.
 
 ## Result handoff
 
-The T084 runner records, in `specs/002-scene-dsl/evidence/ui-qa.md`: base commit and T052 commit, staged
-build path/bundle id, QA fixture host path and fake-route call counts (proving zero live calls), evidence
-paths/screenshots for all host trigger/follow-up labels used, that the host trigger is the single QA-only
-`Add Scene Shot` control, per-step AX observations and pass/fail/gap status, that the document window still
-lacked a `SceneShotView(` call site on the run base, any unavailable keyboard/VoiceOver checks, and
-small-window/sheet-minimum behavior. Tick T084 in `tasks.md` only after all
+The T084 runner records, in `specs/002-scene-dsl/evidence/ui-qa.md`: base commit, T052 commit and scene
+entry-point commit, staged build path/bundle id, QA fixture host client-injection path and fake-route call
+counts (proving zero live calls), evidence paths/screenshots for the shipping `Add Scene Shot` toolbar/menu
+control and follow-up labels used, per-step AX observations and pass/fail/gap status including that
+`camstudio.sceneShot.findingsEmpty` is discoverable in the document window (Review-4 finding 12), that the
+document window embeds `SceneShotView` through the shipping control, any unavailable keyboard/VoiceOver
+checks, and small-window/sheet-minimum behavior. Tick T084 in `tasks.md` only after all
 required cells and gaps are recorded; this file is the plan, not the result.

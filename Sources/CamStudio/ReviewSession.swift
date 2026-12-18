@@ -5,22 +5,26 @@ import StudioProviders
 
 struct ReviewProviderClient: Sendable {
     typealias SceneCall = @Sendable (ProviderOperation, ProviderBatchConsent, ProviderAuthorization, @escaping @Sendable (ProviderProgress) -> Void) async -> Result<SceneV1, ProviderFailure>
+    typealias SceneApprovalCall = @Sendable (SceneApprovalBatch.Claim, @escaping @Sendable (ProviderProgress) -> Void) async -> Result<ProviderSceneReply, ProviderFailure>
     let plan: @Sendable (ProviderOperation, ProviderConsent, ProviderPlanContext, ProviderAuthorization, @escaping @Sendable (ProviderProgress) -> Void) async -> Result<Episode, ProviderFailure>
     let still: @Sendable (ProviderOperation, ProviderConsent, ProviderAuthorization, @escaping @Sendable (ProviderProgress) -> Void) async -> Result<CodexStillCandidate, ProviderFailure>
     let sceneDraft: SceneCall
     let sceneRepair: SceneCall
     let sceneRevise: SceneCall
+    let sceneApproval: SceneApprovalCall
 
     init(plan: @escaping @Sendable (ProviderOperation, ProviderConsent, ProviderPlanContext, ProviderAuthorization, @escaping @Sendable (ProviderProgress) -> Void) async -> Result<Episode, ProviderFailure>,
          still: @escaping @Sendable (ProviderOperation, ProviderConsent, ProviderAuthorization, @escaping @Sendable (ProviderProgress) -> Void) async -> Result<CodexStillCandidate, ProviderFailure>,
          sceneDraft: @escaping SceneCall = { _, _, _, _ in .failure(.denied) },
          sceneRepair: @escaping SceneCall = { _, _, _, _ in .failure(.denied) },
-         sceneRevise: @escaping SceneCall = { _, _, _, _ in .failure(.denied) }) {
+         sceneRevise: @escaping SceneCall = { _, _, _, _ in .failure(.denied) },
+                      sceneApproval: @escaping SceneApprovalCall = { _, _ in .failure(.denied) }) {
         self.plan = plan
         self.still = still
         self.sceneDraft = sceneDraft
         self.sceneRepair = sceneRepair
         self.sceneRevise = sceneRevise
+        self.sceneApproval = sceneApproval
     }
 
     static func installed(storage: URL, observeTextStdout: (@Sendable (Data) -> Void)? = nil) -> Self {
@@ -42,6 +46,23 @@ struct ReviewProviderClient: Sendable {
         }, sceneRevise: { operation, batch, authorization, progress in
             guard prepareStorage(storage) else { return .failure(.ownershipUncertain) }
             return await scenes.sceneRevise(operation, batch: batch, authorization: authorization, progress: progress)
+        }, sceneApproval: { claim, progress in
+            guard prepareStorage(storage) else { return .failure(.ownershipUncertain) }
+            let result: Result<SceneV1, ProviderFailure>
+            switch claim.operation.purpose {
+            case .sceneDraft:
+                result = await scenes.sceneDraft(claim.operation, consent: claim.consent,
+                                                 authorization: claim.authorization, progress: progress)
+            case .sceneRepair:
+                result = await scenes.sceneRepair(claim.operation, consent: claim.consent,
+                                                  authorization: claim.authorization, progress: progress)
+            case .sceneRevise:
+                result = await scenes.sceneRevise(claim.operation, consent: claim.consent,
+                                                  authorization: claim.authorization, progress: progress)
+            default:
+                result = .failure(.denied)
+            }
+            return result.map { ProviderSceneReply(operationID: claim.operation.id, payload: $0.canonicalBytes) }
         })
     }
 
@@ -445,13 +466,17 @@ struct ReviewProviderClient: Sendable {
 
     // MARK: Scene shot generation
 
-    /// Local scene request and approval batch preparation. The caller shows `request` in SceneApprovalSheet;
-    /// no provider call occurs until `confirmScene` is invoked by an affirmative approval.
-    func prepareScene(shotID: UUID, via route: ProviderRoute, style: StyleRelease.Style,
-                      identity: ProviderCLIIdentity, language: EditionLanguage = .en,
-                      in document: StudioDocument) throws -> SceneProposal {
-        guard !isRunning, !isEditing, sceneTask == nil,
-              route.capability == .scene,
+    /// The locally prepared approval request and its deterministic lint input. No provider batch is created
+    /// until the user approves the sheet.
+    struct SceneApprovalPreparation: Sendable {
+        let request: SceneApprovalRequest
+        let lintInput: SceneLint.Input
+    }
+
+    static func prepareSceneApproval(shotID: UUID, via route: ProviderRoute, style: StyleRelease.Style,
+                                     identity: ProviderCLIIdentity, language: EditionLanguage = .en,
+                                     in document: StudioDocument) throws -> SceneApprovalPreparation {
+        guard route.capability == .scene,
               StyleRelease.isOffered(style, on: route.provider.rawValue),
               let base = document.head, let episode = document.activeEpisode,
               episode.shots.contains(where: { $0.id == shotID }) else { throw ProviderFailure.denied }
@@ -469,9 +494,23 @@ struct ReviewProviderClient: Sendable {
         let productName = context.productName ?? episode.brief.productName
         let lintInput = SceneLint.Input(productName: LocalizedText(en: productName, vi: productName),
                                         lines: context.lineTexts ?? [:], facts: context.factTexts ?? [:])
-        let operation = ProviderOperation(id: UUID(), baseRevisionID: base.id, route: route, purpose: .sceneDraft,
-                                          prompt: try Self.scenePrompt(style: style, inputs: inputs,
-                                                                       followUp: nil, baseRevisionID: base.id))
+        return SceneApprovalPreparation(request: request, lintInput: lintInput)
+    }
+
+    /// Local scene request and approval batch preparation. The caller shows `request` in SceneApprovalSheet;
+    /// no provider call occurs until `confirmScene` is invoked by an affirmative approval.
+    func prepareScene(shotID: UUID, via route: ProviderRoute, style: StyleRelease.Style,
+                      identity: ProviderCLIIdentity, language: EditionLanguage = .en,
+                      in document: StudioDocument) throws -> SceneProposal {
+        guard !isRunning, !isEditing, sceneTask == nil,
+              let episode = document.activeEpisode else { throw ProviderFailure.denied }
+        let preparation = try Self.prepareSceneApproval(shotID: shotID, via: route, style: style,
+                                                        identity: identity, language: language, in: document)
+        let request = preparation.request
+        let operation = ProviderOperation(id: UUID(), baseRevisionID: request.baseRevisionID, route: route,
+                                          purpose: .sceneDraft,
+                                          prompt: try Self.scenePrompt(style: style, inputs: request.inputs,
+                                                                       followUp: nil, baseRevisionID: request.baseRevisionID))
         guard let descriptor = SceneBatchDescriptor(draftOperation: operation, identity: identity) else {
             throw ProviderFailure.denied
         }
@@ -484,9 +523,10 @@ struct ReviewProviderClient: Sendable {
         sceneCallsUsed = 0
         lastSceneJSON = nil
         sceneBatch = batch
+        let canon = try? SeriesStore.pinnedCanon(in: document, for: episode)
         return SceneProposal(id: request.id, request: request, batch: batch, draftOperation: operation,
                              epoch: document.editEpoch, episode: episode, canon: canon,
-                             language: language, lintInput: lintInput)
+                             language: language, lintInput: preparation.lintInput)
     }
 
     /// Called only from the affirmative SceneApprovalSheet approval. Runs the real `sceneDraft` path through the
@@ -764,6 +804,75 @@ struct ReviewProviderClient: Sendable {
                           document.editEpoch == candidate.epoch else { throw ProjectPackageIO.Issue.saveConflict }
                     try intent.validateResult(rendered.episode, against: episode,
                                               acceptedHead: candidate.baseRevisionID, assets: graph)
+                    try self.commit(rendered.episode, adding: rendered.createdAssets, in: document, undo: undo)
+                    self.sceneCandidate = nil
+                    self.sceneValidation = nil
+                    self.sceneFindings = []
+                    self.lastSceneJSON = nil
+                    self.sceneBatch?.cancel()
+                    self.sceneBatch = nil
+                    self.sceneStatus = .accepted
+                    self.observeEditHistory(undo)
+                }
+            } catch {
+                if error as? ProjectPackageIO.Issue == .saveConflict || error as? ScopedEditError == .staleBase
+                    || error as? SelectiveRender.Issue == .scopeChanged { sceneStatus = .stale }
+                else if Task.isCancelled || error is CancellationError { sceneStatus = .failure(.cancelled) }
+                else { sceneStatus = .failure(error as? ProviderFailure ?? .invalidOutput) }
+            }
+        }
+        sceneTask = job
+        return job
+    }
+
+    /// Accepts a candidate produced by the document scene pane: renders the scoped replace and commits one
+    /// revision only when the base head and active episode are still current.
+    @discardableResult
+    func acceptSceneShot(_ scene: SceneV1, shotID: UUID, baseRevisionID: UUID,
+                         in document: StudioDocument, undo: UndoManager,
+                         activity: ProviderActivity = ProviderActivity()) -> Task<Void, Never>? {
+        guard !isRunning, !isEditing, sceneTask == nil,
+              let base = document.head, base.id == baseRevisionID,
+              let episode = document.activeEpisode,
+              episode.shots.contains(where: { $0.id == shotID }) else {
+            sceneStatus = .stale
+            return nil
+        }
+        let intent = EditIntent(baseRevisionID: baseRevisionID, episodeID: episode.id,
+                                operation: .replaceScene(shotID: shotID, scene: scene))
+        let scope: EditScope
+        do {
+            scope = try intent.scope(in: episode, acceptedHead: baseRevisionID, assets: document.package.graph.assets)
+        } catch {
+            sceneStatus = .stale
+            return nil
+        }
+        let graph = document.package.graph.assets
+        let media = document.package.media
+        let canon = try? SeriesStore.pinnedCanon(in: document, for: episode)
+        let facts = canon?.productFacts ?? []
+        let characters = canon?.characters ?? [:]
+        let mode = ReviewExportController.renderMode(for: episode, assets: graph)
+        let ticket = UUID()
+        guard activity.claim(ticket) else { sceneStatus = .failure(.busy); return nil }
+        sceneStatus = .accepting
+        let job = Task { [self] in
+            defer { activity.release(ticket); sceneTask = nil }
+            do {
+                let witness = try await document.captureDiskBase()
+                let digests = Set(episode.record(revisionID: UUID()).assetDigests).union(intent.prospectiveInputAssetDigests)
+                let admitted = try await ReviewExportController.admittedAssets(digests: digests, assets: graph, media: media)
+                let rendered = try await SelectiveRender.apply(intent, to: episode,
+                                                               acceptedHead: baseRevisionID,
+                                                               approvedScope: scope, assets: admitted,
+                                                               approvedFacts: facts, mode: mode, characters: characters)
+                try await document.commit(checking: witness) {
+                    guard document.head?.id == baseRevisionID,
+                          document.activeEpisode?.id == episode.id else {
+                        throw ProjectPackageIO.Issue.saveConflict
+                    }
+                    try intent.validateResult(rendered.episode, against: episode,
+                                              acceptedHead: baseRevisionID, assets: graph)
                     try self.commit(rendered.episode, adding: rendered.createdAssets, in: document, undo: undo)
                     self.sceneCandidate = nil
                     self.sceneValidation = nil

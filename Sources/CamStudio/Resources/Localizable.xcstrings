@@ -401,7 +401,11 @@
     "Repair scene with the approved batch": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Sửa cảnh bằng lô đã được duyệt"}}}},
     "Revise scene from lint findings": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Chỉnh sửa cảnh theo các phát hiện kiểm tra"}}}},
     "No scene findings.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Không có phát hiện nào trong cảnh."}}}},
-    "No scene findings": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Không có phát hiện nào trong cảnh"}}}}
+    "No scene findings": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Không có phát hiện nào trong cảnh"}}}},
+    "Add Scene Shot": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Thêm cảnh quay"}}}},
+    "Generate a scene for the first shot in the open cut.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Tạo cảnh cho đoạn quay đầu tiên trong bản dựng đang mở."}}}},
+    "Open a cut with at least one shot before adding a scene shot.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Hãy mở bản dựng có ít nhất một đoạn quay trước khi thêm cảnh quay."}}}},
+    "Choose a qualified scene route and an available scene style, then try again.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Hãy chọn tuyến cảnh đã được thẩm định và phong cách cảnh khả dụng rồi thử lại."}}}}
   },
   "version": "1.0"
 }

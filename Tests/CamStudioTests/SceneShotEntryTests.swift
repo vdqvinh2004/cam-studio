@@ -1,0 +1,298 @@
+import CamKit
+import Foundation
+import StudioCore
+import Testing
+@testable import StudioProviders
+@testable import CamStudio
+
+private actor EntryGate {
+    private var entered = false
+    private var entryWaiters: [CheckedContinuation<Void, Never>] = []
+    private var released = false
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if released { return }
+        entered = true
+        let waiters = entryWaiters
+        entryWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
+        await withCheckedContinuation { continuation in
+            if released { continuation.resume() } else { releaseWaiters.append(continuation) }
+        }
+    }
+
+    func waitForEntry() async {
+        if entered { return }
+        await withCheckedContinuation { entryWaiters.append($0) }
+    }
+
+    func release() {
+        released = true
+        let waiters = releaseWaiters
+        releaseWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
+    }
+}
+
+private actor EntryRunner {
+    private let executable: ExecutableIdentity
+    private let draft: SceneV1
+    private let revised: SceneV1
+    private let gate: EntryGate?
+    private var log: [ProviderPurpose] = []
+
+    init(executable: ExecutableIdentity, draft: SceneV1, revised: SceneV1, gate: EntryGate? = nil) {
+        self.executable = executable
+        self.draft = draft
+        self.revised = revised
+        self.gate = gate
+    }
+
+    func run(_ claim: SceneApprovalBatch.Claim) async -> Result<ProviderSceneReply, ProviderFailure> {
+        guard claim.consent.consume(for: claim.operation, executable: executable) else { return .failure(.denied) }
+        claim.consent.reportSpawned()
+        log.append(claim.operation.purpose)
+        if claim.operation.purpose == .sceneDraft, let gate { await gate.wait() }
+        let scene = claim.operation.purpose == .sceneRevise ? revised : draft
+        return .success(ProviderSceneReply(operationID: claim.operation.id, payload: scene.canonicalBytes))
+    }
+
+    func purposes() -> [ProviderPurpose] { log }
+}
+
+private enum EntryFixture {
+    static func scenes() -> (draft: SceneV1, revised: SceneV1) {
+        let draft = SceneV1(style: .review, palette: ["#101010", "#F0F0F0"],
+                            background: .init(top: "p0", bottom: "p0"),
+                            nodes: [
+                                .init(id: "bg", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "p0"),
+                                .init(id: "title", kind: .text, x: 0.5, y: 0.2, slot: .productName,
+                                      size: 0.08, color: "p0", align: .center, weight: .bold),
+                            ])
+        let revised = SceneV1(style: .review, palette: draft.palette,
+                              background: draft.background,
+                              nodes: [
+                                .init(id: "bg", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "p0"),
+                                .init(id: "title", kind: .text, x: 0.5, y: 0.2, slot: .productName,
+                                      size: 0.08, color: "#FFFFFF", align: .center, weight: .bold),
+                              ])
+        return (draft, revised)
+    }
+
+    @MainActor static func settings(runner: EntryRunner, executable: ExecutableIdentity, root: URL,
+                         defaults: UserDefaults) async throws -> (StudioSettings, ProviderRoute) {
+        let route = try #require(ProviderRoute(provider: .claude, capability: .scene))
+        let identity = ProviderCLIIdentity(executable: executable, version: "1.2.3")
+        let status = ProviderRouteStatus(route: route, availability: .ready, reason: .none,
+                                         version: identity.version, cliIdentity: identity)
+        let client = ReviewProviderClient(
+            plan: { _, _, _, _, _ in .failure(.denied) },
+            still: { _, _, _, _ in .failure(.denied) },
+            sceneApproval: { claim, _ in await runner.run(claim) })
+        let settings = StudioSettings(defaults: defaults, discover: { [status] },
+                                      providerStorage: root, providerClient: client)
+        settings.acknowledgeTermsNotice()
+        await settings.providers.refresh()
+        settings.providers.setEnabled(true, for: route)
+        settings.providers.setBillingAttestation(true, for: .claude)
+        #expect(settings.providerAuthorization(for: route) != nil)
+        return (settings, route)
+    }
+
+    @MainActor
+    static func waitUntil(timeout: Duration = .seconds(5),
+                          _ condition: @MainActor () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while !condition() {
+            if ContinuousClock.now >= deadline {
+                Issue.record("Timed out waiting for document scene workflow state")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+}
+
+@Suite @MainActor struct SceneShotEntryTests {
+    /// Review-4 finding 2: the real document-window entry, approval sheet, follow-up, findings-empty state and
+    /// accept are driven through one approved batch and one document commit.
+    @Test func addSceneShotControlsDriveDeclineApproveFollowUpAndCommitThroughOneBatch() async throws {
+        try await StyleRelease.$override.withValue([.review: true]) {
+            let empty = StudioDocument()
+            #expect(!SceneShotEntry.canAddShot(in: empty))
+            let document = StudioDocument(package: try exportFixturePackage())
+            let baseHead = try #require(document.head)
+            #expect(SceneShotEntry.canAddShot(in: document))
+            #expect(ReviewCommands.addSceneShotShortcut.key == "a")
+            #expect(ReviewCommands.addSceneShotShortcut.modifiers == [.command, .shift])
+            CamLanguage.$override.withValue(false) {
+                #expect(studioText("Add Scene Shot") == "Add Scene Shot")
+                #expect(studioText("Generate a scene for the first shot in the open cut.") ==
+                        "Generate a scene for the first shot in the open cut.")
+            }
+            CamLanguage.$override.withValue(true) {
+                #expect(studioText("Add Scene Shot") == "Thêm cảnh quay")
+                #expect(studioText("Generate a scene for the first shot in the open cut.") ==
+                        "Tạo cảnh cho đoạn quay đầu tiên trong bản dựng đang mở.")
+            }
+
+            let workspace = ReviewWorkspace()
+            let session = ReviewSession()
+            let exporter = ReviewExportController()
+            let context = ReviewCommandContext(document: document, workspace: workspace, session: session, exporter: exporter)
+            #expect(context.canAddSceneShot)
+            let emptyContext = ReviewCommandContext(document: empty, workspace: ReviewWorkspace(), session: ReviewSession(), exporter: exporter)
+            #expect(!emptyContext.canAddSceneShot)
+
+            let name = "CamStudio.SceneShotEntry.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: name))
+            defer { defaults.removePersistentDomain(forName: name) }
+            let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            defer { try? FileManager.default.removeItem(at: root) }
+            let executable = try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh")))
+            let pair = EntryFixture.scenes()
+            let runner = EntryRunner(executable: executable, draft: pair.draft, revised: pair.revised)
+            let (settings, route) = try await EntryFixture.settings(runner: runner, executable: executable,
+                                                                   root: root, defaults: defaults)
+
+            let entry = SceneShotEntry()
+            // Add Scene Shot (toolbar button and menu command call this same entry action).
+            entry.addSceneShot(in: document, workspace: workspace, settings: settings)
+            let declinedRequest = try #require(entry.request)
+            #expect(declinedRequest.shotID == document.activeEpisode?.shots.first?.id)
+            #expect(declinedRequest.baseRevisionID == baseHead.id)
+            #expect(declinedRequest.route == route)
+            #expect(declinedRequest.style == .review)
+            #expect(declinedRequest.callCap == 3)
+            #expect(await runner.purposes().isEmpty)
+            // Approval sheet Decline control.
+            entry.declineSceneApproval()
+            #expect(entry.request == nil && entry.model == nil && entry.issue == nil)
+            #expect(document.head?.id == baseHead.id)
+            #expect(await runner.purposes().isEmpty)
+
+            // Approval sheet Approve control creates one batch and one SceneShotModel owner.
+            entry.addSceneShot(in: document, workspace: workspace, settings: settings)
+            let request = try #require(entry.request)
+            let batch = SceneApprovalBatch(approving: request)
+            let model = try #require(entry.approveSceneApproval(batch, in: document, settings: settings))
+            #expect(entry.request == nil)
+            if let draftTask = entry.draftTask { await draftTask.value }
+            #expect(await runner.purposes() == [.sceneDraft])
+            #expect(batch.callsUsed == 1)
+            #expect(model.phase == .ready)
+            #expect(!model.findings.isEmpty)
+            #expect(model.approval === batch)
+            #expect(document.head?.id == baseHead.id)
+
+            let undo = UndoManager()
+            var acceptTask: Task<Void, Never>?
+            let draftView = SceneShotView(model: model, language: .en,
+                                          acceptedHead: { document.head?.id },
+                                          onAccept: { scene in
+                                              acceptTask = entry.acceptScene(scene, in: document, undo: undo, session: session)
+                                          },
+                                          onFollowUp: {
+                                              _ = entry.followUpScene(in: document, settings: settings)
+                                          })
+            #expect(draftView.showsFindingsList)
+            #expect(draftView.followUpAction?.title == "Revise Scene")
+            #expect(draftView.followUpAction?.accessibilityLabel.contains("Revise scene from lint findings") == true)
+            #expect(draftView.acceptAction?.identifier == "camstudio.sceneShot.accept")
+            #expect(draftView.discardAction?.identifier == "camstudio.sceneShot.discard")
+
+            // Optional follow-up control stays in the same approved batch.
+            draftView.startFollowUp()
+            try await EntryFixture.waitUntil {
+                model.phase == .ready && model.findings.isEmpty && batch.callsUsed == 2
+            }
+            #expect(await runner.purposes() == [.sceneDraft, .sceneRevise])
+            #expect(batch.callsUsed == 2)
+            #expect(batch.callsRemaining == 1)
+            #expect(session.sceneCallsUsed == 0)
+
+            // Findings-empty state is rendered/accessibly labelled by the same wired view; Review-4 finding 12.
+            let cleanView = SceneShotView(model: model, language: .en,
+                                          acceptedHead: { document.head?.id },
+                                          onAccept: { scene in
+                                              acceptTask = entry.acceptScene(scene, in: document, undo: undo, session: session)
+                                          },
+                                          onFollowUp: {
+                                              _ = entry.followUpScene(in: document, settings: settings)
+                                          })
+            #expect(cleanView.showsFindingsEmpty)
+            #expect(cleanView.findingsEmptyText == "No scene findings.")
+            #expect(cleanView.findingsEmptyAccessibilityLabel == "No scene findings")
+            #expect(SceneShotView.findingsEmptyIdentifier == "camstudio.sceneShot.findingsEmpty")
+            #expect(cleanView.followUpAction == nil)
+            #expect(cleanView.acceptAction != nil)
+            #expect(cleanView.discardAction != nil)
+
+            cleanView.acceptScene()
+            let commit = try #require(acceptTask)
+            await commit.value
+            #expect(session.sceneStatus == .accepted)
+            #expect(batch.isClosed)
+            #expect(batch.callsUsed == 2)
+            #expect(await runner.purposes() == [.sceneDraft, .sceneRevise])
+            let newHead = try #require(document.head)
+            #expect(newHead.id != baseHead.id)
+            #expect(newHead.parentID == baseHead.id)
+            let acceptedShot = try #require(document.activeEpisode?.shots.first)
+            #expect(acceptedShot.visual.template == .scene)
+            #expect(acceptedShot.visual.layers.contains {
+                if case let .scene(value) = $0 { value == pair.revised } else { false }
+            })
+            let digest = try #require(acceptedShot.renderAssetDigest)
+            let bytes = try #require(document.package.media[digest])
+            #expect(Asset.sha256(of: bytes) == digest)
+        }
+    }
+
+    /// Review-4 finding 2 cancellation: the embedded pane's Cancel control stops the held draft in the same
+    /// approved batch, drops the late reply and leaves the accepted document untouched.
+    @Test func addSceneShotCancelControlDropsLateDraftAndLeavesDocumentUnchanged() async throws {
+        try await StyleRelease.$override.withValue([.review: true]) {
+            let document = StudioDocument(package: try exportFixturePackage())
+            let baseHead = try #require(document.head)
+            let workspace = ReviewWorkspace()
+            let name = "CamStudio.SceneShotEntryCancel.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: name))
+            defer { defaults.removePersistentDomain(forName: name) }
+            let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            defer { try? FileManager.default.removeItem(at: root) }
+            let executable = try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh")))
+            let pair = EntryFixture.scenes()
+            let gate = EntryGate()
+            let runner = EntryRunner(executable: executable, draft: pair.draft, revised: pair.revised, gate: gate)
+            let (settings, _) = try await EntryFixture.settings(runner: runner, executable: executable,
+                                                               root: root, defaults: defaults)
+
+            let entry = SceneShotEntry()
+            entry.addSceneShot(in: document, workspace: workspace, settings: settings)
+            let request = try #require(entry.request)
+            let batch = SceneApprovalBatch(approving: request)
+            let model = try #require(entry.approveSceneApproval(batch, in: document, settings: settings))
+            let view = SceneShotView(model: model, language: .en, acceptedHead: { document.head?.id })
+            await gate.waitForEntry()
+            #expect(model.phase == .loading)
+            #expect(view.cancelAction?.identifier == "camstudio.sceneShot.cancel")
+            #expect(view.cancelAction?.accessibilityLabel.contains("Cancel scene request") == true)
+            view.cancelSceneRequest()
+            #expect(model.failure == .cancelled)
+            #expect(model.candidate == nil)
+            await gate.release()
+            if let draftTask = entry.draftTask { await draftTask.value }
+            #expect(model.failure == .cancelled)
+            #expect(model.candidate == nil)
+            #expect(model.acceptedScene == nil)
+            #expect(batch.isClosed)
+            #expect(await runner.purposes() == [.sceneDraft])
+            #expect(document.head?.id == baseHead.id)
+            #expect(document.activeEpisode?.shots.first?.visual.template != .scene)
+        }
+    }
+}

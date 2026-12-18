@@ -152,6 +152,16 @@ import StudioProviders
         return (episode, edition)
     }
 
+    /// Records the target shot and prepares the approval request without creating a second batch owner.
+    func prepareSceneApproval(shotID: UUID, via route: ProviderRoute, identity: ProviderCLIIdentity,
+                              style: StyleRelease.Style, in document: StudioDocument) throws -> ReviewSession.SceneApprovalPreparation {
+        let preparation = try ReviewSession.prepareSceneApproval(shotID: shotID, via: route, style: style,
+                                                                 identity: identity, language: language, in: document)
+        sceneShotID = shotID
+        sceneStyle = style
+        return preparation
+    }
+
     /// Prepares a scene proposal for the selected shot through the shared review session. Nothing is sent or
     /// committed until the approval sheet confirms and the rendered candidate is accepted.
     func prepareScene(shotID: UUID, via route: ProviderRoute, identity: ProviderCLIIdentity,
