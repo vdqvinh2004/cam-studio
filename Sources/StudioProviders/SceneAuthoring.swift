@@ -112,14 +112,10 @@ public struct SceneAuthoring: Sendable {
             return .failure(failure)
         case .success(let installed):
             let provider = operation.route.provider
-            let result = await TextCLICommand.run(process, installed: installed, operation: operation, consent: consent,
-                                                  schema: SceneSchema.jsonSchema, progress: progress) { transcript in
+            return await TextCLICommand.run(process, installed: installed, operation: operation, consent: consent,
+                                            schema: SceneSchema.jsonSchema, progress: progress) { transcript in
                 Self.parseScene(transcript, provider: provider)
             }
-            if case .failure(.invalidOutput(reason: nil)) = result {
-                return .failure(.invalidOutput(at: "stdout", rule: "provider output exceeded the 2 MiB limit"))
-            }
-            return result
         }
     }
 

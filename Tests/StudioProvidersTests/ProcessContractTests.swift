@@ -98,14 +98,27 @@ func scenePurposesRequireAnExactOneUseConsentAndKeepSeparateDeadline(purpose: Pr
     defer { files.clean() }
     let runner = ProviderProcess(storage: files.root)
     let request = operation()
-    let tooLong = try files.script("/usr/bin/head -c 131073 /dev/zero | /usr/bin/tr '\\000' a")
+    let tooLong = try files.script("/usr/bin/head -c 262145 /dev/zero | /usr/bin/tr '\\000' a")
     let tooMuch = try files.script("/usr/bin/yes a")
     // Exercise a pipeline exiting near the limit as well as a child still flooding when stopped.
-    for executable in [tooLong, tooMuch, tooLong, tooMuch] {
+    for executable in [tooLong, tooLong] {
         let result = await runner.run(request, consent: ProviderConsent(approving: request),
                                       command: ProcessCommand(executable: executable, arguments: []))
-        #expect(result.failure == .invalidOutput)
+        #expect(result.failure == .invalidOutput(at: "stdout", rule: "JSONL record too long"))
     }
+    for executable in [tooMuch, tooMuch] {
+        let result = await runner.run(request, consent: ProviderConsent(approving: request),
+                                      command: ProcessCommand(executable: executable, arguments: []))
+        #expect(result.failure == .invalidOutput(at: "stdout", rule: "transcript exceeds 2 MiB"))
+    }
+    let aboveReplyCap = try files.script("/usr/bin/head -c 200000 /dev/zero | /usr/bin/tr '\\000' a")
+    let longLine = try await runner.run(request, consent: ProviderConsent(approving: request),
+                                        command: ProcessCommand(executable: aboveReplyCap, arguments: [])).get()
+    #expect(longLine.stdout.count == 200_000)
+    let invalidUTF8 = try files.script("printf '\\377'")
+    #expect(await runner.run(request, consent: ProviderConsent(approving: request),
+                             command: ProcessCommand(executable: invalidUTF8, arguments: [])).failure
+            == .invalidOutput(at: "stdout", rule: "expected UTF-8"))
     let ignored = try files.script("/usr/bin/head -c 3000000 /dev/zero >&2; printf done")
     let result = try await runner.run(request, consent: ProviderConsent(approving: request),
                                       command: ProcessCommand(executable: ignored, arguments: [])).get()

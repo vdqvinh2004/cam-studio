@@ -276,4 +276,23 @@ struct SceneAuthoringTests {
             .split(separator: "\n", omittingEmptySubsequences: true)
         #expect(launches.count == 1)
     }
+    @Test("scene process failures keep their distinct reason and are not reported as the 2 MiB limit")
+    func processFailureReasonIsNotRelabeled() async throws {
+        let files = try FakeProcessDirectory()
+        defer { files.clean() }
+        let probe = files.root.appending(path: "probe.jsonl")
+        let reply = files.root.appending(path: "reply.jsonl")
+        try Data(try SceneAuthoringFixture.envelope(.codex, payload: SceneAuthoringFixture.probeObject()).utf8).write(to: probe)
+        try Data([0xFF, 0xFE, 0x00]).write(to: reply)
+        let executable = try installSceneScript(files: files, probe: probe, reply: reply)
+        let process = ProviderProcess(storage: files.root)
+        let qualified = try await SceneAuthoringFixture.qualified(.codex, files: files, executable: executable)
+        let authoring = SceneAuthoring(process: process, testExecutable: executable, version: SceneAuthoringFixture.version)
+        let operation = SceneAuthoringFixture.operation(qualified.route, prompt: SceneAuthoringFixture.scenePrompt())
+        let result = await authoring.sceneDraft(operation, consent: SceneAuthoringFixture.consent(for: operation, authorization: qualified.authorization),
+                                                authorization: qualified.authorization)
+        #expect(result.failure == .invalidOutput(at: "stdout", rule: "expected UTF-8"))
+        #expect(!String(describing: result.failure).contains("2 MiB"))
+    }
+
 }

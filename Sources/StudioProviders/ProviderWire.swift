@@ -3,8 +3,10 @@ import Foundation
 
 /// Foundation consumes the values; this pass rejects ambiguous keys and bounds nesting before decoding.
 struct ProviderJSON {
+    static let maxLineBytes = 262_144
+
     static func object(_ data: Data, at path: String = "$") throws(ProviderFailure) -> [String: Any] {
-        guard !data.isEmpty, data.count <= 131_072 else { throw .invalidOutput(at: path, rule: "invalid JSON byte count") }
+        guard !data.isEmpty, data.count <= maxLineBytes else { throw .invalidOutput(at: path, rule: "invalid JSON byte count") }
         guard String(data: data, encoding: .utf8) != nil else { throw .invalidOutput(at: path, rule: "expected UTF-8") }
         var scanner = Self(bytes: Array(data))
         guard scanner.value(depth: 0), scanner.next == nil else {

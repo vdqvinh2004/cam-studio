@@ -236,7 +236,10 @@ private final class JobPipes {
             let status = terminalStatus(pid)
             if case .failure = status { return .failure(.unknownCompletion) }
             if ends[2] == -1, ends[4] == -1, case .success(let exit?) = status {
-                guard sent == input.count, String(data: output, encoding: .utf8) != nil else { return .failure(.invalidOutput) }
+                guard sent == input.count else { return .failure(.invalidOutput(at: "stdin", rule: "short stdin write")) }
+                guard String(data: output, encoding: .utf8) != nil else {
+                    return .failure(.invalidOutput(at: "stdout", rule: "expected UTF-8"))
+                }
                 return .success(ProviderTranscript(exitStatus: exit, stdout: output,
                                                    stderrSummary: sawStderr ? "[provider stderr omitted]" : nil))
             }
@@ -261,10 +264,14 @@ private final class JobPipes {
                 }
                 if index == 4 { sawStderr = true; continue }
                 if output.isEmpty { progress(.receivingOutput) }
-                guard output.count + count <= 2_097_152 else { return .failure(.invalidOutput) }
+                guard output.count + count <= 2_097_152 else {
+                    return .failure(.invalidOutput(at: "stdout", rule: "transcript exceeds 2 MiB"))
+                }
                 for byte in buffer.prefix(count) {
                     if byte == 10 { lineSize = 0 } else { lineSize += 1 }
-                    guard lineSize <= 131_072 else { return .failure(.invalidOutput) }
+                    guard lineSize <= ProviderJSON.maxLineBytes else {
+                        return .failure(.invalidOutput(at: "stdout", rule: "JSONL record too long"))
+                    }
                 }
                 output.append(contentsOf: buffer.prefix(count))
             }
