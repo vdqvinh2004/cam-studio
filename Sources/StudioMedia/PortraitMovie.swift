@@ -26,6 +26,7 @@ enum PortraitMovie {
         private var items: [Item] = []
         private var index = 0
         private var retainedStill: CVReadOnlyPixelBuffer?
+        private var stillSceneImage: CGImage?
         private var readySceneFrames: [CVReadOnlyPixelBuffer] = []
 
         private struct Item {
@@ -86,12 +87,16 @@ enum PortraitMovie {
             if !readySceneFrames.isEmpty { return readySceneFrames.removeFirst() }
             guard index < items.count else { throw Issue.encodeFailed }
             let item = items[index]
-            if item.shot.visual.template == .scene {
-                readySceneFrames = try await renderSceneBatch(in: pool, count: min(Self.sceneLookAhead, remaining))
-                return readySceneFrames.removeFirst()
-            }
             let output: CVReadOnlyPixelBuffer
-            if let file = item.existing {
+            if item.shot.visual.template == .scene {
+                let renderer = try prepared ?? autoreleasepool { try prepare(item) }
+                prepared = renderer
+                if !renderer.isStillScene {
+                    readySceneFrames = try await renderSceneBatch(in: pool, count: min(Self.sceneLookAhead, remaining))
+                    return readySceneFrames.removeFirst()
+                }
+                output = try await stillSceneFrame(renderer, in: pool)
+            } else if let file = item.existing {
                 if reader == nil { reader = try await FrameReader(file) }
                 guard let sample = try await reader?.next(), sample.presentationTimeStamp == CMTime(value: Int64(frameInShot), timescale: fps),
                       case let .pixelBuffer(pixel) = sample.content, pixel.size == CVImageSize(width: ShotRenderer.width, height: ShotRenderer.height) else {
@@ -115,16 +120,55 @@ enum PortraitMovie {
             if frameInShot == item.shot.range.end - item.shot.range.start {
                 if let reader, try await reader.next() != nil { throw Issue.decodeFailed }
                 frameInShot = 0
+                sceneShotClocks.removeValue(forKey: index)
                 index += 1
                 reader = nil
                 prepared = nil
                 retainedStill = nil
+                stillSceneImage = nil
             }
             return output
         }
 
-        /// Only scene rendering is parallel. The writer consumes buffers in index order; clip readers and
-        /// retained stills stay serial. An adjacent scene can share the same bounded batch.
+        private func stillSceneFrame(_ renderer: ShotRenderer.Prepared, in pool: CVMutablePixelBuffer.Pool) async throws
+            -> CVReadOnlyPixelBuffer {
+            let clock = sceneShotClocks[index] ?? SceneDeadline.ShotClock()
+            guard !clock.isExpired else { throw SceneDeadline.Issue.deadlineExceeded(node: "shot") }
+            if let retainedStill { return retainedStill }
+            let pixel = try pool.makeMutablePixelBuffer(.init(allocationThreshold: 16))
+            sceneShotClocks[index] = clock
+            if let stillSceneImage { return try Self.drawScene(stillSceneImage, with: renderer, into: pixel) }
+
+            // The first render still runs the cost gate and node/effect watchdog, even for a still.
+            let image = try await renderer.guardedSceneImage(at: renderer.shot.range.start, shotClock: clock)
+            let opaque = try autoreleasepool { try Self.isOpaque(image) }
+            let output = try Self.drawScene(image, with: renderer, into: pixel)
+            try Task.checkCancellation()
+            guard !clock.isExpired else { throw SceneDeadline.Issue.deadlineExceeded(node: "shot") }
+            if opaque { retainedStill = output } else { stillSceneImage = image }
+            return output
+        }
+
+        // Translucent pixels can pick up the destination. Only reuse the converted Rec.709 buffer
+        // if every source pixel is opaque; keep drawing into the original destination otherwise.
+        private static func isOpaque(_ image: CGImage) throws -> Bool {
+            if [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) { return true }
+            guard image.bitsPerPixel == 32, image.bitsPerComponent == 8,
+                  image.bitmapInfo.intersection(.byteOrderMask) == .byteOrder32Big,
+                  image.alphaInfo == .premultipliedLast,
+                  let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data),
+                  CFDataGetLength(data) >= image.bytesPerRow * image.height else { return false }
+            defer { withExtendedLifetime(data) {} }
+            for y in 0..<image.height {
+                try Task.checkCancellation()
+                let row = bytes.advanced(by: y * image.bytesPerRow)
+                for x in 0..<image.width where row[x * 4 + 3] != 255 { return false }
+            }
+            return true
+        }
+
+        /// Only animated scene rendering is parallel. The writer consumes buffers in index order;
+        /// clip readers and retained stills stay serial. Adjacent animated scenes can share a batch.
         private func renderSceneBatch(in pool: CVMutablePixelBuffer.Pool, count: Int) async throws -> [CVReadOnlyPixelBuffer] {
             var nextIndex = index
             var nextFrame = frameInShot
@@ -136,6 +180,10 @@ enum PortraitMovie {
                     guard nextIndex < items.count, items[nextIndex].shot.visual.template == .scene else { break }
                     let item = items[nextIndex]
                     let renderer = try nextRenderer ?? prepare(item)
+                    if renderer.isStillScene {
+                        nextRenderer = renderer
+                        break
+                    }
                     let pixel: CVMutablePixelBuffer
                     do { pixel = try pool.makeMutablePixelBuffer(.init(allocationThreshold: 16)) }
                     catch let error as CVError where order > 0 && error.rawValue == CVError.wouldExceedAllocationThreshold.rawValue {
@@ -156,8 +204,8 @@ enum PortraitMovie {
                     group.addTask {
                         let buffer = handoff.withLock { $0.take() }
                         guard let buffer = consume buffer else { throw Issue.encodeFailed }
-                        return (order, try await Self.drawScene(renderer, frame: frame,
-                                                                shotClock: shotClock, into: buffer))
+                        let image = try await renderer.guardedSceneImage(at: frame, shotClock: shotClock)
+                        return (order, try Self.drawScene(image, with: renderer, into: buffer))
                     }
                     nextFrame += 1
                     if nextFrame == item.shot.range.end - item.shot.range.start {
@@ -181,10 +229,9 @@ enum PortraitMovie {
             return frames
         }
 
-        private static func drawScene(_ renderer: ShotRenderer.Prepared, frame: Int,
-                                      shotClock: SceneDeadline.ShotClock,
-                                      into pixel: consuming CVMutablePixelBuffer) async throws -> CVReadOnlyPixelBuffer {
-            let image = try await renderer.guardedSceneImage(at: frame, shotClock: shotClock)
+        private static func drawScene(_ image: CGImage, with renderer: ShotRenderer.Prepared,
+                                      into pixel: consuming CVMutablePixelBuffer) throws -> CVReadOnlyPixelBuffer {
+            try Task.checkCancellation()
             var pixel = consume pixel
             try autoreleasepool {
                 try pixel.accessUnsafeMutableRawPlaneBytes { planes in

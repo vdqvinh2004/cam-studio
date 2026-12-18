@@ -99,17 +99,24 @@ public enum ReviewExport {
         try fm.removeItem(at: visualScratch)
         progress(.checking)
         try Task.checkCancellation()
+        // The closed movie is read-only. Overlap AAC decode/metering with the independent video check.
+        async let audioCheck = checkDeliveredAudio(movie, sampleCount: audioSampleCount)
         try await PortraitMovie.check(movie, frameCount: frameCount, hasAudio: true)
-        let delivered = try ReviewAudio.decodeFile(movie)
-        guard abs(delivered.count / 2 - audioSampleCount) <= 1600 else { throw Issue.timingOutOfRange }
-        let loudness = try ReviewAudio.measure(delivered)
-        guard loudness.meetsDeliveryTarget else { throw ReviewAudio.Issue.loudnessOutOfRange }
+        let loudness = try await audioCheck
         guard try MediaAdmission.readRegularFile(captions, byteLimit: maximumCaptionBytes) == sidecar else { throw Issue.publicationFailed }
         progress(.publishing)
         try Task.checkCancellation()
         try publishExclusively(stage, as: final, conflict: Issue.destinationExists, failure: Issue.publicationFailed)
         return Result(directory: final, movie: final.appending(path: movie.lastPathComponent),
                       captions: final.appending(path: captions.lastPathComponent), loudness: loudness, frameCount: frameCount)
+    }
+
+    private static func checkDeliveredAudio(_ movie: URL, sampleCount: Int) throws -> ReviewAudio.Loudness {
+        let delivered = try ReviewAudio.decodeFile(movie)
+        guard abs(delivered.count / 2 - sampleCount) <= 1600 else { throw Issue.timingOutOfRange }
+        let loudness = try ReviewAudio.measure(delivered)
+        guard loudness.meetsDeliveryTarget else { throw ReviewAudio.Issue.loudnessOutOfRange }
+        return loudness
     }
 
     static func sceneTextSlots(for episode: Episode, approvedFacts: [ProductFact])

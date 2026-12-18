@@ -17,6 +17,7 @@ import StudioCore
 enum SceneRenderer {
     static let width = 1080
     static let height = 1920
+    static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)
 
     // Overlapping Quartz paints changed antialiased edge pixels on macOS 27.0.1. Guard scene
     // paints, not Core Image filters or integer-pixel overlays; keep deadline callbacks outside.
@@ -37,6 +38,39 @@ enum SceneRenderer {
                        characters: [String: CharacterDefinition] = [:],
                        beforeNode: (String) throws -> Void = { _ in },
                        beforeEffect: (String) throws -> Void = { _ in }) throws -> CGImage {
+        try Prepared(scene, input: input, language: language, assets: assets, characters: characters)
+            .render(at: time, beforeNode: beforeNode, beforeEffect: beforeEffect)
+    }
+
+    /// Validation is tied to this immutable scene and its exact edition and admission inputs.
+    struct Prepared: Sendable {
+        let scene: SceneV1
+        let isStill: Bool
+        private let input: SceneText.Input?
+        private let language: EditionLanguage
+        private let assets: [MediaAdmission.Admitted]
+        private let characters: [String: CharacterDefinition]
+
+        init(_ scene: SceneV1, input: SceneText.Input?, language: EditionLanguage,
+             assets: [MediaAdmission.Admitted], characters: [String: CharacterDefinition]) throws {
+            try SceneRenderer.validate(scene, input: input, language: language, assets: assets, characters: characters)
+            self.scene = scene
+            isStill = scene.camera.isEmpty && scene.nodes.allSatisfy { $0.anim.isEmpty }
+            self.input = input
+            self.language = language
+            self.assets = assets
+            self.characters = characters
+        }
+
+        func render(at time: Double, beforeNode: (String) throws -> Void = { _ in },
+                    beforeEffect: (String) throws -> Void = { _ in }) throws -> CGImage {
+            try SceneRenderer.draw(scene, input: input, language: language, at: time, assets: assets,
+                                   characters: characters, beforeNode: beforeNode, beforeEffect: beforeEffect)
+        }
+    }
+
+    private static func validate(_ scene: SceneV1, input: SceneText.Input?, language: EditionLanguage,
+                                 assets: [MediaAdmission.Admitted], characters: [String: CharacterDefinition]) throws {
         try Task.checkCancellation()
         guard scene.nodes.count <= SceneLimits.maxNodes else {
             throw SceneDecodeError(reason: .tooManyNodes, path: "nodes")
@@ -65,9 +99,14 @@ enum SceneRenderer {
         if let issue = SceneValidator.validate(scene, context: validation).issues.first {
             throw SceneDecodeError(reason: issue.reason, path: issue.path)
         }
+    }
+
+    private static func draw(_ scene: SceneV1, input: SceneText.Input?, language: EditionLanguage, at time: Double,
+                             assets: [MediaAdmission.Admitted], characters: [String: CharacterDefinition],
+                             beforeNode: (String) throws -> Void, beforeEffect: (String) throws -> Void) throws -> CGImage {
         try Task.checkCancellation()
         let preparedPhotos = try preparePhotos(for: scene, at: time, assets: assets)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw Issue.graphicsUnavailable }
+        guard let space = colorSpace else { throw Issue.graphicsUnavailable }
         let w = scene.lowres?[0] ?? width
         let h = scene.lowres?[1] ?? height
         let context = try bitmap(width: w, height: h, space: space)
