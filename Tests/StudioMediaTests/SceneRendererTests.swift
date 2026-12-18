@@ -155,9 +155,8 @@ struct SceneRendererTests {
     // ink bounds before clipping) and remove this compilation gate. A shrunken but truncated line
     // must not pass. Text nodes remain in the original scene and use T020's bilingual slot inputs.
     @Test("reference text fits in EN and VI without truncating its shaped line",
-          .disabled("T026: production text layout pending"), arguments: [EditionLanguage.en, .vi])
+          arguments: [EditionLanguage.en, .vi])
     func referenceTextFits(language: EditionLanguage) throws {
-        #if SCENE_TEXT
         let input = try SceneReferenceFixtures.slotTextInput()
         let scene = try SceneReferenceFixtures.scene("review")
         let canvas = CGRect(x: 0, y: 0, width: 1080, height: 1920)
@@ -183,9 +182,6 @@ struct SceneRendererTests {
                 #expect(!glyphs.contains(0), "missing glyph in \(language) \(node.id)")
             }
         }
-        #else
-        Issue.record("Connect the production text layout before enabling")
-        #endif
     }
 
     private func verifyTenDraws(_ render: () throws -> CGImage) throws -> Data {
