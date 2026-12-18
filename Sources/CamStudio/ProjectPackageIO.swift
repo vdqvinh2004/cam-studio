@@ -286,11 +286,6 @@ enum ProjectPackageIO {
         let next = try package.selecting(head: package.graph.project.headRevisionID, token: publicationToken)
         // A killed writer can leave this private sibling. Only a live writer's rename publishes it.
         let parent = target.deletingLastPathComponent().resolvingSymlinksInPath()
-        // Probe the destination volume before staging so a filesystem without F_FULLFSYNC fails
-        // with the unsupported-volume error before any staged or published bytes are written.
-        try withDirectory(path: parent.path) { fd in
-            try performSync(fd, F_FULLFSYNC, sync)
-        }
         try Task.checkCancellation()
         let staging = parent.appending(path: ".camstudio-\(UUID().uuidString).tmp")
         try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
