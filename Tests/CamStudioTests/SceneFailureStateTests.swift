@@ -217,9 +217,47 @@ private enum FailureStateFixture {
         Issue.record("Enable when T029 renders and dispatches scene shots.")
     }
 
-    @Test(.disabled("T035 pending (also needs T017): ReviewSession/ReviewWorkspace scene generation wiring is not implemented; late app results cannot be exercised yet"))
-    func lateSceneResultFromReviewSessionIsDropped() {
-        Issue.record("Enable when T035 wires scene generation results into ReviewSession.")
+    /// A scene reply that arrives after the document head changed is dropped from the real ReviewSession flow.
+    @Test func lateSceneResultFromReviewSessionIsDropped() async throws {
+        try await StyleRelease.$override.withValue([.review: true]) {
+            let fixture = try FailureStateFixture.acceptedPackage()
+            let document = StudioDocument(package: fixture.package)
+            let oldHead = try #require(document.head)
+            let episode = try #require(document.activeEpisode)
+            let shot = try #require(episode.shots.first)
+            let route = try #require(ProviderRoute(provider: .claude, capability: .scene))
+            let executable = try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh")))
+            let identity = ProviderCLIIdentity(executable: executable, version: "1.2.3")
+            let authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
+                                                      paidFallbackDisabled: true, cliIdentity: identity)
+            let session = ReviewSession()
+            let workspace = ReviewWorkspace()
+            let proposal = try workspace.prepareScene(shotID: shot.id, via: route, identity: identity,
+                                                      style: .review, in: document, session: session)
+            let scene = FailureStateFixture.validScene()
+            let gate = SceneReplyGate()
+            let client = ReviewProviderClient(
+                plan: { _, _, _, _, _ in .failure(.denied) },
+                still: { _, _, _, _ in .failure(.denied) },
+                sceneDraft: { _, _, _, _ in await gate.fetch() },
+                sceneRepair: { _, _, _, _ in await gate.fetch() },
+                sceneRevise: { _, _, _, _ in await gate.fetch() })
+            let confirmed = session.confirmScene(proposal, in: document, client: client,
+                                                 activity: ProviderActivity(),
+                                                 authorize: { $0 == route ? authorization : nil })
+            let job = try #require(confirmed)
+            await gate.waitForEntry()
+            #expect(session.sceneStatus == .running)
+            try document.accept(appendingRevision(to: document.package), undoManager: UndoManager())
+            let newHead = try #require(document.head)
+            #expect(newHead.id != oldHead.id)
+            await gate.deliver(.success(scene))
+            await job.value
+            #expect(session.sceneStatus == .stale)
+            #expect(session.sceneCandidate == nil)
+            #expect(document.head?.id == newHead.id)
+            #expect(document.activeEpisode?.shots.first?.visual.template != .scene)
+        }
     }
 
     /// Every closed refusal reason has its own EN and VI reason and recovery text, and the pane model
@@ -328,5 +366,31 @@ private enum FailureStateFixture {
         #expect(staleModel.phase == .empty)
         #expect(staleModel.failure?.reasonText.en.isEmpty == false)
         #expect(staleModel.failure?.recoveryText.vi.isEmpty == false)
+    }
+}
+
+private actor SceneReplyGate {
+    private var entered = false
+    private var entryWaiters: [CheckedContinuation<Void, Never>] = []
+    private var delivered: Result<SceneV1, ProviderFailure>?
+    private var resultWaiters: [CheckedContinuation<Result<SceneV1, ProviderFailure>, Never>] = []
+
+    func waitForEntry() async {
+        if entered { return }
+        await withCheckedContinuation { entryWaiters.append($0) }
+    }
+
+    func fetch() async -> Result<SceneV1, ProviderFailure> {
+        entered = true
+        for waiter in entryWaiters { waiter.resume() }
+        entryWaiters.removeAll()
+        if let delivered { return delivered }
+        return await withCheckedContinuation { resultWaiters.append($0) }
+    }
+
+    func deliver(_ result: Result<SceneV1, ProviderFailure>) {
+        delivered = result
+        for waiter in resultWaiters { waiter.resume(returning: result) }
+        resultWaiters.removeAll()
     }
 }

@@ -286,6 +286,18 @@ private enum SceneFlowFixture {
             await job.value
             #expect(recorder.purposes == [.sceneDraft])
             #expect(session.sceneStatus == .ready)
+            let repair = session.confirmSceneFollowUp(proposal, kind: .sceneRepair, previousScene: "{}",
+                                                      in: document, client: client, activity: ProviderActivity(),
+                                                      authorize: { $0 == route ? authorization : nil })
+            let repairJob = try #require(repair)
+            await repairJob.value
+            let revise = session.confirmSceneFollowUp(proposal, kind: .sceneRevise, previousScene: "{}",
+                                                      in: document, client: client, activity: ProviderActivity(),
+                                                      authorize: { $0 == route ? authorization : nil })
+            let reviseJob = try #require(revise)
+            await reviseJob.value
+            #expect(recorder.purposes == [.sceneDraft, .sceneRepair, .sceneRevise])
+            #expect(session.sceneStatus == .ready)
             let candidate = try #require(session.sceneCandidate)
             #expect(candidate.scene == scene)
             #expect(candidate.shotID == shot.id)
