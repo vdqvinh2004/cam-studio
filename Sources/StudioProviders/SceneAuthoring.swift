@@ -1,0 +1,271 @@
+import Foundation
+import StudioCore
+
+/// Scene text operations over the qualified text runner (T030, T043).
+public struct SceneAuthoring: Sendable {
+    private let process: ProviderProcess
+    private let qualification: ProviderQualificationService
+
+    public init(storage: URL) {
+        process = ProviderProcess(storage: storage)
+        qualification = ProviderQualificationService(storage: storage)
+    }
+
+    init(process: ProviderProcess, testExecutable: ExecutableIdentity, version: String) {
+        self.process = process
+        qualification = ProviderQualificationService(process: process, testExecutable: testExecutable, version: version)
+    }
+
+    public func sceneDraft(_ operation: ProviderOperation, consent: ProviderConsent,
+                           authorization: ProviderAuthorization, explicitChoice: URL? = nil,
+                           progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in })
+        async -> Result<SceneV1, ProviderFailure> {
+        guard operation.purpose == .sceneDraft else { return .failure(.denied) }
+        return await run(operation, consent: consent, authorization: authorization,
+                         explicitChoice: explicitChoice, progress: progress)
+    }
+
+    private func run(_ operation: ProviderOperation, consent: ProviderConsent,
+                     authorization: ProviderAuthorization, explicitChoice: URL?,
+                     progress: @escaping @Sendable (ProviderProgress) -> Void)
+        async -> Result<SceneV1, ProviderFailure> {
+        guard operation.route.capability == .scene, operation.attachmentDigests.isEmpty else { return .failure(.denied) }
+        let promptBytes = operation.prompt.utf8.count
+        guard promptBytes > 0, promptBytes <= 65_536 else {
+            return .failure(.invalidOutput(at: "stdin", rule: "scene prompt must be 1 to 64 KiB"))
+        }
+        switch await qualification.authorizedInstallation(operation.route, authorization: authorization,
+                                                          explicitChoice: explicitChoice) {
+        case .failure(let failure):
+            return .failure(failure)
+        case .success(let installed):
+            let provider = operation.route.provider
+            let result = await TextCLICommand.run(process, installed: installed, operation: operation, consent: consent,
+                                                  schema: SceneSchema.jsonSchema, progress: progress) { transcript in
+                Self.parseScene(transcript, provider: provider)
+            }
+            if case .failure(.invalidOutput(reason: nil)) = result {
+                return .failure(.invalidOutput(at: "stdout", rule: "provider output exceeded the 2 MiB limit"))
+            }
+            return result
+        }
+    }
+
+    /// Strictly classifies malformed/truncated/over-limit replies and decodes only through Core.
+    private static func parseScene(_ transcript: ProviderTranscript, provider: ProviderVendor)
+        -> Result<SceneV1, ProviderFailure> {
+        Result { () throws(ProviderFailure) -> SceneV1 in
+            let data: Data
+            let object: [String: Any]
+            switch provider {
+            case .claude:
+                let payload = try terminalValue(Result { () throws(ProviderFailure) -> [String: Any] in
+                    try ProviderTerminal.claude(transcript)
+                })
+                object = payload
+                guard let encoded = try? JSONSerialization.data(withJSONObject: object,
+                                                                options: [.sortedKeys, .withoutEscapingSlashes]) else {
+                    throw .invalidOutput(at: "$", rule: "malformed JSON object")
+                }
+                data = encoded
+            case .codex:
+                let terminal = try terminalValue(Result { () throws(ProviderFailure) -> ProviderTerminal.Codex in
+                    try ProviderTerminal.codex(transcript, still: false)
+                })
+                guard let text = terminal.finalText else {
+                    throw .invalidOutput(at: "stdout", rule: "missing final reply text")
+                }
+                data = Data(text.utf8)
+                try requireSingleJSONObject(data)
+                guard let parsed = try? JSONSerialization.jsonObject(with: data),
+                      let dictionary = parsed as? [String: Any] else {
+                    throw .invalidOutput(at: "$", rule: "malformed JSON object")
+                }
+                object = dictionary
+            case .opencode:
+                throw .unsupported
+            }
+            guard data.count <= 131_072 else {
+                throw .invalidOutput(at: "$", rule: "reply exceeds the 128 KiB input limit")
+            }
+            if let diagnostic = schemaDiagnostic(object, schema: SceneSchema.jsonSchema, path: "$") {
+                throw .invalidOutput(reason: diagnostic)
+            }
+            do {
+                return try SceneV1.decode(data)
+            } catch let error as SceneDecodeError {
+                let path = error.path.isEmpty ? "$" : "$.\(error.path)"
+                throw .invalidOutput(at: path, rule: error.reason.rawValue)
+            } catch {
+                throw .invalidOutput(at: "$", rule: "strict scene decode failed")
+            }
+        }
+    }
+
+    private static func terminalValue<Value>(_ result: Result<Value, ProviderFailure>) throws(ProviderFailure) -> Value {
+        switch result {
+        case .success(let value):
+            return value
+        case .failure(.invalidOutput(reason: nil)):
+            throw .invalidOutput(at: "stdout", rule: "malformed provider transcript")
+        case .failure(let failure):
+            throw failure
+        }
+    }
+
+    private static func requireSingleJSONObject(_ data: Data) throws(ProviderFailure) -> Void {
+        let bytes = [UInt8](data)
+        var index = 0
+        func skipWhitespace(_ cursor: inout Int) {
+            while cursor < bytes.count, [0x20, 0x09, 0x0A, 0x0D].contains(bytes[cursor]) { cursor += 1 }
+        }
+        skipWhitespace(&index)
+        guard index < bytes.count else { throw .invalidOutput(at: "$", rule: "reply is empty") }
+        if bytes.count - index >= 3, bytes[index] == 0x60, bytes[index + 1] == 0x60, bytes[index + 2] == 0x60 {
+            throw .invalidOutput(at: "$", rule: "code fence around JSON object not allowed")
+        }
+        let first = bytes[index]
+        if first == 0x5B {
+            guard let end = valueEnd(bytes, from: index) else {
+                throw .invalidOutput(at: "$", rule: "truncated JSON value")
+            }
+            var cursor = end
+            skipWhitespace(&cursor)
+            if cursor < bytes.count {
+                let next = bytes[cursor]
+                if next == 0x7B || next == 0x5B {
+                    throw .invalidOutput(at: "$", rule: "multiple JSON values not allowed")
+                }
+                throw .invalidOutput(at: "$", rule: "prose around JSON object not allowed")
+            }
+            throw .invalidOutput(at: "$", rule: "expected top-level JSON object")
+        }
+        guard first == 0x7B else {
+            if bytes[index...].contains(0x7B) {
+                throw .invalidOutput(at: "$", rule: "prose around JSON object not allowed")
+            }
+            throw .invalidOutput(at: "$", rule: "expected top-level JSON object")
+        }
+        guard let end = valueEnd(bytes, from: index) else {
+            throw .invalidOutput(at: "$", rule: "truncated JSON object")
+        }
+        var cursor = end
+        skipWhitespace(&cursor)
+        guard cursor == bytes.count else {
+            let next = bytes[cursor]
+            if next == 0x7B || next == 0x5B {
+                throw .invalidOutput(at: "$", rule: "multiple JSON values not allowed")
+            }
+            throw .invalidOutput(at: "$", rule: "prose around JSON object not allowed")
+        }
+    }
+
+    private static func valueEnd(_ bytes: [UInt8], from start: Int) -> Int? {
+        var depth = 0, inString = false, escaped = false
+        for index in start..<bytes.count {
+            let byte = bytes[index]
+            if inString {
+                if escaped { escaped = false }
+                else if byte == 0x5C { escaped = true }
+                else if byte == 0x22 { inString = false }
+                continue
+            }
+            if byte == 0x22 { inString = true }
+            else if byte == 0x7B || byte == 0x5B { depth += 1 }
+            else if byte == 0x7D || byte == 0x5D {
+                depth -= 1
+                if depth == 0 { return index + 1 }
+                if depth < 0 { return nil }
+            }
+        }
+        return nil
+    }
+
+    private static func schemaDiagnostic(_ value: Any, schema: [String: Any], path: String) -> ProviderOutputDiagnostic? {
+        if let alternatives = schema["anyOf"] as? [[String: Any]] {
+            if alternatives.contains(where: { schemaDiagnostic(value, schema: $0, path: path) == nil }) { return nil }
+            if let object = value as? [String: Any] {
+                let tagged = alternatives.filter { alternative in
+                    guard let properties = alternative["properties"] as? [String: [String: Any]] else { return false }
+                    for field in ["kind", "slot"] {
+                        guard let tag = object[field] as? String,
+                              let fieldSchema = properties[field], let values = fieldSchema["enum"] as? [String] else { continue }
+                        if values.contains(tag) { return true }
+                    }
+                    return false
+                }
+                if tagged.count == 1, let diagnostic = schemaDiagnostic(value, schema: tagged[0], path: path) {
+                    return diagnostic
+                }
+            }
+            return ProviderOutputDiagnostic(path: path, rule: "no schema alternative matched")
+        }
+        if let values = schema["enum"] as? [Any], !enumMatches(value, values) {
+            return ProviderOutputDiagnostic(path: path, rule: "expected enum value")
+        }
+        guard let type = schema["type"] as? String else { return nil }
+        switch type {
+        case "object":
+            guard let object = value as? [String: Any] else {
+                return ProviderOutputDiagnostic(path: path, rule: "expected object")
+            }
+            let properties = schema["properties"] as? [String: [String: Any]] ?? [:]
+            if let required = schema["required"] as? [String] {
+                for key in required where object[key] == nil {
+                    return ProviderOutputDiagnostic(path: "\(path).\(key)", rule: "required property missing")
+                }
+            }
+            let closed = ProviderJSON.bool(schema["additionalProperties"]) == false
+            let additional = schema["additionalProperties"] as? [String: Any]
+            for key in object.keys.sorted() {
+                let child = "\(path).\(key)"
+                if let propertySchema = properties[key] {
+                    if let diagnostic = schemaDiagnostic(object[key] as Any, schema: propertySchema, path: child) {
+                        return diagnostic
+                    }
+                } else if closed {
+                    return ProviderOutputDiagnostic(path: path, rule: "additional property not allowed")
+                } else if let additional,
+                          let diagnostic = schemaDiagnostic(object[key] as Any, schema: additional, path: child) {
+                    return diagnostic
+                }
+            }
+            return nil
+        case "array":
+            guard let array = value as? [Any] else {
+                return ProviderOutputDiagnostic(path: path, rule: "expected array")
+            }
+            guard let items = schema["items"] as? [String: Any] else { return nil }
+            for (index, item) in array.enumerated() {
+                if let diagnostic = schemaDiagnostic(item, schema: items, path: "\(path)[\(index)]") { return diagnostic }
+            }
+            return nil
+        case "string":
+            return value is String ? nil : ProviderOutputDiagnostic(path: path, rule: "expected string")
+        case "boolean":
+            return ProviderJSON.bool(value) != nil ? nil : ProviderOutputDiagnostic(path: path, rule: "expected boolean")
+        case "integer":
+            return ProviderJSON.integer(value) != nil ? nil : ProviderOutputDiagnostic(path: path, rule: "expected integer")
+        case "number":
+            return (value as? NSNumber)?.doubleValue.isFinite == true && ProviderJSON.bool(value) == nil
+                ? nil : ProviderOutputDiagnostic(path: path, rule: "expected number")
+        case "null":
+            return value is NSNull ? nil : ProviderOutputDiagnostic(path: path, rule: "expected null")
+        default:
+            return nil
+        }
+    }
+
+    private static func enumMatches(_ value: Any, _ allowed: [Any]) -> Bool {
+        if let string = value as? String {
+            return allowed.contains { ($0 as? String) == string }
+        }
+        if let number = value as? NSNumber, ProviderJSON.bool(value) == nil {
+            return allowed.contains { candidate in
+                guard let candidate = candidate as? NSNumber, ProviderJSON.bool(candidate) == nil else { return false }
+                return candidate.doubleValue == number.doubleValue
+            }
+        }
+        return false
+    }
+}

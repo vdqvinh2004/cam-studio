@@ -20,7 +20,22 @@ enum TextCLICommand {
                                          decode: @escaping @Sendable ([String: Any]) -> Result<Candidate, ProviderFailure>) async
         -> Result<Candidate, ProviderFailure> {
         let provider = operation.route.provider
-        guard let schema = try? JSONSerialization.data(withJSONObject: shape.schema, options: [.sortedKeys]) else {
+        return await run(process, installed: installed, operation: operation, consent: consent, schema: shape.schema,
+                         timeout: timeout, progress: progress, observe: observe) { transcript in
+            Result { () throws(ProviderFailure) -> [String: Any] in
+                try payload(from: transcript, provider: provider, shape: shape)
+            }.flatMap(decode)
+        }
+    }
+
+    static func run<Candidate: Sendable>(_ process: ProviderProcess, installed: RuntimeInstallation, operation: ProviderOperation,
+                                         consent: ProviderConsent, schema: [String: Any], timeout: Duration? = nil,
+                                         progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in },
+                                         observe: (@Sendable (ProviderTranscript) -> Void)? = nil,
+                                         parse: @escaping @Sendable (ProviderTranscript) -> Result<Candidate, ProviderFailure>) async
+        -> Result<Candidate, ProviderFailure> {
+        let provider = operation.route.provider
+        guard let schema = try? JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys]) else {
             return .failure(.providerUnavailable)
         }
         let command = ProcessCommand(executable: installed.executable, arguments: arguments(for: provider, schema: schema),
@@ -41,9 +56,7 @@ enum TextCLICommand {
             } catch { return .providerUnavailable }
         }, finish: { transcript, _ in
             observe?(transcript)
-            return Result { () throws(ProviderFailure) -> [String: Any] in
-                try payload(from: transcript, provider: provider, shape: shape)
-            }.flatMap(decode)
+            return parse(transcript)
         })
     }
 

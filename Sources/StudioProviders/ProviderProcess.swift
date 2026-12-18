@@ -50,7 +50,9 @@ struct ProviderProcess: Sendable {
                                    finish: (ProviderTranscript, URL) -> Result<Artifact, ProviderFailure>)
         throws(ProviderFailure) -> Artifact {
         guard !Task.isCancelled else { throw .cancelled }
-        guard operation.purpose.capability == operation.route.capability,
+        // Qualification probes the CLI itself before a route-specific scene consent exists.
+        guard operation.purpose == .qualification
+                  || operation.purpose.capability == operation.route.capability,
               operation.route.capability == .still || operation.attachmentDigests.isEmpty,
               consent.consume(for: operation, executable: command.executable) else { throw .denied }
         let stdin = Data(operation.prompt.utf8.prefix(65_537))

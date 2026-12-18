@@ -162,8 +162,10 @@ public final class ProviderConsent: Sendable {
     func consume(for operation: ProviderOperation, executable: ExecutableIdentity? = nil) -> Bool {
         guard self.operation == operation,
               self.operation.prompt.utf8.elementsEqual(operation.prompt.utf8),
-              operation.purpose.capability == operation.route.capability else { return false }
-        if operation.purpose.capability == .scene {
+              // Qualification probes the CLI itself before a route-specific scene consent exists.
+              operation.purpose == .qualification
+                  || operation.purpose.capability == operation.route.capability else { return false }
+        if operation.purpose.capability == .scene, operation.purpose != .qualification {
             guard let sceneIdentity, let executable,
                   sceneIdentity == ProviderCLIIdentity(executable: executable, version: sceneIdentity.version) else { return false }
         }

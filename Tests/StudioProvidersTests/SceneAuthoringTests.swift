@@ -3,14 +3,10 @@ import StudioCore
 import Testing
 @testable import StudioProviders
 
-// T023 (002-scene-dsl). `SceneAuthoring.sceneDraft`, `ProviderCapability.scene` (240 s), and
-// `ProviderPurpose.sceneDraft` arrive with T030. Until then these red tests are compiled out with
-// `SCENE_AUTHORING` and carry the disabled trait with the same reason; T030 enables them by
-// removing the flag and the disabled traits. Adjust a spelling if T030 lands a different API name;
-// the behaviour below is fixed: stdin only (<= 64 KiB), Core's schema as the schema argument, the
-// stored reply decoded through Core, no tools, and one live attempt at a time app-wide.
+// T023/T030 (002-scene-dsl): sceneDraft uses stdin only (<= 64 KiB), Core's schema as the schema
+// argument, decodes the stored reply strictly through Core, uses the 240 s scene deadline, sends no
+// tools, and allows one live scene attempt at a time app-wide.
 
-#if SCENE_AUTHORING
 private enum SceneAuthoringFixture {
     static let base = UUID(uuidString: "84c1cc9d-49bd-4b04-9ff4-7d1775846c09")!
     static let version = "0.179.0"
@@ -31,7 +27,7 @@ private enum SceneAuthoringFixture {
     }
 
     static func scenePrompt(extra: String = "") -> String {
-        SceneSchema.specText + "\n\nStyle: review\nShot brief: Review the Cam Flask.\nApproved facts: It holds 500 mL.\nApproved characters: mika (poses: idle; expressions: happy)\nLabels: price, pros, cons, rating\n" + extra
+        SceneSchema.specText + "\n\nStyle: review\nShot brief: Review the Cam Flask.\nApproved facts: It holds 500 mL.\nApproved characters: mika (poses: idle; expressions: happy)\nLabels: price, pros, cons, rating" + (extra.isEmpty ? "" : "\n" + extra)
     }
 
     static func record(_ fields: [String: Any]) throws -> String {
@@ -85,6 +81,10 @@ private enum SceneAuthoringFixture {
         return (route, authorization)
     }
 
+    static func consent(for operation: ProviderOperation, authorization: ProviderAuthorization) -> ProviderConsent {
+        ProviderConsent(approvingScene: operation, identity: authorization.cliIdentity!) { true }
+    }
+
     static func arguments(from file: URL) throws -> [String] {
         var lines = try String(contentsOf: file, encoding: .utf8)
             .split(separator: "\n", omittingEmptySubsequences: false)
@@ -133,8 +133,7 @@ private func installSceneScript(files: FakeProcessDirectory, probe: URL, reply: 
 
 @Suite("Scene authoring draft (T023)")
 struct SceneAuthoringTests {
-    @Test("scene capability keeps the 240 s deadline while text stays 120 s",
-          .disabled("T030 pending: ProviderCapability.scene and SceneAuthoring are not implemented yet"))
+    @Test("scene capability keeps the 240 s deadline while text stays 120 s")
     func sceneCapabilityUses240SecondDeadline() throws {
         #expect(ProviderCapability.scene.timeout == .seconds(240))
         #expect(ProviderCapability.text.timeout == .seconds(120))
@@ -142,8 +141,7 @@ struct SceneAuthoringTests {
         #expect(ProviderRoute(provider: .codex, capability: .scene) != nil)
     }
 
-    @Test(arguments: [ProviderVendor.claude, ProviderVendor.codex],
-          .disabled("T030 pending: sceneDraft and scene qualification are not implemented yet"))
+    @Test(arguments: [ProviderVendor.claude, ProviderVendor.codex])
     func sceneDraftSendsStdinOnlyWithCoreSchemaAndDecodesStoredReply(vendor: ProviderVendor) async throws {
         let files = try FakeProcessDirectory()
         defer { files.clean() }
@@ -161,7 +159,7 @@ struct SceneAuthoringTests {
         let authoring = SceneAuthoring(process: process, testExecutable: executable, version: SceneAuthoringFixture.version)
         let prompt = SceneAuthoringFixture.scenePrompt()
         let operation = SceneAuthoringFixture.operation(qualified.route, prompt: prompt)
-        let result = await authoring.sceneDraft(operation, consent: ProviderConsent(approving: operation),
+        let result = await authoring.sceneDraft(operation, consent: SceneAuthoringFixture.consent(for: operation, authorization: qualified.authorization),
                                                 authorization: qualified.authorization)
         let scene = try result.get()
         #expect(scene == (try SceneV1.decode(SceneAuthoringFixture.storedSceneData())))
@@ -204,8 +202,7 @@ struct SceneAuthoringTests {
         #expect(try SceneAuthoringFixture.canonical(schema) == SceneAuthoringFixture.canonical(SceneSchema.jsonSchema))
     }
 
-    @Test("a scene prompt over 64 KiB is refused before the child spawns",
-          .disabled("T030 pending: sceneDraft and scene qualification are not implemented yet"))
+    @Test("a scene prompt over 64 KiB is refused before the child spawns")
     func oversizedPromptNeverSpawns() async throws {
         let files = try FakeProcessDirectory()
         defer { files.clean() }
@@ -222,7 +219,7 @@ struct SceneAuthoringTests {
         let prompt = SceneAuthoringFixture.scenePrompt(extra: String(repeating: "x", count: 70_000))
         #expect(prompt.utf8.count > 65_536)
         let operation = SceneAuthoringFixture.operation(qualified.route, prompt: prompt)
-        let result = await authoring.sceneDraft(operation, consent: ProviderConsent(approving: operation),
+        let result = await authoring.sceneDraft(operation, consent: SceneAuthoringFixture.consent(for: operation, authorization: qualified.authorization),
                                                 authorization: qualified.authorization)
         if case .failure(.invalidOutput) = result {} else {
             Issue.record("oversized scene prompt was not refused as invalidOutput: \(String(describing: result.failure))")
@@ -230,8 +227,7 @@ struct SceneAuthoringTests {
         #expect(!FileManager.default.fileExists(atPath: started.path))
     }
 
-    @Test("one live cloud attempt runs at a time app-wide",
-          .disabled("T030 pending: sceneDraft and scene qualification are not implemented yet"))
+    @Test("one live cloud attempt runs at a time app-wide")
     func oneLiveSceneAttemptAtATime() async throws {
         let files = try FakeProcessDirectory()
         defer { files.clean() }
@@ -250,7 +246,7 @@ struct SceneAuthoringTests {
         let authoring = SceneAuthoring(process: process, testExecutable: executable, version: SceneAuthoringFixture.version)
         let first = SceneAuthoringFixture.operation(qualified.route, prompt: SceneAuthoringFixture.scenePrompt())
         let firstTask = Task {
-            await authoring.sceneDraft(first, consent: ProviderConsent(approving: first),
+            await authoring.sceneDraft(first, consent: SceneAuthoringFixture.consent(for: first, authorization: qualified.authorization),
                                        authorization: qualified.authorization)
         }
         let clock = ContinuousClock()
@@ -265,7 +261,7 @@ struct SceneAuthoringTests {
             return
         }
         let second = SceneAuthoringFixture.operation(qualified.route, prompt: SceneAuthoringFixture.scenePrompt() + "\nsecond")
-        let refused = await authoring.sceneDraft(second, consent: ProviderConsent(approving: second),
+        let refused = await authoring.sceneDraft(second, consent: SceneAuthoringFixture.consent(for: second, authorization: qualified.authorization),
                                                  authorization: qualified.authorization)
         #expect(refused.failure == .busy)
         try Data().write(to: release)
@@ -276,4 +272,3 @@ struct SceneAuthoringTests {
         #expect(launches.count == 1)
     }
 }
-#endif

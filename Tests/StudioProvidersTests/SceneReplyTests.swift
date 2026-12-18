@@ -3,14 +3,10 @@ import StudioCore
 import Testing
 @testable import StudioProviders
 
-// T039 (002-scene-dsl). Strict scene reply handling with distinct terminal reasons arrives with
-// T043, after T030 adds `SceneAuthoring.sceneDraft` and `ProviderCapability.scene`. Until then these
-// red tests are compiled out with `SCENE_REPLY` and carry the disabled trait with the same reason;
-// T043 enables them by removing the flag and the disabled traits. The Codex final-text path is the
-// real bare-JSON gate (Claude returns an already-structured object), so the malformed text shapes
-// are exercised there.
+// T039/T043 (002-scene-dsl): strict scene reply handling refuses each malformed, truncated or
+// over-limit reply with a distinct terminal reason. The Codex final-text path is the real bare-JSON
+// gate (Claude returns an already-structured object), so the malformed text shapes run there.
 
-#if SCENE_REPLY
 private enum SceneReplyFixture {
     static let base = UUID(uuidString: "84c1cc9d-49bd-4b04-9ff4-7d1775846c09")!
     static let version = "0.179.0"
@@ -57,12 +53,15 @@ private enum SceneReplyFixture {
                                                   paidFallbackDisabled: true, cliIdentity: request.identity)
         return (route, authorization)
     }
+
+    static func consent(for operation: ProviderOperation, authorization: ProviderAuthorization) -> ProviderConsent {
+        ProviderConsent(approvingScene: operation, identity: authorization.cliIdentity!) { true }
+    }
 }
 
 @Suite("Scene reply shapes (T039)")
 struct SceneReplyTests {
-    @Test("code fence, prose, truncated, over 2 MiB, multiple objects and wrong top-level type get distinct refusal reasons",
-          .disabled("T043 pending: strict scene reply reasons and distinct terminal diagnostics are not implemented yet"))
+    @Test("code fence, prose, truncated, over 2 MiB, multiple objects and wrong top-level type get distinct refusal reasons")
     func malformedReplyShapesGetDistinctReasons() async throws {
         let files = try FakeProcessDirectory()
         defer { files.clean() }
@@ -84,7 +83,7 @@ struct SceneReplyTests {
         func draft(_ name: String, _ response: Data) async -> Result<SceneV1, ProviderFailure> {
             try? response.write(to: reply)
             let operation = SceneReplyFixture.operation(qualified.route, prompt: SceneReplyFixture.scenePrompt(name))
-            return await authoring.sceneDraft(operation, consent: ProviderConsent(approving: operation),
+            return await authoring.sceneDraft(operation, consent: SceneReplyFixture.consent(for: operation, authorization: qualified.authorization),
                                               authorization: qualified.authorization)
         }
 
@@ -122,8 +121,7 @@ struct SceneReplyTests {
         }
         #expect(diagnostics.count == cases.count)
         #expect(diagnostics.values.allSatisfy { !$0.path.isEmpty && !$0.rule.isEmpty })
-        #expect(Set(diagnostics.values).count == cases.count)
+        #expect(Set(diagnostics.values.map(\.description)).count == cases.count)
         #expect(Set(diagnostics.values.map(\.rule)).count == cases.count)
     }
 }
-#endif

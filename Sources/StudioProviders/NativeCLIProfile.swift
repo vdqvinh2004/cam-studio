@@ -6,8 +6,8 @@ enum NativeCLIProfile: Equatable, Sendable {
 
     static func forRoute(_ route: ProviderRoute) -> Self? {
         switch (route.provider, route.capability) {
-        case (.claude, .text): .claude
-        case (.codex, .text): .codex
+        case (.claude, .text), (.claude, .scene): .claude
+        case (.codex, .text), (.codex, .scene): .codex
         case (.opencode, .text): .opencode
         // Codex stills need a separate built-in-only ingress, not text proof.
         default: nil

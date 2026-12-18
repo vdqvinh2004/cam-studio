@@ -63,7 +63,7 @@ public struct ProviderQualificationService: Sendable {
 
     /// Passively resolves the local binary to show before consent. Launch still requires `qualify`.
     public func prepare(_ route: ProviderRoute, explicitChoice: URL? = nil) async -> Result<ProviderQualificationRequest, ProviderFailure> {
-        guard route.capability == .text else { return .failure(.unsupported) }
+        guard route.capability == .text || route.capability == .scene else { return .failure(.unsupported) }
         let result = await installation(route, explicitChoice: explicitChoice)
         guard case .success(let installed) = result else {
             if case .failure(.signInNeeded) = result { return .failure(.signInNeeded) }
@@ -84,7 +84,9 @@ public struct ProviderQualificationService: Sendable {
                  observe: (@Sendable (ProviderProbeObservation) -> Void)?) async -> Result<ProviderQualificationResult, ProviderFailure> {
         let operation = request.operation
         if let failure = authorization.failure(for: operation.route) { return .failure(failure) }
-        guard operation.purpose == .qualification, operation.route.capability == .text, operation.prompt == Self.prompt else {
+        guard operation.purpose == .qualification,
+              operation.route.capability == .text || operation.route.capability == .scene,
+              operation.prompt == Self.prompt else {
             return .failure(.denied)
         }
         let explicit = request.installed.executable.url
@@ -296,7 +298,7 @@ struct RuntimeQualificationStore: Sendable {
 
     func contains(route: ProviderRoute, version: String, executable: ExecutableIdentity) -> Bool {
         guard let exact = Self.record(for: route, version: version, executable: executable) else { return false }
-        return builtIns.contains(exact) || (route.capability == .text && stored(exact))
+        return builtIns.contains(exact) || ((route.capability == .text || route.capability == .scene) && stored(exact))
     }
 
     func contains(_ runtime: RuntimeInstallation, for route: ProviderRoute) -> Bool {
@@ -304,7 +306,7 @@ struct RuntimeQualificationStore: Sendable {
     }
 
     func record(_ runtime: RuntimeInstallation, for route: ProviderRoute) -> Bool {
-        guard route.capability == .text,
+        guard route.capability == .text || route.capability == .scene,
               let exact = Self.record(for: route, version: runtime.version, executable: runtime.executable),
               let data = try? JSONEncoder().encode(exact), let dir = openDirectory(create: true) else { return false }
         defer { close(dir) }
