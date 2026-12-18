@@ -61,3 +61,27 @@ Record stored at `~/Library/Application Support/CamStudio/ProviderQualification/
 The earlier blocked attempt on clean main `d197573` (no scene rows yet; D2, since fixed in `c23aa50`)
 is retained in git history and old screenshots `screenshots/live-claude-settings-providers.png` and
 `screenshots/live-claude-settings-providers-attested.png`; it made zero live calls and stored no record.
+
+## Requalification after the scene contract change (2026-12-19)
+
+`cf4c93e` changed the scene authoring schema, so the stored record's schema digest no longer matched and the
+Claude Code — Scene row read `Detected — not ready`. The owner approved one new qualification call.
+
+- **Build:** clean main `e4e6bf3`, staged with `sh scripts/build-app.sh`. Before launch, stale registrations of
+  the same bundle id from other worktrees were removed with `lsregister -u`, so `launch_app` started this
+  build (process path checked).
+- **First attempt, blocked before any call:** the sheet showed Claude Code 2.1.351, the same executable and
+  SHA-256 `d316f179…c6d6a4`, and the fixed scene probe. Run One Check returned
+  `Provider completion could not be verified. Requests remain blocked until ownership is resolved.`
+  `ProviderAdmission/state` held `C`, left behind when the stopped pixel trial was killed at 01:51, together
+  with an empty `Attempt-B50CB161-…` scratch folder. No Claude process launched by CamStudio was running.
+  Zero provider calls were made.
+- **Owner-approved manual reset:** set the state byte back to `R` and removed the empty scratch folder. A
+  recovery path that proves the old child is gone is being added to the app (task "provider admission
+  recovery").
+- **Second attempt, passed:** pressed Run One Check exactly once at 05:20:30. The call completed by 05:20:42.
+  The row reads **Ready**, with `This version passed the local check.` The state byte is back to `R`.
+- **Record:** `claude-scene-2.1.351.json`, same binary SHA-256, new `schemaSHA256`
+  `2a072b3f4f0e9987b1648544761e1b9181fa0eb0c5999c500cac6ee6fa230738`.
+- **Screenshot:** `screenshots/live-claude-requalified-cf4c93e.png`.
+- Total live calls: 1. Codex was not touched. Only the app instance launched for this check was quit.
