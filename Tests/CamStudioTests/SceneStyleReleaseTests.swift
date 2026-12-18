@@ -134,4 +134,9 @@ import Testing
         }
     }
 
+    @Test func shippedBundleLookupFindsStyleReleasesResource() throws {
+        let url = try #require(StyleRelease.bundledURL())
+        #expect(url.lastPathComponent == "StyleReleases.json")
+        #expect(StyleRelease.load(from: .module) == StyleRelease.decode(try Data(contentsOf: url)))
+    }
 }
