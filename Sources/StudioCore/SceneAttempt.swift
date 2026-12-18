@@ -77,12 +77,14 @@ public struct Candidate: Equatable, Sendable {
     public let baseRevisionID: UUID
     public let scene: SceneV1
     public let sceneDigest: String
+    public let validation: ValidationReport
 
-    public init(shotID: UUID, baseRevisionID: UUID, scene: SceneV1, validationPassed: Bool) throws {
-        guard validationPassed else { throw Failure.validationFailed }
+    public init(shotID: UUID, baseRevisionID: UUID, scene: SceneV1, validation: ValidationReport) throws {
+        guard validation.isPass else { throw Failure.validationFailed }
         self.shotID = shotID
         self.baseRevisionID = baseRevisionID
         self.scene = scene
+        self.validation = validation
         sceneDigest = Asset.sha256(of: scene.canonicalBytes)
     }
 

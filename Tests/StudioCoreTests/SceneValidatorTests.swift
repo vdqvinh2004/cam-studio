@@ -1,10 +1,10 @@
 import Foundation
+import StudioCore
 import Testing
 
-// T008 (002-scene-dsl). Fixture integrity runs now. Validator assertions are compiled out with
-// `SCENE_VALIDATOR` until T012/T014 add `SceneValidator`; T014 removes the flag and the disabled trait.
+// T008 (002-scene-dsl). Fixture integrity and validator assertions.
 
-private enum SceneFixtures {
+enum SceneFixtures {
     static let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .appending(path: "Fixtures/Scenes", directoryHint: .isDirectory)
@@ -84,34 +84,43 @@ struct SceneFixtureTests {
     }
 }
 
-#if SCENE_VALIDATOR
-// Enabled with T014: `SceneValidator` and `ValidationReport` exist. Until then these tests do not compile.
+// Enabled with T014: `SceneValidator` and `ValidationReport` exist.
 @Suite("Scene validator over the corpus (T008)")
 struct SceneValidatorTests {
     @Test("every corpus file is refused with its listed reason and path",
-          .disabled("T014 pending: SceneValidator not implemented"),
           arguments: try! SceneFixtures.expectations().filter { $0.mode == "draft" && $0.reason != nil })
     func corpusRefused(entry: SceneFixtures.Expectation) throws {
-        // let report = SceneValidator.validate(data, context: try sceneContext(), mode: .draft)
-        // #expect(report.findings.first?.reason == entry.reason)
-        // #expect(report.findings.first?.path == entry.path)
+        let report = SceneValidator.validate(try SceneFixtures.sceneData(entry.file),
+                                             context: try sceneContext(), mode: .draft)
+        let first = try #require(report.issues.first, "\(entry.file) should be refused")
+        #expect(first.reason.rawValue == entry.reason)
+        #expect(first.path == entry.path)
     }
 
     @Test("every reference scene passes draft validation",
-          .disabled("T014 pending: SceneValidator not implemented"),
           arguments: ["pixel", "flat", "motion", "review"])
     func referenceScenesPass(style: String) throws {
-        // let report = SceneValidator.validate(try SceneFixtures.sceneData("reference/\(style).json"), context: ..., mode: .draft)
-        // #expect(report.isPass)
+        let report = SceneValidator.validate(try SceneFixtures.sceneData("reference/\(style).json"),
+                                             context: try sceneContext(), mode: .draft)
+        #expect(report.isPass, "\(style): \(report.issues)")
     }
 
     @Test("an image node is refused for export unless its asset is admitted with exportUse cleared",
-          .disabled("T014 pending: SceneValidator not implemented"),
           arguments: try! SceneFixtures.expectations().filter { $0.mode == "export" })
     func exportImageGate(entry: SceneFixtures.Expectation) throws {
-        // let report = SceneValidator.validate(..., context: ..., mode: .export)
-        // #expect(report.findings.first?.reason == entry.reason)
-        // #expect(report.findings.first?.path == entry.path)
+        let report = SceneValidator.validate(try SceneFixtures.sceneData(entry.file),
+                                             context: try sceneContext(), mode: .export)
+        if let reason = entry.reason {
+            let first = try #require(report.issues.first, "\(entry.file) should be refused for export")
+            #expect(first.reason.rawValue == reason)
+            #expect(first.path == entry.path)
+        } else {
+            #expect(report.isPass, "\(entry.file): \(report.issues)")
+        }
     }
 }
-#endif
+
+private func sceneContext() throws -> SceneValidationContext {
+    try JSONDecoder().decode(SceneValidationContext.self,
+                             from: Data(contentsOf: SceneFixtures.root.appending(path: "context.json")))
+}

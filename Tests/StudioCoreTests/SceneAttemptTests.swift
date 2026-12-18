@@ -3,16 +3,14 @@ import StudioCore
 import Testing
 
 // T011 (002-scene-dsl).
-// - ValidationReport comes with T014 (gated by SCENE_VALIDATOR until then).
+// - ValidationReport comes with T014.
 // - SceneAttempt and Finding are enabled with T018.
-// - Candidate comes with T018 and needs SceneV1 from T012 and ValidationReport from T014
-//   (gated by SCENE_VALIDATOR until then).
+// - Candidate comes with T018 and needs SceneV1 from T012 and ValidationReport from T014.
 
-#if SCENE_VALIDATOR
 @Suite("Validation report content (T011)")
 struct ValidationReportContentTests {
     @Test("validation report is pass or ordered closed issues with only reason, path and limit",
-          .disabled("T014 pending: ValidationReport is not implemented"))
+)
     func validationReportContentLimits() throws {
         #expect(ValidationReport(issues: []).isPass)
         #expect(ValidationReport(issues: []).issues.isEmpty)
@@ -50,7 +48,6 @@ struct ValidationReportContentTests {
         #expect(try JSONDecoder().decode(ValidationReport.self, from: encoded) == report)
     }
 }
-#endif
 
 @Suite("Scene attempt and finding values (T011)")
 struct SceneAttemptTests {
@@ -134,7 +131,6 @@ struct SceneAttemptTests {
     }
 }
 
-#if SCENE_VALIDATOR
 // Candidate tests need SceneV1 (T012), ValidationReport (T014) and Candidate (T018).
 @Suite("Candidate values (T011)")
 struct SceneCandidateTests {
@@ -158,7 +154,7 @@ struct SceneCandidateTests {
     }
 
     @Test("candidate requires a passing report and only one candidate is kept per shot",
-          .disabled("T012/T014/T018 pending: Candidate, ValidationReport and SceneV1 are not implemented"))
+)
     func candidateRequiresValidationAndOnePerShot() throws {
         let scene = try Fixture.scene()
         let pass = ValidationReport(issues: [])
@@ -192,7 +188,7 @@ struct SceneCandidateTests {
     }
 
     @Test("candidate accepts only at an unchanged base head and is discarded when head changes",
-          .disabled("T012/T014/T018 pending: Candidate, ValidationReport and SceneV1 are not implemented"))
+)
     func candidateCommitsOnlyAgainstUnchangedBaseHead() throws {
         let scene = try Fixture.scene()
         let pass = ValidationReport(issues: [])
@@ -216,4 +212,3 @@ struct SceneCandidateTests {
         #expect(currentStore.isEmpty)
     }
 }
-#endif
