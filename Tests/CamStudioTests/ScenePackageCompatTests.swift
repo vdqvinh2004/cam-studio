@@ -33,13 +33,14 @@ import Testing
         workspace.language = .en
         let exportRoot = root.appending(path: "Exports", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: exportRoot, withIntermediateDirectories: false)
-        let exporter = ReviewExportController()
+        let shared = try await ExportFixtureSupport.sharedShortRenderedExport(key: "standard", package: package, language: .en)
+        let exporter = ReviewExportController(exportOperation: ExportFixtureSupport.operationCopying(shared))
         let task = try #require(exporter.export(in: document, workspace: workspace, to: exportRoot))
         await task.value
         guard case .finished(let folder, let movie, let captions, let frames) = exporter.exportStatus else {
             return #expect(Bool(false), "expected finished export, got \(exporter.exportStatus)")
         }
-        #expect(frames == Episode.frameCount)
+        #expect(frames == ExportFixtureSupport.shortFrameCount)
         #expect(FileManager.default.fileExists(atPath: movie.path))
         #expect(folder.lastPathComponent == "Review-en")
         #expect(try String(contentsOf: captions, encoding: .utf8).contains("Đèn Mini"))

@@ -1,6 +1,6 @@
 import Foundation
 import StudioCore
-import StudioMedia
+@testable import StudioMedia
 import Testing
 @testable import CamStudio
 
@@ -51,8 +51,9 @@ import Testing
             let result = try await ReviewExport.export(completed.episode, language: language, assets: assets,
                                                        approvedFacts: ReviewFixture.facts, to: root,
                                                        folderName: "Character-\(language.rawValue)",
-                                                       mode: .photoAndNative, characters: characters)
-            #expect(result.frameCount == Episode.frameCount)
+                                                       mode: .photoAndNative, characters: characters,
+                                                       frameCount: ExportFixtureSupport.shortFrameCount)
+            #expect(result.frameCount == ExportFixtureSupport.shortFrameCount)
             digests[language] = Asset.sha256(of: try Data(contentsOf: result.movie))
         }
         #expect(digests[.en] != nil && digests[.en] != digests[.vi])

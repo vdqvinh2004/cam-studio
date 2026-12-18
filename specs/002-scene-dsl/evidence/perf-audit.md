@@ -163,3 +163,30 @@ Before merging any item, record SHA-256 of all pixel bytes of 150 frames for eac
 main, and require identical hashes after (or SSIM exactly 1.0 with max channel difference 0). Keep: R-06 (GPU
 equals software, repeat draws identical), -23 LUFS delivery, the 180 s writer deadline, cancellation points,
 node/byte/file limits, and 1080x1920 H.264 709 output.
+
+## Item 8 implementation: CamStudioTests suite time before/after
+
+Measured 2026-12-18 in the foreground on this host (shared with other agents; wall times include normal
+host contention). The command was the same for both runs: `swift test --filter '^CamStudioTests\.'`.
+
+| Run | Base | Real wall time | Swift Testing time | Tests / suites |
+|---|---|---|---|---|
+| Before | `3120b35` | 302.38 s | 296.634 s | 95 / 17 |
+| After | `e5ae69c` + item 8 changes | 110.82 s | 92.051 s | 109 / 22 |
+
+The after run includes upstream tests that landed while the task was in progress (14 additional tests, including T035).
+Coverage changes:
+
+- `ReviewExport.export` keeps its public full-length signature (always `Episode.frameCount` = 900 frames);
+  an internal `frameCount:` overload lets wiring-only App tests export a 30-frame (1 s) cut with the real
+  encoder, audio and loudness checks. `ReviewFixtureTests.promptFixtureReopensOfflineAndExportsBothNativeEditions`
+  still exports the full 900-frame movie for both EN and VI and keeps every codec, duration, loudness, tone,
+  SRT, preview-cleanup and no-mutation assertion; its preview is shortened to the wiring cut.
+- Wiring-only exports (`ReviewExportCommandsTests`, `ScenePackageCompatTests`, `SceneShotFlowTests`,
+  `SceneCharacterExportTests`) use the 30-frame cut; all existing assertions remain, with the expected
+  frame count updated to the shortened fixture count. No test was deleted or disabled, and the two T035
+  placeholder tests were left untouched.
+- `ReviewExportCommandsTests` and `ScenePackageCompatTests` share one rendered standard-fixture EN export
+  through a cached test result and copy it into each isolated export/preview root; the deterministic fixture
+  recordings and mixes are cached once per process (`FixtureMediaCache`) instead of being re-synthesized in
+  every test.

@@ -40,6 +40,21 @@ public enum ReviewExport {
                                          mode: ShotRenderer.Mode,
                                          characters: [String: CharacterDefinition] = [:],
                                          progress: @Sendable (Progress) -> Void = { _ in }) async throws -> Result {
+        try await export(episode, language: language, assets: assets, approvedFacts: approvedFacts,
+                         to: parent, folderName: folderName, mode: mode, characters: characters,
+                         frameCount: Episode.frameCount, progress: progress)
+    }
+
+    /// Internal shortened export for tests that only need to exercise wiring; production always requests the full cut.
+    @concurrent static func export(_ episode: Episode, language: EditionLanguage, assets: [MediaAdmission.Admitted],
+                                   approvedFacts: [ProductFact] = [], to parent: URL, folderName: String,
+                                   mode: ShotRenderer.Mode, characters: [String: CharacterDefinition] = [:],
+                                   frameCount: Int,
+                                   progress: @Sendable (Progress) -> Void = { _ in }) async throws -> Result {
+        guard (1...Episode.frameCount).contains(frameCount),
+              (frameCount * ReviewAudio.sampleRate).isMultiple(of: Episode.framesPerSecond) else {
+            throw Issue.timingOutOfRange
+        }
         try Task.checkCancellation()
         guard parent.isFileURL, !folderName.isEmpty, !folderName.hasPrefix("."), folderName.utf8.count <= 200,
               !folderName.contains("/"), !folderName.contains(":"),
@@ -60,8 +75,10 @@ public enum ReviewExport {
             throw ReviewAudio.Issue.timingConflict
         }
         let sidecar = try srt(for: edition)
-        let pcm = try ReviewAudio.decode(mix)
-        guard pcm.count == ReviewAudio.sampleCount * 2 else { throw Issue.timingOutOfRange }
+        let decoded = try ReviewAudio.decode(mix)
+        guard decoded.count == ReviewAudio.sampleCount * 2 else { throw Issue.timingOutOfRange }
+        let audioSampleCount = frameCount * ReviewAudio.sampleRate / Episode.framesPerSecond
+        let pcm = frameCount == Episode.frameCount ? decoded : Array(decoded.prefix(audioSampleCount * 2))
         let stage = parent.appending(path: ".camstudio-export-\(UUID().uuidString)", directoryHint: .isDirectory)
         try fm.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? fm.removeItem(at: stage) }
@@ -76,15 +93,15 @@ public enum ReviewExport {
                                                        assets: assets, mode: mode, in: visualScratch,
                                                        language: language, lines: sceneSlots.lines, facts: sceneSlots.facts,
                                                        characters: characters)
-        try await PortraitMovie.write(to: movie, frameCount: Episode.frameCount, audio: pcm, source: frameSource) { i in
+        try await PortraitMovie.write(to: movie, frameCount: frameCount, audio: pcm, source: frameSource) { i in
             progress(.rendering(frame: i))
         }
         try fm.removeItem(at: visualScratch)
         progress(.checking)
         try Task.checkCancellation()
-        try await PortraitMovie.check(movie, frameCount: Episode.frameCount, hasAudio: true)
+        try await PortraitMovie.check(movie, frameCount: frameCount, hasAudio: true)
         let delivered = try ReviewAudio.decodeFile(movie)
-        guard abs(delivered.count / 2 - ReviewAudio.sampleCount) <= 1600 else { throw Issue.timingOutOfRange }
+        guard abs(delivered.count / 2 - audioSampleCount) <= 1600 else { throw Issue.timingOutOfRange }
         let loudness = try ReviewAudio.measure(delivered)
         guard loudness.meetsDeliveryTarget else { throw ReviewAudio.Issue.loudnessOutOfRange }
         guard try MediaAdmission.readRegularFile(captions, byteLimit: maximumCaptionBytes) == sidecar else { throw Issue.publicationFailed }
@@ -92,7 +109,7 @@ public enum ReviewExport {
         try Task.checkCancellation()
         try publishExclusively(stage, as: final, conflict: Issue.destinationExists, failure: Issue.publicationFailed)
         return Result(directory: final, movie: final.appending(path: movie.lastPathComponent),
-                      captions: final.appending(path: captions.lastPathComponent), loudness: loudness, frameCount: Episode.frameCount)
+                      captions: final.appending(path: captions.lastPathComponent), loudness: loudness, frameCount: frameCount)
     }
 
     static func sceneTextSlots(for episode: Episode, approvedFacts: [ProductFact])

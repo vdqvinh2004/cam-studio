@@ -53,14 +53,18 @@ enum ReviewFixture {
         var assets: [Asset] = []
         var media: [String: Data] = [:]
         func addRecording(_ frequency: Double, source: String) throws -> (digest: String, admitted: MediaAdmission.Admitted) {
-            let bytes = fixtureToneWAV(frequency: frequency, frames: narrationFrames)
-            let asset = Asset(digest: Asset.sha256(of: bytes), kind: .narration, format: .wav,
-                              provenance: .init(origin: .userImport, source: source, rights: "Original test recording"),
-                              exportUse: .cleared)
-            let admitted = try MediaAdmission.admit(asset, bytes: bytes)
-            assets.append(asset)
-            media[asset.digest] = bytes
-            return (asset.digest, admitted)
+            let admitted = try FixtureMediaCache.recording("review-recording-\(frequency)-\(source)") {
+                let bytes = fixtureToneWAV(frequency: frequency, frames: narrationFrames)
+                let asset = Asset(digest: Asset.sha256(of: bytes), kind: .narration, format: .wav,
+                                  provenance: .init(origin: .userImport, source: source, rights: "Original test recording"),
+                                  exportUse: .cleared)
+                return try MediaAdmission.admit(asset, bytes: bytes)
+            }
+            if !assets.contains(where: { $0.digest == admitted.asset.digest }) {
+                assets.append(admitted.asset)
+                media[admitted.asset.digest] = admitted.bytes
+            }
+            return (admitted.asset.digest, admitted)
         }
         let editions = try planned.editions.map { edition -> CutEdition in
             let tone = primaryTone[edition.language] ?? 440
@@ -72,7 +76,10 @@ enum ReviewFixture {
             }
             let draft = CutEdition(language: edition.language, script: edition.script,
                                    voice: .recording(assetDigest: primary.digest), captions: cues)
-            let mix = try ReviewAudio.mix(edition: draft, narration: primary.admitted, music: nil)
+            let cueKey = cues.map { "\($0.range.start)-\($0.range.end)" }.joined(separator: ",")
+            let mix = try FixtureMediaCache.mix("review-mix-\(edition.language.rawValue)-\(cueKey)") {
+                try ReviewAudio.mix(edition: draft, narration: primary.admitted, music: nil)
+            }
             assets.append(mix.asset.asset)
             media[mix.asset.asset.digest] = mix.asset.bytes
             return CutEdition(language: edition.language, script: edition.script,

@@ -24,7 +24,7 @@ import Testing
         #expect(try ProjectPackageIO.read(from: run.url).graph.project == document.package.graph.project)
 
         let workspace = ReviewWorkspace()
-        let exporter = ReviewExportController()
+        let exporter = ReviewExportController(exportOperation: ExportFixtureSupport.shortPreviewOperation())
         let beforeAssets = document.package.graph.assets
         let beforeMedia = Set(document.package.media.keys)
         for language in [EditionLanguage.en, .vi] {

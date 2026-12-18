@@ -95,14 +95,15 @@ import UniformTypeIdentifiers
         workspace.language = .en
         let root = try temporaryExportFolder()
         defer { try? FileManager.default.removeItem(at: root) }
-        let exporter = ReviewExportController()
+        let shared = try await ExportFixtureSupport.sharedShortRenderedExport(key: "standard", package: package, language: .en)
+        let exporter = ReviewExportController(exportOperation: ExportFixtureSupport.operationCopying(shared))
         let task = try #require(exporter.export(in: document, workspace: workspace, to: root))
         await task.value
         guard case .finished(let folder, let movie, let captions, let frames) = exporter.exportStatus else {
             return #expect(Bool(false), "expected finished export, got \(exporter.exportStatus)")
         }
         #expect(folder.lastPathComponent == "Review-en")
-        #expect(frames == Episode.frameCount)
+        #expect(frames == ExportFixtureSupport.shortFrameCount)
         #expect(movie.lastPathComponent == "review-en.mp4")
         #expect(captions.lastPathComponent == "review-en.srt")
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == ["review-en.mp4", "review-en.srt"])
@@ -153,7 +154,8 @@ import UniformTypeIdentifiers
         let original = document.package
         let workspace = ReviewWorkspace()
         workspace.language = .en
-        let exporter = ReviewExportController()
+        let shared = try await ExportFixtureSupport.sharedShortRenderedExport(key: "standard", package: package, language: .en)
+        let exporter = ReviewExportController(exportOperation: ExportFixtureSupport.operationCopying(shared))
         let task = try #require(exporter.preview(in: document, workspace: workspace))
         await task.value
         guard case .ready(let movie, let captions, let folder) = exporter.previewStatus else {
@@ -173,8 +175,10 @@ import UniformTypeIdentifiers
 
     @Test func readyPreviewIsDroppedWhenAcceptedHeadOrEditEpochChanges() async throws {
         let document = StudioDocument()
-        try document.accept(try exportFixturePackage(extending: document.package), undoManager: UndoManager())
-        let exporter = ReviewExportController()
+        let package = try exportFixturePackage(extending: document.package)
+        try document.accept(package, undoManager: UndoManager())
+        let shared = try await ExportFixtureSupport.sharedShortRenderedExport(key: "standard", package: package, language: .en)
+        let exporter = ReviewExportController(exportOperation: ExportFixtureSupport.operationCopying(shared))
         let task = try #require(exporter.preview(in: document, workspace: ReviewWorkspace()))
         await task.value
         guard case .ready(_, _, let folder) = exporter.previewStatus else { return #expect(Bool(false), "preview not ready") }
@@ -188,7 +192,7 @@ import UniformTypeIdentifiers
         #expect(!FileManager.default.fileExists(atPath: folder.path))
 
         // A new accepted head (same fixture assets reused by digest) also drops the ready preview.
-        let second = ReviewExportController()
+        let second = ReviewExportController(exportOperation: ExportFixtureSupport.operationCopying(shared))
         let again = try #require(second.preview(in: document, workspace: ReviewWorkspace()))
         await again.value
         guard case .ready = second.previewStatus else { return #expect(Bool(false), "preview not ready") }
@@ -256,19 +260,25 @@ func exportFixturePackage(extending base: ProjectPackage = .empty(), languages: 
         let nameLine = ScriptLine(id: UUID(), text: name)
         let claim = ScriptLine(id: UUID(), text: fact.text[language], factID: fact.id)
         let script = [nameLine, claim]
-        let narrationBytes = fixtureToneWAV(frequency: language == .en ? 700 : 900)
-        let narrationAsset = Asset(digest: Asset.sha256(of: narrationBytes), kind: .narration, format: .wav,
-                                   provenance: .init(origin: .userImport, source: "Fixture recording", rights: "Original test recording"),
-                                   exportUse: .cleared)
-        let narration = try MediaAdmission.admit(narrationAsset, bytes: narrationBytes)
+        let frequency: Double = language == .en ? 700 : 900
+        let narration = try FixtureMediaCache.recording("fixture-recording-\(language.rawValue)") {
+            let narrationBytes = fixtureToneWAV(frequency: frequency)
+            let narrationAsset = Asset(digest: Asset.sha256(of: narrationBytes), kind: .narration, format: .wav,
+                                       provenance: .init(origin: .userImport, source: "Fixture recording", rights: "Original test recording"),
+                                       exportUse: .cleared)
+            return try MediaAdmission.admit(narrationAsset, bytes: narrationBytes)
+        }
+        let narrationAsset = narration.asset
         let cues = [
             CaptionCue(lineID: nameLine.id, text: name, range: .init(start: 0, end: 72_000)),
             CaptionCue(lineID: claim.id, text: claim.text, range: .init(start: 72_000, end: 144_000)),
         ]
         let draft = CutEdition(language: language, script: script, voice: .recording(assetDigest: narrationAsset.digest), captions: cues)
-        let mix = try ReviewAudio.mix(edition: draft, narration: narration, music: nil)
+        let mix = try FixtureMediaCache.mix("fixture-mix-\(language.rawValue)-2") {
+            try ReviewAudio.mix(edition: draft, narration: narration, music: nil)
+        }
         assets.append(narrationAsset)
-        media[narrationAsset.digest] = narrationBytes
+        media[narrationAsset.digest] = narration.bytes
         assets.append(mix.asset.asset)
         media[mix.asset.asset.digest] = mix.asset.bytes
         return CutEdition(language: language, script: script, voice: .recording(assetDigest: narrationAsset.digest),

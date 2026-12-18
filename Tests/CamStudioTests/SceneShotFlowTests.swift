@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 import StudioCore
-import StudioMedia
+@testable import StudioMedia
 import Testing
 @testable import StudioProviders
 @testable import CamStudio
@@ -217,8 +217,9 @@ private enum SceneFlowFixture {
             let result = try await ReviewExport.export(episode, language: language, assets: assets,
                                                        approvedFacts: episode.brief.facts,
                                                        to: root, folderName: "Scene-\(language.rawValue)",
-                                                       mode: .photoAndNative)
-            #expect(result.frameCount == Episode.frameCount)
+                                                       mode: .photoAndNative,
+                                                       frameCount: ExportFixtureSupport.shortFrameCount)
+            #expect(result.frameCount == ExportFixtureSupport.shortFrameCount)
             #expect(try !Data(contentsOf: result.movie).isEmpty)
         }
     }
