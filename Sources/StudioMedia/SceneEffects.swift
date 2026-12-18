@@ -91,7 +91,7 @@ enum SceneEffects {
             throw Issue.effectUnavailable
         }
         // This boundary quantizes each filter to sRGB RGBA8. A fused float graph changes pixels.
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = SceneRenderer.colorSpace,
               let result = context.createCGImage(output.cropped(to: input.extent), from: input.extent,
                                                   format: .RGBA8, colorSpace: space) else {
             throw Issue.effectUnavailable
@@ -149,7 +149,7 @@ enum SceneEffects {
     }
 
     private static func overlayBitmap(_ image: CGImage, _ draw: (CGContext) throws -> Void) throws -> CGImage {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw Issue.graphicsUnavailable }
+        guard let space = SceneRenderer.colorSpace else { throw Issue.graphicsUnavailable }
         if image.width == SceneRenderer.width, image.height == SceneRenderer.height {
             return try EffectBitmap.render(image, in: space, draw)
         }

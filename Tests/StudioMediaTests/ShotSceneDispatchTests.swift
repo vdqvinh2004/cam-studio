@@ -63,6 +63,23 @@ struct ShotSceneDispatchTests {
         #expect(drawn.red(200, ShotRenderer.height - 250) < 0x20)
     }
 
+    @Test("preparing a shot refuses invalid scene geometry and missing edition inputs")
+    func preparationValidatesScene() throws {
+        func prepare(_ node: SceneNode) throws -> ShotRenderer.Prepared {
+            let scene = SceneV1(style: .flat, nodes: [node])
+            let shot = Shot(id: UUID(), range: .init(start: 0, end: 4), visual: .init(
+                template: .scene, palette: .neutral, layers: [.scene(scene)]))
+            return try ShotRenderer.prepare(shot, productName: "Fixture", assets: [], mode: .photoAndNative)
+        }
+        #expect(throws: SceneDecodeError.self) {
+            try prepare(.init(id: "invalid", kind: .rect, x: 0, y: 0, w: -1, h: 1, fill: "#FFFFFF"))
+        }
+        #expect(throws: SceneDecodeError.self) {
+            try prepare(.init(id: "line", kind: .text, x: 0.5, y: 0.5, slot: .line("missing"),
+                              size: 0.08, color: "#FFFFFF", align: .center, weight: .bold))
+        }
+    }
+
     private struct Pixels {
         let width: Int
         let height: Int

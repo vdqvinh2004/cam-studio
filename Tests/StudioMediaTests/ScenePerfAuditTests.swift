@@ -4,6 +4,7 @@ import CoreImage
 import CryptoKit
 import Foundation
 import StudioCore
+import Synchronization
 @testable import StudioMedia
 import Testing
 
@@ -23,8 +24,10 @@ struct ScenePerfAuditTests {
         var movies: [String] = []
         for style in SceneReferenceFixtures.styles {
             let shot = try Self.shot(style)
+            let setupStart = ContinuousClock.now
             let renderer = try Self.renderer(shot, language: .en)
             _ = try autoreleasepool { try renderer.frame(at: 0) }
+            let setup = Self.seconds(since: setupStart)
             @Sendable func draw(_ frame: Int) throws {
                 try autoreleasepool { _ = try renderer.frame(at: frame) }
             }
@@ -50,9 +53,9 @@ struct ScenePerfAuditTests {
             let export = Self.seconds(since: start)
             var usage = rusage()
             try #require(getrusage(RUSAGE_SELF, &usage) == 0)
-            print(String(format: "scene-perf %@ %.2f ms/frame %.2fx (%d lanes) %.2f s export %.0f MiB process peak RSS",
+            print(String(format: "scene-perf %@ %.4f ms/frame %.2fx (%d lanes) %.2f s export %.0f MiB peak RSS %.2f ms setup/first frame",
                          style, serial * 1000 / Double(frames.count), serial / parallel, Self.lanes, export,
-                         Double(usage.ru_maxrss) / 1_048_576))
+                         Double(usage.ru_maxrss) / 1_048_576, setup * 1000))
             try await PortraitMovie.check(movie, frameCount: Self.frames, hasAudio: false)
             movies.append("\(style) \(try await Self.movieHashes(movie).joined(separator: "\n\(style) "))")
         }
@@ -114,9 +117,59 @@ struct ScenePerfAuditTests {
         try Self.save(hashes, as: "effects")
     }
 
-    private static func shot(_ style: String) throws -> Shot {
+    @Test("release native export pixels for non-neutral grades in both editions", .enabled(if: Self.enabled))
+    func graded() async throws {
+        let root = try temporaryMediaFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let text = try SceneReferenceFixtures.slotTextInput()
+        var hashes: [String] = []
+        for style in SceneReferenceFixtures.styles {
+            for language in [EditionLanguage.en, .vi] {
+                for grade in [ShotGrade.darker, .brighter] {
+                    let shot = try Self.shot(style, grade: grade)
+                    let source = try PortraitMovie.FrameSource([shot], productName: text.productName.en,
+                        assets: [], mode: .photoAndNative, in: root, language: language, lines: text.lines, facts: text.facts)
+                    let movie = root.appending(path: "\(style)-\(language.rawValue)-\(grade.rawValue).mp4")
+                    let count = 16
+                    try await PortraitMovie.write(to: movie, frameCount: count, audio: nil, source: source)
+                    try await PortraitMovie.check(movie, frameCount: count, hasAudio: false)
+                    let frames = try await Self.movieHashes(movie, count: count)
+                    hashes += frames.enumerated().map { "\(style) \(language.rawValue) \(grade.rawValue) \($0.offset) \($0.element)" }
+                }
+            }
+        }
+        try Self.save(hashes, as: "graded")
+    }
+
+    @Test("release postflight time and delivered audio hashes in both editions", .enabled(if: Self.enabled))
+    func av() async throws {
+        let root = try temporaryMediaFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var hashes: [String] = []
+        for language in [EditionLanguage.en, .vi] {
+            let fixture = try exportFixture(language: language)
+            let checks = Mutex<[ContinuousClock.Instant]>([])
+            let result = try await ReviewExport.export(fixture.episode, language: language, assets: fixture.assets,
+                to: root, folderName: language.rawValue, mode: .photoAndNative) { progress in
+                if progress == .checking || progress == .publishing { checks.withLock { $0.append(.now) } }
+            }
+            let intervals = checks.withLock { $0 }
+            try #require(intervals.count == 2)
+            let seconds = Self.seconds(since: intervals[0], until: intervals[1])
+            print(String(format: "scene-perf %@ AV postflight %.2f ms (AAC checks and 900-frame video check)",
+                         language.rawValue, seconds * 1000))
+            #expect(result.loudness.meetsDeliveryTarget)
+            let pcm = try ReviewAudio.decodeFile(result.movie)
+            var digest = SHA256()
+            pcm.withUnsafeBytes { digest.update(bufferPointer: $0) }
+            hashes.append("\(language.rawValue) \(Self.hex(digest.finalize()))")
+        }
+        try Self.save(hashes, as: "av")
+    }
+
+    private static func shot(_ style: String, grade: ShotGrade = .neutral) throws -> Shot {
         Shot(id: UUID(), range: .init(start: 0, end: frames), visual: .init(template: .scene,
-            palette: .neutral, layers: [.scene(try SceneReferenceFixtures.scene(style))]))
+            palette: .neutral, layers: [.scene(try SceneReferenceFixtures.scene(style))], grade: grade))
     }
 
     private static func renderer(_ shot: Shot, language: EditionLanguage) throws -> ShotRenderer.Prepared {
@@ -126,8 +179,8 @@ struct ScenePerfAuditTests {
             localizedProductName: text.productName)
     }
 
-    private static func seconds(since start: ContinuousClock.Instant) -> Double {
-        let components = start.duration(to: .now).components
+    private static func seconds(since start: ContinuousClock.Instant, until end: ContinuousClock.Instant = .now) -> Double {
+        let components = start.duration(to: end).components
         return Double(components.seconds) + Double(components.attoseconds) / 1e18
     }
 
@@ -143,7 +196,7 @@ struct ScenePerfAuditTests {
         return hex(hash.finalize())
     }
 
-    private static func movieHashes(_ file: URL) async throws -> [String] {
+    private static func movieHashes(_ file: URL, count: Int = frames) async throws -> [String] {
         let asset = AVURLAsset(url: file)
         let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
         let reader = try AVAssetReader(asset: asset)
@@ -169,7 +222,7 @@ struct ScenePerfAuditTests {
             }
             hashes.append(hex(digest))
         }
-        try #require(hashes.count == frames)
+        try #require(hashes.count == count)
         return hashes
     }
 

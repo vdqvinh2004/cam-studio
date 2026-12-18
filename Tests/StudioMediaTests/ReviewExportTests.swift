@@ -280,7 +280,7 @@ import Testing
     #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
 }
 
-private func exportFixture(language: EditionLanguage = .vi) throws -> (episode: Episode, assets: [MediaAdmission.Admitted]) {
+func exportFixture(language: EditionLanguage = .vi) throws -> (episode: Episode, assets: [MediaAdmission.Admitted]) {
     let name = ScriptLine(id: UUID(), text: "Bình Sao")
     let fact = ProductFact(id: UUID(), text: .init(en: "Warm light.", vi: "Ánh đèn ấm."))
     let claim = ScriptLine(id: UUID(), text: fact.text[language], factID: fact.id)

@@ -14,23 +14,15 @@ public enum ShotRenderer {
         case invalidFrame, invalidVisual, missingPhoto, generatedVisualNotSelected, graphicsUnavailable
     }
 
-    fileprivate struct SceneState: Sendable {
-        let scene: SceneV1
-        let input: SceneText.Input
-        let language: EditionLanguage
-        let assets: [MediaAdmission.Admitted]
-        let characters: [String: CharacterDefinition]
-    }
-
     public struct Prepared: Sendable {
         public let shot: Shot
         private let productName: String
         private let image: CGImage?
         private let illustrative: Bool
-        private let scene: SceneState?
+        private let scene: SceneRenderer.Prepared?
 
         fileprivate init(shot: Shot, productName: String, image: CGImage?, illustrative: Bool,
-                         scene: SceneState? = nil) {
+                         scene: SceneRenderer.Prepared? = nil) {
             self.shot = shot
             self.productName = productName
             self.image = image
@@ -53,9 +45,10 @@ public enum ShotRenderer {
             return image
         }
 
-        private func renderScene(_ state: SceneState, at frame: Int) throws -> CGImage {
-            try SceneRenderer.render(state.scene, input: state.input, language: state.language,
-                                     time: sceneTime(at: frame), assets: state.assets, characters: state.characters)
+        var isStillScene: Bool { scene?.isStill == true }
+
+        private func renderScene(_ state: SceneRenderer.Prepared, at frame: Int) throws -> CGImage {
+            try state.render(at: sceneTime(at: frame))
         }
 
         /// Production frame path: pre-draw cost gate and cooperative deadline/watchdog with the live clock.
@@ -64,10 +57,10 @@ public enum ShotRenderer {
             guard let state = scene else { throw Issue.invalidVisual }
             let time = sceneTime(at: frame)
             return try await SceneDeadline.runFrame(scene: state.scene, shot: shotClock) { checkpoint in
-                try SceneRenderer.render(state.scene, input: state.input, language: state.language,
-                                         time: time, assets: state.assets, characters: state.characters,
-                                         beforeNode: { id in try checkpoint.beginNode(id) },
-                                         beforeEffect: { kind in try checkpoint.beginEffect(kind) })
+                try autoreleasepool {
+                    try state.render(at: time, beforeNode: { id in try checkpoint.beginNode(id) },
+                                     beforeEffect: { kind in try checkpoint.beginEffect(kind) })
+                }
             }
         }
 
@@ -200,9 +193,9 @@ public enum ShotRenderer {
                   case let .scene(scene)? = shot.visual.layers.first else { throw Issue.invalidVisual }
             let input = SceneText.Input(productName: localizedProductName ?? LocalizedText(en: productName, vi: productName),
                                         lines: lines, facts: facts)
-            return Prepared(shot: shot, productName: productName, image: nil, illustrative: false,
-                            scene: .init(scene: scene, input: input, language: language, assets: assets,
-                                         characters: characters))
+            let renderer = try SceneRenderer.Prepared(scene, input: input, language: language,
+                                                      assets: assets, characters: characters)
+            return Prepared(shot: shot, productName: productName, image: nil, illustrative: false, scene: renderer)
         }
         let image = try photo.map { try MediaAdmission.orientedPhoto($0.asset.bytes) }
         return Prepared(shot: shot, productName: productName, image: image, illustrative: photo?.illustrative ?? false)

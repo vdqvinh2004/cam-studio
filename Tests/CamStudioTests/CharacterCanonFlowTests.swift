@@ -384,10 +384,10 @@ private enum CanonFlowFixture {
         let invalidShot = Shot(id: UUID(), range: FrameRange(start: 0, end: frameCount),
                                visual: ShotVisual(template: .scene, palette: .neutral,
                                                   layers: [.scene(invalid)], keyframes: []))
-        let invalidPrepared = try ShotRenderer.prepare(invalidShot, productName: episodeTwo.brief.productName,
-                                                       assets: [], mode: .photoAndNative,
-                                                       characters: pinnedTwo.characters)
-        #expect(throws: SceneDecodeError.self) { _ = try invalidPrepared.frame(at: invalidShot.range.start) }
+        #expect(throws: SceneDecodeError(reason: .badReference, path: "nodes[0].pose")) {
+            try ShotRenderer.prepare(invalidShot, productName: episodeTwo.brief.productName,
+                                     assets: [], mode: .photoAndNative, characters: pinnedTwo.characters)
+        }
 
         let override = Data("""
         {"version":1,"style":"flat","background":{"top":"#000000","bottom":"#000000"},"nodes":[{"id":"hero","kind":"character","x":0.5,"y":0.5,"size":0.4,"ref":"mika","pose":"idle","expression":"happy","palette":["#FF0000"]}]}
