@@ -51,7 +51,9 @@ public struct ProviderDetection: Sendable {
         let worker = Task.detached(priority: .utility) {
             ProviderVendor.allCases.flatMap { provider in
                 let installation = locate(provider, explicit: explicitChoices[provider])
-                let routes = [ProviderRoute(provider: provider, capability: .text)!, ProviderRoute(provider: provider, capability: .still)].compactMap { $0 }
+                let routes = [ProviderRoute(provider: provider, capability: .text)!,
+                              ProviderRoute(provider: provider, capability: .still),
+                              ProviderRoute(provider: provider, capability: .scene)].compactMap { $0 }
                 return routes.map { status(for: $0, installation: installation) }
             }
         }

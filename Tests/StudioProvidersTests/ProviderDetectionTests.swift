@@ -234,3 +234,26 @@ private struct FakeInstallations {
     #expect(local.availability == .notCleared)
     #expect(local.reason == .vendorSignInRequired)
 }
+
+@Test func discoveryIncludesSceneRowsOnlyForClaudeAndCodexWithoutChangingTextOrStill() async throws {
+    let files = try FakeInstallations()
+    defer { files.folder.clean() }
+    _ = try files.install(.claude, version: "2.1.351")
+    _ = try files.install(.codex, version: "0.178.0")
+    _ = try files.install(.opencode, version: "2.5.1")
+    let results = await files.detection.discover()
+    let routes = results.map(\.route)
+    #expect(routes.filter { $0.capability == .text } == [
+        ProviderRoute(provider: .claude, capability: .text)!,
+        ProviderRoute(provider: .codex, capability: .text)!,
+        ProviderRoute(provider: .opencode, capability: .text)!,
+    ])
+    #expect(routes.filter { $0.capability == .still } == [ProviderRoute(provider: .codex, capability: .still)!])
+    let scenes = results.filter { $0.route.capability == .scene }
+    #expect(scenes.map(\.route.provider) == [.claude, .codex])
+    #expect(scenes.map(\.availability) == [.detected, .detected])
+    #expect(scenes.map(\.reason) == [.qualificationMissing, .qualificationMissing])
+    #expect(scenes.map(\.version) == ["2.1.351", "0.178.0"])
+    #expect(scenes.allSatisfy { $0.cliIdentity != nil })
+    #expect(!routes.contains { $0.provider == .opencode && $0.capability == .scene })
+}
