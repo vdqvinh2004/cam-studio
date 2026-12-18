@@ -42,6 +42,7 @@ enum PortraitMovie {
         private let characters: [String: CharacterDefinition]
         private var prepared: ShotRenderer.Prepared?
         private var reader: FrameReader?
+        private var sceneShotClocks: [Int: SceneDeadline.ShotClock] = [:]
         private var frameInShot = 0
 
         init(_ shots: [Shot], productName: String, assets: [MediaAdmission.Admitted], mode: ShotRenderer.Mode,
@@ -128,6 +129,7 @@ enum PortraitMovie {
             var nextIndex = index
             var nextFrame = frameInShot
             var nextRenderer = prepared
+            var nextClocks = sceneShotClocks
             let frames = try await withThrowingTaskGroup(of: (Int, CVReadOnlyPixelBuffer).self) { group in
                 for order in 0..<count {
                     try Task.checkCancellation()
@@ -141,17 +143,25 @@ enum PortraitMovie {
                         break
                     }
                     let frame = item.shot.range.start + nextFrame
+                    let shotClock: SceneDeadline.ShotClock
+                    if let existing = nextClocks[nextIndex] {
+                        shotClock = existing
+                    } else {
+                        let created = SceneDeadline.ShotClock()
+                        nextClocks[nextIndex] = created
+                        shotClock = created
+                    }
                     // A task closure cannot consume a move-only capture directly.
                     let handoff = Mutex<CVMutablePixelBuffer?>(consume pixel)
                     group.addTask {
-                        try autoreleasepool {
-                            let buffer = handoff.withLock { $0.take() }
-                            guard let buffer = consume buffer else { throw Issue.encodeFailed }
-                            return (order, try Self.draw(renderer, frame: frame, into: buffer))
-                        }
+                        let buffer = handoff.withLock { $0.take() }
+                        guard let buffer = consume buffer else { throw Issue.encodeFailed }
+                        return (order, try await Self.drawScene(renderer, frame: frame,
+                                                                shotClock: shotClock, into: buffer))
                     }
                     nextFrame += 1
                     if nextFrame == item.shot.range.end - item.shot.range.start {
+                        nextClocks.removeValue(forKey: nextIndex)
                         nextIndex += 1
                         nextFrame = 0
                         nextRenderer = nil
@@ -167,7 +177,27 @@ enum PortraitMovie {
             index = nextIndex
             frameInShot = nextFrame
             prepared = nextRenderer
+            sceneShotClocks = nextClocks
             return frames
+        }
+
+        private static func drawScene(_ renderer: ShotRenderer.Prepared, frame: Int,
+                                      shotClock: SceneDeadline.ShotClock,
+                                      into pixel: consuming CVMutablePixelBuffer) async throws -> CVReadOnlyPixelBuffer {
+            let image = try await renderer.guardedSceneImage(at: frame, shotClock: shotClock)
+            var pixel = consume pixel
+            try autoreleasepool {
+                try pixel.accessUnsafeMutableRawPlaneBytes { planes in
+                    guard let plane = planes.first, let context = CGContext(data: plane.bytes.baseAddress,
+                        width: ShotRenderer.width, height: ShotRenderer.height, bitsPerComponent: 8,
+                        bytesPerRow: plane.properties.bytesPerRow, space: ShotRenderer.colorSpace,
+                        bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue) else {
+                        throw Issue.encodeFailed
+                    }
+                    renderer.drawSceneImage(image, in: context)
+                }
+            }
+            return CVReadOnlyPixelBuffer(pixel)
         }
 
         private func prepare(_ item: Item) throws -> ShotRenderer.Prepared {
