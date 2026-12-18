@@ -54,11 +54,30 @@ private func characterCodexEnvelope(_ payload: Any) throws -> String {
                            "usage": ["input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 1]])
 }
 
+private func characterClaudeEnvelope(_ payload: Any) throws -> String {
+    try characterRecord(["type": "system", "subtype": "ui_invalidate"])
+        + characterRecord(["type": "system", "subtype": "init", "tools": ["StructuredOutput"], "mcp_servers": [],
+                           "apiKeySource": "none", "permissionMode": "dontAsk"])
+        + characterRecord(["type": "system", "subtype": "status", "status": "requesting"])
+        + characterRecord(["type": "stream_event", "event": ["type": "content_block_start",
+                                                             "content_block": ["type": "tool_use",
+                                                                               "name": "StructuredOutput"]]])
+        + characterRecord(["type": "assistant",
+                           "message": ["content": [["type": "tool_use", "name": "StructuredOutput", "input": payload]]]])
+        + characterRecord(["type": "user", "message": ["content": [["type": "tool_result"]]]])
+        + characterRecord(["type": "result", "is_error": false, "stop_reason": "tool_use",
+                           "structured_output": payload, "subtype": "success"])
+}
+
 private func installCharacterScript(files: FakeCharacterProposeDirectory, probe: URL, reply: URL, count: URL,
-                                    capturedPrompt: URL? = nil, capturedSchema: URL? = nil) throws -> ExecutableIdentity {
+                                    capturedPrompt: URL? = nil, capturedSchema: URL? = nil,
+                                    capturedArguments: URL? = nil) throws -> ExecutableIdentity {
     let capturePrompt = capturedPrompt.map { "printf '%s' \"$prompt\" > '\($0.path)'" } ?? ""
     let captureSchema = capturedSchema.map {
         "if [ -f schema.json ]; then /bin/cp schema.json '\($0.path)'; fi"
+    } ?? ""
+    let captureArguments = capturedArguments.map {
+        "printf '%s\\n' \"$@\" > '\($0.path)'"
     } ?? ""
     return try files.script("""
         prompt=$(/bin/cat)
@@ -67,6 +86,7 @@ private func installCharacterScript(files: FakeCharacterProposeDirectory, probe:
             printf 'character\\n' >> '\(count.path)'
             \(capturePrompt)
             \(captureSchema)
+            \(captureArguments)
             /bin/cat '\(reply.path)'
             ;;
           *)
@@ -81,11 +101,12 @@ private func enumValues(_ anyOf: Any?) -> Set<String> {
     return Set(branches.compactMap { $0["enum"] as? [String] }.flatMap { $0 })
 }
 
-private func qualifiedCharacterPropose(files: FakeCharacterProposeDirectory, executable: ExecutableIdentity)
+private func qualifiedCharacterPropose(files: FakeCharacterProposeDirectory, executable: ExecutableIdentity,
+                                       provider: ProviderVendor = .codex)
     async throws -> (service: CharacterPropose, authorization: ProviderAuthorization,
                      route: ProviderRoute, process: ProviderProcess) {
     let process = ProviderProcess(storage: files.root)
-    let route = try #require(ProviderRoute(provider: .codex, capability: .text))
+    let route = try #require(ProviderRoute(provider: provider, capability: .text))
     let qualification = ProviderQualificationService(process: process, testExecutable: executable,
                                                      version: characterVersion)
     let base = ProviderAuthorization(route: route, termsRead: true, enabled: true, paidFallbackDisabled: true)
@@ -199,6 +220,77 @@ private func qualifiedCharacterPropose(files: FakeCharacterProposeDirectory, exe
         let poses = try #require(properties["poses"] as? [String: Any])
         let poseItems = try #require(poses["items"] as? [String: Any])
         #expect(enumValues(poseItems["anyOf"]) == Set(CharacterBase.host.poses))
+    }
+
+    @Test func characterProposeClaudeStructuredOutputMakesOneFakeChildCallWithBoundedChoices() async throws {
+        let files = try FakeCharacterProposeDirectory()
+        defer { files.clean() }
+        let probe = files.root.appending(path: "probe.jsonl")
+        let reply = files.root.appending(path: "reply.jsonl")
+        let count = files.root.appending(path: "calls")
+        let capturedPrompt = files.root.appending(path: "prompt.txt")
+        let capturedArguments = files.root.appending(path: "arguments.txt")
+        try Data(try characterClaudeEnvelope(["ok": true]).utf8).write(to: probe)
+        let definition = CharacterProposeFixture.definition()
+        try Data(try characterClaudeEnvelope(try CharacterProposeFixture.object(definition)).utf8).write(to: reply)
+        let executable = try installCharacterScript(files: files, probe: probe, reply: reply, count: count,
+                                                    capturedPrompt: capturedPrompt,
+                                                    capturedArguments: capturedArguments)
+        let qualified = try await qualifiedCharacterPropose(files: files, executable: executable, provider: .claude)
+        #expect(qualified.route.provider == .claude)
+        let operation = try #require(CharacterPropose.operation(baseRevisionID: UUID(), route: qualified.route,
+                                                                request: "Warm host"))
+        let result = await qualified.service.characterPropose(operation, consent: ProviderConsent(approving: operation),
+                                                              authorization: qualified.authorization)
+        #expect(try result.get() == definition)
+        let launches = try String(contentsOf: count, encoding: .utf8)
+            .split(separator: "\n", omittingEmptySubsequences: true)
+        #expect(launches.count == 1)
+        let prompt = try String(contentsOf: capturedPrompt, encoding: .utf8)
+        #expect(prompt.contains("Base character: host-v1"))
+        #expect(prompt.contains("Warm host"))
+
+        let arguments = try String(contentsOf: capturedArguments, encoding: .utf8)
+            .split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        let schemaIndex = try #require(arguments.firstIndex(of: "--json-schema"))
+        let schemaBytes = Data(try #require(arguments.indices.contains(schemaIndex + 1) ? arguments[schemaIndex + 1] : nil).utf8)
+        let schema = try #require(JSONSerialization.jsonObject(with: schemaBytes) as? [String: Any])
+        let properties = try #require(schema["properties"] as? [String: Any])
+        let base = try #require(properties["base"] as? [String: Any])
+        #expect(base["enum"] as? [String] == ["host-v1"])
+        let outfit = try #require(properties["outfit"] as? [String: Any])
+        let outfitProperties = try #require(outfit["properties"] as? [String: Any])
+        let top = try #require(outfitProperties["top"] as? [String: Any])
+        #expect(enumValues(top["anyOf"]) == Set(CharacterBase.host.outfit["top"] ?? []))
+        let poses = try #require(properties["poses"] as? [String: Any])
+        let poseItems = try #require(poses["items"] as? [String: Any])
+        #expect(enumValues(poseItems["anyOf"]) == Set(CharacterBase.host.poses))
+    }
+
+    @Test func characterProposeRefusesOversizedRequestBeforeConsentIsConsumed() async throws {
+        let files = try FakeCharacterProposeDirectory()
+        defer { files.clean() }
+        let probe = files.root.appending(path: "probe.jsonl")
+        let reply = files.root.appending(path: "reply.jsonl")
+        let count = files.root.appending(path: "calls")
+        try Data(try characterClaudeEnvelope(["ok": true]).utf8).write(to: probe)
+        try Data(try characterClaudeEnvelope(try CharacterProposeFixture.object(CharacterProposeFixture.definition())).utf8)
+            .write(to: reply)
+        let executable = try installCharacterScript(files: files, probe: probe, reply: reply, count: count)
+        let qualified = try await qualifiedCharacterPropose(files: files, executable: executable, provider: .claude)
+        let oversized = String(repeating: "a", count: 65_536)
+        let operation = try #require(CharacterPropose.operation(baseRevisionID: UUID(), route: qualified.route,
+                                                                request: oversized))
+        #expect(operation.prompt.utf8.count > 65_536)
+        let consent = ProviderConsent(approving: operation)
+        let expected = ProviderFailure.invalidOutput(at: "stdin", rule: "character prompt must be 1 to 64 KiB")
+        let first = await qualified.service.characterPropose(operation, consent: consent,
+                                                             authorization: qualified.authorization)
+        #expect(first.providerFailure == expected)
+        let second = await qualified.service.characterPropose(operation, consent: consent,
+                                                              authorization: qualified.authorization)
+        #expect(second.providerFailure == expected)
+        #expect(!FileManager.default.fileExists(atPath: count.path))
     }
 
     @Test func characterProposeRefusesOutOfRangeValuesFromTheModel() async throws {
