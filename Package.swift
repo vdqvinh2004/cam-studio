@@ -11,7 +11,7 @@ let package = Package(
         .target(name: "StudioCore"),
         .target(name: "StudioProviders", dependencies: ["StudioCore"]),
         .target(name: "StudioLoudness"),
-        .target(name: "StudioMedia", dependencies: ["StudioCore", "StudioLoudness"], exclude: ["VoiceRuntime"]),
+        .target(name: "StudioMedia", dependencies: ["StudioCore", "StudioLoudness"], exclude: ["VoiceRuntime", "CharacterRigProvenance.md"]),
         .executableTarget(
             name: "CamStudio",
             dependencies: ["StudioCore", "StudioProviders", "StudioMedia", .product(name: "CamKit", package: "cam-kit")],
