@@ -104,25 +104,17 @@ private actor CallCounter {
         #expect(model.description(.en).contains("product name"))
         #expect(model.description(.vi).contains("tên sản phẩm"))
 
-        let englishNodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .en))
-        if SceneAXSnapshot.isAvailable {
-            #expect(englishNodes.contains { $0.identifier == "camstudio.sceneShot.findings" })
-            #expect(englishNodes.contains {
-                $0.identifier == "camstudio.sceneShot.finding.0" && $0.searchableText.contains("Title text is too wide.")
-            })
-            #expect(englishNodes.contains {
-                $0.identifier == "camstudio.sceneShot.finding.1" && $0.searchableText.contains("Heading contrast is low.")
-            })
-        }
-        let vietnameseNodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .vi))
-        if SceneAXSnapshot.isAvailable {
-            #expect(vietnameseNodes.contains {
-                $0.identifier == "camstudio.sceneShot.finding.0" && $0.searchableText.contains("Chữ tiêu đề quá rộng.")
-            })
-            #expect(vietnameseNodes.contains {
-                $0.identifier == "camstudio.sceneShot.finding.1" && $0.searchableText.contains("Độ tương phản tiêu đề thấp.")
-            })
-        }
+        let englishView = SceneShotView(model: model, language: .en)
+        #expect(englishView.showsFindingsList)
+        #expect(SceneShotView.findingsIdentifier == "camstudio.sceneShot.findings")
+        #expect(englishView.findingRows.map(\.identifier) == ["camstudio.sceneShot.finding.0", "camstudio.sceneShot.finding.1"])
+        #expect(englishView.findingRows[0].accessibilityLabel.contains("Title text is too wide."))
+        #expect(englishView.findingRows[1].accessibilityLabel.contains("Heading contrast is low."))
+        let vietnameseView = SceneShotView(model: model, language: .vi)
+        #expect(vietnameseView.findingRows[0].identifier == "camstudio.sceneShot.finding.0")
+        #expect(vietnameseView.findingRows[0].accessibilityLabel.contains("Chữ tiêu đề quá rộng."))
+        #expect(vietnameseView.findingRows[1].identifier == "camstudio.sceneShot.finding.1")
+        #expect(vietnameseView.findingRows[1].accessibilityLabel.contains("Độ tương phản tiêu đề thấp."))
     }
 
     @Test func candidateAcceptAndDiscardKeepAcceptedSceneSeparateFromPreview() throws {
@@ -222,12 +214,8 @@ private actor CallCounter {
         #expect(model.actualCallCount == 2)
 
         let loadingView = SceneShotView(model: model, language: .en)
-        let loadingNodes = await SceneAXSnapshot.nodes(loadingView)
-        if SceneAXSnapshot.isAvailable {
-            #expect(loadingNodes.contains {
-                $0.identifier == "camstudio.sceneShot.cancel" && $0.searchableText.contains("Cancel scene request")
-            })
-        }
+        #expect(loadingView.cancelAction?.identifier == "camstudio.sceneShot.cancel")
+        #expect(loadingView.cancelAction?.accessibilityLabel.contains("Cancel scene request") == true)
         loadingView.cancelSceneRequest()
         #expect(model.phase == .ready)
         await held.release()
@@ -449,12 +437,9 @@ private actor CallCounter {
         #expect(model.actualCallCount == 0)
         #expect(model.attempt.callsUsed == 0)
         #expect(model.approval?.callsUsed == 0)
-        let nodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .en))
-        if SceneAXSnapshot.isAvailable {
-            #expect(nodes.contains {
-                $0.identifier == "camstudio.sceneShot.calls" && $0.searchableText.contains("0 of 3")
-            })
-        }
+        let view = SceneShotView(model: model, language: .en)
+        #expect(SceneShotView.callsIdentifier == "camstudio.sceneShot.calls")
+        #expect(view.callsAccessibilityLabel.contains("0 of 3"))
     }
 
     /// T052: findings-rich candidate offers the optional revise follow-up inside the approved batch, and an empty
@@ -479,13 +464,8 @@ private actor CallCounter {
 
         var followUps = 0
         let view = SceneShotView(model: model, language: .en, onFollowUp: { followUps += 1 })
-        let beforeNodes = await SceneAXSnapshot.nodes(view)
-        if SceneAXSnapshot.isAvailable {
-            #expect(beforeNodes.contains {
-                $0.identifier == "camstudio.sceneShot.followUp"
-                    && $0.searchableText.contains("Revise scene from lint findings")
-            })
-        }
+        #expect(view.followUpAction?.identifier == "camstudio.sceneShot.followUp")
+        #expect(view.followUpAction?.accessibilityLabel.contains("Revise scene from lint findings") == true)
         view.startFollowUp()
         #expect(followUps == 1)
 
@@ -503,14 +483,12 @@ private actor CallCounter {
         #expect(!model.canRunFollowUp)
         #expect(model.callsRemaining == 1)
 
-        let afterNodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .en))
-        if SceneAXSnapshot.isAvailable {
-            #expect(!afterNodes.contains { $0.identifier == "camstudio.sceneShot.followUp" })
-            #expect(afterNodes.contains {
-                $0.identifier == "camstudio.sceneShot.findingsEmpty"
-                    && $0.searchableText.contains("No scene findings.")
-            })
-        }
+        let afterView = SceneShotView(model: model, language: .en)
+        #expect(afterView.followUpAction == nil)
+        #expect(afterView.showsFindingsEmpty)
+        #expect(SceneShotView.findingsEmptyIdentifier == "camstudio.sceneShot.findingsEmpty")
+        #expect(afterView.findingsEmptyText.contains("No scene findings."))
+        #expect(afterView.findingsEmptyAccessibilityLabel.contains("No scene findings"))
     }
 
     /// T052: a refused draft offers repair inside the same batch, and discarding the candidate cancels the batch
@@ -540,13 +518,8 @@ private actor CallCounter {
 
         var followUps = 0
         let view = SceneShotView(model: model, language: .en, onFollowUp: { followUps += 1 })
-        let beforeNodes = await SceneAXSnapshot.nodes(view)
-        if SceneAXSnapshot.isAvailable {
-            #expect(beforeNodes.contains {
-                $0.identifier == "camstudio.sceneShot.followUp"
-                    && $0.searchableText.contains("Repair scene with the approved batch")
-            })
-        }
+        #expect(view.followUpAction?.identifier == "camstudio.sceneShot.followUp")
+        #expect(view.followUpAction?.accessibilityLabel.contains("Repair scene with the approved batch") == true)
         view.startFollowUp()
         #expect(followUps == 1)
 
@@ -571,13 +544,10 @@ private actor CallCounter {
         #expect(model.phase == .empty)
         #expect(approval.isClosed)
         #expect(!model.canRunFollowUp)
-        let afterNodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .en))
-        if SceneAXSnapshot.isAvailable {
-            #expect(!afterNodes.contains {
-                ["camstudio.sceneShot.followUp", "camstudio.sceneShot.accept", "camstudio.sceneShot.discard"]
-                    .contains($0.identifier)
-            })
-        }
+        let afterView = SceneShotView(model: model, language: .en)
+        #expect(afterView.followUpAction == nil)
+        #expect(afterView.acceptAction == nil)
+        #expect(afterView.discardAction == nil)
     }
 }
 

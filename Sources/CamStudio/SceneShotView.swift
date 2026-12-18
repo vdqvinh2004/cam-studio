@@ -424,6 +424,36 @@ private enum SceneLocalization {
 
 /// Scene shot pane: motion preview, accessible description, findings, call count, and accept/discard actions.
 struct SceneShotView: View {
+    struct FindingRow: Identifiable, Equatable {
+        let identifier: String
+        let text: String
+        let accessibilityLabel: String
+        let systemImage: String
+        var id: String { identifier }
+    }
+
+    struct ActionItem: Equatable {
+        let identifier: String
+        let title: String
+        let accessibilityLabel: String
+    }
+
+    struct FailureCard: Equatable {
+        let identifier: String
+        let reason: String
+        let recovery: String
+        let accessibilityLabel: String
+    }
+
+    static let findingsIdentifier = "camstudio.sceneShot.findings"
+    static let findingsEmptyIdentifier = "camstudio.sceneShot.findingsEmpty"
+    static let callsIdentifier = "camstudio.sceneShot.calls"
+    static let cancelIdentifier = "camstudio.sceneShot.cancel"
+    static let discardIdentifier = "camstudio.sceneShot.discard"
+    static let followUpIdentifier = "camstudio.sceneShot.followUp"
+    static let acceptIdentifier = "camstudio.sceneShot.accept"
+    static let failureIdentifier = "camstudio.sceneShot.failure"
+
     let model: SceneShotModel
     let language: EditionLanguage
     let acceptedHead: (() -> UUID)?
@@ -453,12 +483,71 @@ struct SceneShotView: View {
         }
     }
 
+    var previewDescription: String? {
+        guard let scene = model.previewScene else { return nil }
+        return SceneDescription.describe(scene)[language]
+    }
+
+    var findingRows: [FindingRow] {
+        model.findings.enumerated().map { index, finding in
+            FindingRow(identifier: "camstudio.sceneShot.finding.\(index)",
+                       text: finding.text[language],
+                       accessibilityLabel: findingAccessibilityLabel(finding),
+                       systemImage: finding.source == .lint ? "exclamationmark.triangle" : "text.bubble")
+        }
+    }
+
+    var showsFindingsList: Bool { !model.findings.isEmpty }
+    var showsFindingsEmpty: Bool { model.findings.isEmpty && model.candidate != nil }
+    var findingsEmptyText: String { studioText("No scene findings.") }
+    var findingsEmptyAccessibilityLabel: String { studioText("No scene findings") }
+    var callsAccessibilityLabel: String {
+        String(format: studioText("Provider calls used: %d of %d"),
+               model.actualCallCount, model.shownCallCount)
+    }
+
+    var cancelAction: ActionItem? {
+        guard model.phase == .loading else { return nil }
+        return ActionItem(identifier: Self.cancelIdentifier,
+                          title: studioText("Cancel Scene Request"),
+                          accessibilityLabel: studioText("Cancel scene request"))
+    }
+
+    var discardAction: ActionItem? {
+        guard model.phase != .loading, model.candidate != nil else { return nil }
+        return ActionItem(identifier: Self.discardIdentifier,
+                          title: studioText("Discard"),
+                          accessibilityLabel: studioText("Discard scene candidate"))
+    }
+
+    var followUpAction: ActionItem? {
+        guard model.phase != .loading, model.canRunFollowUp else { return nil }
+        return ActionItem(identifier: Self.followUpIdentifier,
+                          title: followUpTitle,
+                          accessibilityLabel: followUpAccessibilityLabel)
+    }
+
+    var acceptAction: ActionItem? {
+        guard model.phase != .loading, model.candidate != nil else { return nil }
+        return ActionItem(identifier: Self.acceptIdentifier,
+                          title: studioText("Accept Scene"),
+                          accessibilityLabel: studioText("Accept scene candidate"))
+    }
+
+    var failureCard: FailureCard? {
+        guard let failure = model.failure else { return nil }
+        return FailureCard(identifier: Self.failureIdentifier,
+                           reason: failure.reasonText[language],
+                           recovery: failure.recoveryText[language],
+                           accessibilityLabel: failureAccessibilityLabel(failure))
+    }
+
     var body: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
                 previewArea
-                if let scene = model.previewScene {
-                    Text(SceneDescription.describe(scene)[language])
+                if let description = previewDescription {
+                    Text(description)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
@@ -477,9 +566,8 @@ struct SceneShotView: View {
                 failureSection
                 LabeledContent(studioText("Provider calls"),
                                value: String(format: studioText("%d of %d used"), model.actualCallCount, model.shownCallCount))
-                    .accessibilityLabel(String(format: studioText("Provider calls used: %d of %d"),
-                                               model.actualCallCount, model.shownCallCount))
-                    .accessibilityIdentifier("camstudio.sceneShot.calls")
+                    .accessibilityLabel(callsAccessibilityLabel)
+                    .accessibilityIdentifier(Self.callsIdentifier)
                 actions
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -513,60 +601,58 @@ struct SceneShotView: View {
     }
 
     @ViewBuilder private var findingsSection: some View {
-        if model.findings.isEmpty, model.candidate != nil {
-            Text(studioText("No scene findings."))
+        if showsFindingsEmpty {
+            Text(findingsEmptyText)
                 .font(.callout)
                 .foregroundStyle(.secondary)
-                .accessibilityLabel(studioText("No scene findings"))
-                .accessibilityIdentifier("camstudio.sceneShot.findingsEmpty")
-        } else if !model.findings.isEmpty {
+                .accessibilityLabel(findingsEmptyAccessibilityLabel)
+                .accessibilityIdentifier(Self.findingsEmptyIdentifier)
+        } else if showsFindingsList {
             VStack(alignment: .leading, spacing: 6) {
                 Text(studioText("Findings"))
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
-                List(Array(model.findings.enumerated()), id: \.offset) { index, finding in
-                    CamStatusLabel(finding.text[language],
-                                   systemImage: finding.source == .lint ? "exclamationmark.triangle" : "text.bubble",
-                                   tone: .warning)
-                        .accessibilityLabel(findingAccessibilityLabel(finding))
-                        .accessibilityIdentifier("camstudio.sceneShot.finding.\(index)")
+                List(findingRows) { row in
+                    CamStatusLabel(row.text, systemImage: row.systemImage, tone: .warning)
+                        .accessibilityLabel(row.accessibilityLabel)
+                        .accessibilityIdentifier(row.identifier)
                 }
                 .listStyle(.inset)
-                .frame(minHeight: 48, idealHeight: min(160, CGFloat(model.findings.count) * 34 + 8))
+                .frame(minHeight: 48, idealHeight: min(160, CGFloat(findingRows.count) * 34 + 8))
                 .accessibilityLabel(studioText("Scene findings"))
-                .accessibilityIdentifier("camstudio.sceneShot.findings")
+                .accessibilityIdentifier(Self.findingsIdentifier)
             }
         }
     }
 
     @ViewBuilder private var actions: some View {
-        if model.phase == .loading {
-            Button(studioText("Cancel Scene Request"), role: .cancel) { cancelSceneRequest() }
+        if let cancel = cancelAction {
+            Button(cancel.title, role: .cancel) { cancelSceneRequest() }
                 .keyboardShortcut(.cancelAction)
-                .accessibilityLabel(studioText("Cancel scene request"))
-                .accessibilityIdentifier("camstudio.sceneShot.cancel")
-        } else if model.candidate != nil || model.canRunFollowUp {
+                .accessibilityLabel(cancel.accessibilityLabel)
+                .accessibilityIdentifier(cancel.identifier)
+        } else if acceptAction != nil || discardAction != nil || followUpAction != nil {
             HStack {
-                if model.candidate != nil {
-                    Button(studioText("Discard"), role: .cancel) {
+                if let discard = discardAction {
+                    Button(discard.title, role: .cancel) {
                         discardScene()
                     }
                     .keyboardShortcut(.cancelAction)
-                    .accessibilityLabel(studioText("Discard scene candidate"))
-                    .accessibilityIdentifier("camstudio.sceneShot.discard")
+                    .accessibilityLabel(discard.accessibilityLabel)
+                    .accessibilityIdentifier(discard.identifier)
                 }
                 Spacer()
-                if model.canRunFollowUp {
-                    Button(followUpTitle) { startFollowUp() }
-                        .accessibilityLabel(followUpAccessibilityLabel)
-                        .accessibilityIdentifier("camstudio.sceneShot.followUp")
+                if let followUp = followUpAction {
+                    Button(followUp.title) { startFollowUp() }
+                        .accessibilityLabel(followUp.accessibilityLabel)
+                        .accessibilityIdentifier(followUp.identifier)
                 }
-                if model.candidate != nil {
-                    Button(studioText("Accept Scene")) { acceptScene() }
+                if let accept = acceptAction {
+                    Button(accept.title) { acceptScene() }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
-                        .accessibilityLabel(studioText("Accept scene candidate"))
-                        .accessibilityIdentifier("camstudio.sceneShot.accept")
+                        .accessibilityLabel(accept.accessibilityLabel)
+                        .accessibilityIdentifier(accept.identifier)
                 }
             }
         }
@@ -583,14 +669,14 @@ struct SceneShotView: View {
     }
 
     @ViewBuilder private var failureSection: some View {
-        if let failure = model.failure {
+        if let failure = model.failure, let card = failureCard {
             VStack(alignment: .leading, spacing: 6) {
                 CamNoticeCard(tone: .warning, systemImage: "exclamationmark.triangle",
-                              title: failure.reasonText[language],
-                              message: failure.recoveryText[language])
+                              title: card.reason,
+                              message: card.recovery)
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel(failureAccessibilityLabel(failure))
-                    .accessibilityIdentifier("camstudio.sceneShot.failure")
+                    .accessibilityLabel(card.accessibilityLabel)
+                    .accessibilityIdentifier(card.identifier)
                 if !failure.issues.isEmpty {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(Array(failure.issues.enumerated()), id: \.offset) { index, issue in
