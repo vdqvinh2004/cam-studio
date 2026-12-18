@@ -133,11 +133,13 @@ struct SceneApprovalSheet: View {
                 Button(studioText("Decline"), role: .cancel) { decline() }
                     .keyboardShortcut(.cancelAction)
                     .disabled(decided)
+                    .accessibilityLabel(studioText("Decline"))
                     .accessibilityIdentifier("camstudio.sceneApproval.decline")
                 Button(String(format: studioText("Approve Up to %d Calls"), request.callCap)) { approve() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(decided)
+                    .accessibilityLabel(String(format: studioText("Approve Up to %d Calls"), request.callCap))
                     .accessibilityIdentifier("camstudio.sceneApproval.approve")
             }
         }

@@ -3,6 +3,125 @@ import Foundation
 import StudioCore
 import SwiftUI
 
+/// Plain EN/VI reason and recovery text for every closed scene refusal reason.
+extension SceneRefusalReason {
+    var reasonText: LocalizedText { SceneLocalization.localized(reasonKey) }
+    var recoveryText: LocalizedText { SceneLocalization.localized(recoveryKey) }
+
+    private var reasonKey: String {
+        switch self {
+        case .unsupportedVersion: "This scene uses a version CamStudio does not support."
+        case .unknownKey: "This scene contains a field CamStudio does not recognize."
+        case .unknownKind: "This scene contains an element or effect CamStudio does not recognize."
+        case .badNumber: "This scene contains a number that is not valid."
+        case .outOfRange: "A value in this scene is outside the allowed range."
+        case .badColor: "This scene contains a colour CamStudio cannot use."
+        case .duplicateID: "Two elements in this scene share the same identifier."
+        case .badReference: "This scene refers to a photo, character, pose, expression, text slot or palette colour that is not available."
+        case .textSource: "This scene tries to supply its own text instead of using approved slots."
+        case .tooManyNodes: "This scene has more elements than the limit allows."
+        case .pathTooLong: "A shape path in this scene has too many commands."
+        case .tooManyPoints: "This scene has more points than the limit allows."
+        case .gridTooLarge: "A pixel grid in this scene is larger than the limit allows."
+        case .tooManyParticles: "This scene has more particles than the limit allows."
+        case .tooManyEffects: "This scene uses more effects than the limit allows."
+        case .sceneTooLarge: "This scene is larger than the size limit allows."
+        case .textTooLong: "A resolved text line in this scene is longer than the limit allows."
+        case .badKeyframe: "A motion or camera keyframe in this scene is not valid."
+        case .costOverBudget: "This scene is too expensive to draw within the preview budget."
+        case .deadlineExceeded: "Drawing this scene took longer than the allowed time and was stopped."
+        case .styleNotReleased: "This scene style is not available for generation yet."
+        }
+    }
+
+    private var recoveryKey: String {
+        switch self {
+        case .unsupportedVersion: "Generate a new scene with the current supported version."
+        case .unknownKey: "Generate a new scene and remove any extra fields."
+        case .unknownKind: "Generate a new scene using only supported elements and effects."
+        case .badNumber: "Generate a new scene with finite numbers within the allowed range."
+        case .outOfRange: "Generate a new scene with values inside the allowed bounds."
+        case .badColor: "Generate a new scene using hex colours or valid palette references."
+        case .duplicateID: "Generate a new scene with a unique identifier for every element."
+        case .badReference: "Generate a new scene using only approved characters, admitted assets and available slots."
+        case .textSource: "Generate a new scene that uses only the supported text slots."
+        case .tooManyNodes: "Generate a simpler scene with fewer elements."
+        case .pathTooLong: "Generate a new scene with simpler paths."
+        case .tooManyPoints: "Generate a new scene with fewer points and simpler shapes."
+        case .gridTooLarge: "Generate a new scene with a smaller pixel grid."
+        case .tooManyParticles: "Generate a new scene with fewer particles."
+        case .tooManyEffects: "Generate a new scene with fewer effects."
+        case .sceneTooLarge: "Generate a simpler scene with fewer elements or shorter paths."
+        case .textTooLong: "Shorten the approved text for this shot, then generate the scene again."
+        case .badKeyframe: "Generate a new scene with valid keyframe times, scales and positions."
+        case .costOverBudget: "Generate a simpler scene with fewer elements, particles or effects."
+        case .deadlineExceeded: "Generate a simpler scene and try again."
+        case .styleNotReleased: "Choose a released scene style and generate again."
+        }
+    }
+}
+
+/// A visible failure state for a shot: a refused candidate, a failed or cancelled call, or a stale result.
+enum SceneFailure: Equatable, Sendable {
+    case refused([ValidationReport.Issue])
+    case failed
+    case cancelled
+    case staleHead
+
+    var issues: [ValidationReport.Issue] {
+        if case let .refused(issues) = self { return issues }
+        return []
+    }
+
+    private var uniqueReasons: [SceneRefusalReason] {
+        var seen = Set<SceneRefusalReason>()
+        return issues.map(\.reason).filter { seen.insert($0).inserted }
+    }
+
+    var reasonText: LocalizedText {
+        switch self {
+        case .refused:
+            let reasons = uniqueReasons
+            guard !reasons.isEmpty else { return SceneLocalization.localized("This scene did not pass validation.") }
+            return LocalizedText(en: reasons.map { $0.reasonText.en }.joined(separator: "\n"),
+                                 vi: reasons.map { $0.reasonText.vi }.joined(separator: "\n"))
+        case .failed:
+            return SceneLocalization.localized("The scene could not be generated. The shot is unchanged.")
+        case .cancelled:
+            return SceneLocalization.localized("Scene generation was cancelled. The shot is unchanged.")
+        case .staleHead:
+            return SceneLocalization.localized("The project changed before this result could be applied, so the candidate was discarded.")
+        }
+    }
+
+    var recoveryText: LocalizedText {
+        switch self {
+        case .refused:
+            let reasons = uniqueReasons
+            guard !reasons.isEmpty else { return SceneLocalization.localized("Generate this scene again.") }
+            return LocalizedText(en: reasons.map { $0.recoveryText.en }.joined(separator: "\n"),
+                                 vi: reasons.map { $0.recoveryText.vi }.joined(separator: "\n"))
+        case .failed:
+            return SceneLocalization.localized("Check the provider route in Settings > Providers, then try again.")
+        case .cancelled:
+            return SceneLocalization.localized("Start a new scene request when you are ready.")
+        case .staleHead:
+            return SceneLocalization.localized("Generate this scene again from the current project revision.")
+        }
+    }
+}
+
+private enum SceneLocalization {
+    static func localized(_ key: String) -> LocalizedText {
+        LocalizedText(en: CamLanguage.text(key, bundle: .module, vietnamese: false),
+                      vi: CamLanguage.text(key, bundle: .module, vietnamese: true))
+    }
+
+    static func text(_ key: String, language: EditionLanguage) -> String {
+        CamLanguage.text(key, bundle: .module, vietnamese: language == .vi)
+    }
+}
+
 /// One scene shot pane model: an empty or loading pane, a candidate preview with findings,
 /// one-call-at-a-time runs against the approved batch, and stale-head acceptance rules.
 @MainActor @Observable final class SceneShotModel {
@@ -43,6 +162,7 @@ import SwiftUI
     private(set) var acceptedScene: SceneV1?
     private(set) var findings: [Finding] = []
     private(set) var candidate: Candidate?
+    private(set) var failure: SceneFailure?
     private(set) var actualCallCount = 0
     @ObservationIgnored private var runTask: Task<Void, Never>?
     @ObservationIgnored private var activeTicket: UUID?
@@ -83,6 +203,7 @@ import SwiftUI
             candidate = nil
             previewScene = acceptedScene
             phase = acceptedScene == nil ? .empty : .ready
+            failure = .refused(draft.validation.issues)
             return nil
         }
         let next = try Candidate(shotID: shotID, baseRevisionID: baseRevisionID,
@@ -90,6 +211,7 @@ import SwiftUI
         candidate = next
         previewScene = draft.scene
         phase = .ready
+        failure = nil
         return next
     }
 
@@ -100,6 +222,7 @@ import SwiftUI
         previewScene = acceptedScene
         findings = []
         phase = acceptedScene == nil ? .empty : .ready
+        failure = nil
         return discarded
     }
 
@@ -111,13 +234,22 @@ import SwiftUI
             acceptedScene = scene
             previewScene = scene
             phase = .ready
+            failure = nil
             if !attempt.isTerminal { try? attempt.finish(.candidate) }
             return scene
+        } catch Candidate.Failure.staleBase {
+            self.candidate = nil
+            previewScene = acceptedScene
+            findings = []
+            phase = acceptedScene == nil ? .empty : .ready
+            failure = .staleHead
+            throw Candidate.Failure.staleBase
         } catch {
             self.candidate = nil
             previewScene = acceptedScene
             findings = []
             phase = acceptedScene == nil ? .empty : .ready
+            failure = .failed
             throw error
         }
     }
@@ -129,6 +261,7 @@ import SwiftUI
         previewScene = acceptedScene
         findings = []
         phase = acceptedScene == nil ? .empty : .ready
+        failure = .staleHead
         return [candidate]
     }
 
@@ -148,6 +281,7 @@ import SwiftUI
         }
         do { try attempt.recordCall() } catch { return nil }
         actualCallCount += 1
+        failure = nil
 
         let ticket = UUID()
         let snapshot = Snapshot(previewScene: previewScene, acceptedScene: acceptedScene,
@@ -170,13 +304,21 @@ import SwiftUI
                 self.activeSnapshot = nil
                 self.runTask = nil
                 self.restore(snapshot)
+                self.failure = .cancelled
                 if !self.attempt.isTerminal { try? self.attempt.finish(.cancelled) }
             } catch {
                 guard let self, self.activeTicket == ticket else { return }
                 self.activeTicket = nil
                 self.activeSnapshot = nil
                 self.runTask = nil
+                let nextFailure: SceneFailure
+                if let error = error as? SceneDecodeError {
+                    nextFailure = .refused([.init(reason: error.reason, path: error.path)])
+                } else {
+                    nextFailure = .failed
+                }
                 self.restore(snapshot)
+                self.failure = nextFailure
                 if !self.attempt.isTerminal { try? self.attempt.finish(.failed) }
             }
         }
@@ -192,6 +334,7 @@ import SwiftUI
         let snapshot = activeSnapshot
         activeSnapshot = nil
         if let snapshot { restore(snapshot) }
+        failure = .cancelled
         if !attempt.isTerminal { try? attempt.finish(.cancelled) }
     }
 
@@ -210,7 +353,6 @@ struct SceneShotView: View {
     let language: EditionLanguage
     let onAccept: (SceneV1) -> Void
     let resolveText: (SceneTextSlot, EditionLanguage) -> String
-    @State private var actionIssue: String?
 
     init(model: SceneShotModel, language: EditionLanguage = .en,
          onAccept: @escaping (SceneV1) -> Void = { _ in },
@@ -251,16 +393,12 @@ struct SceneShotView: View {
                     .accessibilityLabel(studioText("Generating a follow-up scene"))
                 }
                 findingsSection
+                failureSection
                 LabeledContent(studioText("Provider calls"),
                                value: String(format: studioText("%d of %d used"), model.actualCallCount, model.shownCallCount))
                     .accessibilityLabel(String(format: studioText("Provider calls used: %d of %d"),
                                                model.actualCallCount, model.shownCallCount))
                     .accessibilityIdentifier("camstudio.sceneShot.calls")
-                if let actionIssue {
-                    CamNoticeCard(tone: .warning, systemImage: "exclamationmark.triangle",
-                                  title: actionIssue)
-                        .accessibilityIdentifier("camstudio.sceneShot.issue")
-                }
                 actions
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -324,7 +462,6 @@ struct SceneShotView: View {
             HStack {
                 Button(studioText("Discard"), role: .cancel) {
                     model.discard()
-                    actionIssue = nil
                 }
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel(studioText("Discard scene candidate"))
@@ -339,15 +476,65 @@ struct SceneShotView: View {
         }
     }
 
+    @ViewBuilder private var failureSection: some View {
+        if let failure = model.failure {
+            VStack(alignment: .leading, spacing: 6) {
+                CamNoticeCard(tone: .warning, systemImage: "exclamationmark.triangle",
+                              title: failure.reasonText[language],
+                              message: failure.recoveryText[language])
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(failureAccessibilityLabel(failure))
+                    .accessibilityIdentifier("camstudio.sceneShot.failure")
+                if !failure.issues.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(Array(failure.issues.enumerated()), id: \.offset) { index, issue in
+                            if !issueDetail(issue).isEmpty {
+                                Text(issueDetail(issue))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                    .accessibilityLabel(issueAccessibilityLabel(issue))
+                                    .accessibilityIdentifier("camstudio.sceneShot.failure.issue.\(index)")
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(studioText("Refusal details"))
+                    .accessibilityIdentifier("camstudio.sceneShot.failureDetails")
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("camstudio.sceneShot.failureGroup")
+        }
+    }
+
+    private func issueDetail(_ issue: ValidationReport.Issue) -> String {
+        var parts: [String] = []
+        if !issue.path.isEmpty {
+            parts.append(String(format: SceneLocalization.text("At %@", language: language), issue.path))
+        }
+        if let limit = issue.limit {
+            parts.append(String(format: SceneLocalization.text("Limit: %d", language: language), limit))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func issueAccessibilityLabel(_ issue: ValidationReport.Issue) -> String {
+        let detail = issueDetail(issue)
+        let reason = issue.reason.reasonText[language]
+        return detail.isEmpty ? reason : String(format: studioText("%@: %@"), reason, detail)
+    }
+
+    private func failureAccessibilityLabel(_ failure: SceneFailure) -> String {
+        "\(failure.reasonText[language]) \(failure.recoveryText[language])"
+    }
+
     private func accept() {
         do {
             let scene = try model.accept(acceptedHead: model.baseRevisionID)
-            actionIssue = nil
             onAccept(scene)
-        } catch Candidate.Failure.staleBase {
-            actionIssue = studioText("The project changed before acceptance. This candidate was discarded.")
         } catch {
-            actionIssue = studioText("Couldn’t accept this scene candidate.")
+            // The model keeps the accepted picture and exposes the distinct failure state.
         }
     }
 

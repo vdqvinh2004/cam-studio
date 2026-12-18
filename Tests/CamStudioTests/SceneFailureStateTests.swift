@@ -1,6 +1,7 @@
 import Foundation
 import StudioCore
 import StudioMedia
+import StudioProviders
 import Testing
 @testable import CamStudio
 
@@ -136,8 +137,104 @@ private enum FailureStateFixture {
         Issue.record("Enable when T035 wires scene generation results into ReviewSession.")
     }
 
-    @Test(.disabled("T044 pending: SceneShotView failure states and distinct EN/VI closed-refusal reason text and recovery actions are not implemented yet"))
-    func failureReasonsAreDistinctInEnglishAndVietnamese() {
-        Issue.record("Enable when T044 adds EN and VI failure reason and recovery strings.")
+    /// Every closed refusal reason has its own EN and VI reason and recovery text, and the pane model
+    /// surfaces refused, failed, cancelled and stale results without replacing the accepted scene.
+    @Test func failureReasonsAreDistinctInEnglishAndVietnamese() async throws {
+        var englishReasons = Set<String>()
+        var vietnameseReasons = Set<String>()
+        var englishRecoveries = Set<String>()
+        var vietnameseRecoveries = Set<String>()
+        for reason in SceneRefusalReason.allCases {
+            let reasonText = reason.reasonText
+            let recoveryText = reason.recoveryText
+            #expect(!reasonText.en.isEmpty)
+            #expect(!reasonText.vi.isEmpty)
+            #expect(!recoveryText.en.isEmpty)
+            #expect(!recoveryText.vi.isEmpty)
+            #expect(reasonText.en != reasonText.vi)
+            #expect(recoveryText.en != recoveryText.vi)
+            englishReasons.insert(reasonText.en)
+            vietnameseReasons.insert(reasonText.vi)
+            englishRecoveries.insert(recoveryText.en)
+            vietnameseRecoveries.insert(recoveryText.vi)
+        }
+        #expect(englishReasons.count == SceneRefusalReason.allCases.count)
+        #expect(vietnameseReasons.count == SceneRefusalReason.allCases.count)
+        #expect(englishRecoveries.count == SceneRefusalReason.allCases.count)
+        #expect(vietnameseRecoveries.count == SceneRefusalReason.allCases.count)
+
+        let route = try #require(ProviderRoute(provider: .claude, capability: .text))
+        let request = SceneApprovalRequest(route: route, shotID: UUID(), baseRevisionID: UUID(), style: .review,
+                                           inputs: SceneApprovalInputs(shotBrief: "Review the Cam Flask."))
+        let model = SceneShotModel(request: request)
+        let acceptedScene = try FailureStateFixture.scene()
+        _ = try model.present(.init(scene: acceptedScene, validation: .init()))
+        _ = try model.accept(acceptedHead: model.baseRevisionID)
+        #expect(model.acceptedScene == acceptedScene)
+        #expect(model.failure == nil)
+
+        let report = ValidationReport(issues: [
+            .init(reason: .costOverBudget, path: "nodes[0]"),
+            .init(reason: .deadlineExceeded, path: "nodes[1]", limit: 250),
+        ])
+        let refused = try model.present(.init(scene: acceptedScene, validation: report))
+        #expect(refused == nil)
+        #expect(model.failure == .refused(report.issues))
+        #expect(model.acceptedScene == acceptedScene)
+        #expect(model.previewScene == acceptedScene)
+        #expect(model.candidate == nil)
+        #expect(model.failure?.reasonText.en.contains(SceneRefusalReason.costOverBudget.reasonText.en) == true)
+        #expect(model.failure?.reasonText.vi.contains(SceneRefusalReason.deadlineExceeded.reasonText.vi) == true)
+        #expect(model.failure?.recoveryText.en.contains(SceneRefusalReason.deadlineExceeded.recoveryText.en) == true)
+        #expect(model.failure?.recoveryText.vi.contains(SceneRefusalReason.costOverBudget.recoveryText.vi) == true)
+        _ = SceneShotView(model: model, language: .en)
+        _ = SceneShotView(model: model, language: .vi)
+
+        struct Offline: Error {}
+        let failedModel = SceneShotModel(shotID: UUID(), baseRevisionID: UUID(), style: .review)
+        let failedTask = try #require(failedModel.runCall { () async throws -> SceneShotModel.Draft in
+            throw Offline()
+        })
+        await failedTask.value
+        #expect(failedModel.failure == .failed)
+        #expect(failedModel.previewScene == nil)
+        #expect(failedModel.candidate == nil)
+        #expect(failedModel.attempt.outcome == .failed)
+        #expect(failedModel.failure?.recoveryText.en.isEmpty == false)
+        #expect(failedModel.failure?.recoveryText.vi.isEmpty == false)
+
+        let decodeModel = SceneShotModel(shotID: UUID(), baseRevisionID: UUID(), style: .review)
+        let decodeTask = try #require(decodeModel.runCall { () async throws -> SceneShotModel.Draft in
+            throw SceneDecodeError(reason: .textSource, path: "nodes[0].text")
+        })
+        await decodeTask.value
+        #expect(decodeModel.failure == .refused([.init(reason: .textSource, path: "nodes[0].text")]))
+        #expect(decodeModel.failure?.reasonText.vi.contains(SceneRefusalReason.textSource.reasonText.vi) == true)
+
+        let cancelModel = SceneShotModel(shotID: UUID(), baseRevisionID: UUID(), style: .review)
+        let pending = try #require(cancelModel.runCall {
+            try await Task.sleep(for: .seconds(30))
+            return SceneShotModel.Draft(scene: acceptedScene, validation: .init())
+        })
+        cancelModel.cancel()
+        await pending.value
+        #expect(cancelModel.failure == .cancelled)
+        #expect(cancelModel.phase == .empty)
+        #expect(cancelModel.candidate == nil)
+        #expect(cancelModel.attempt.outcome == .cancelled)
+
+        let staleModel = SceneShotModel(shotID: UUID(), baseRevisionID: UUID(), style: .review)
+        _ = try staleModel.present(.init(scene: acceptedScene, validation: .init()))
+        #expect(staleModel.candidate != nil)
+        #expect(throws: Candidate.Failure.staleBase) {
+            _ = try staleModel.accept(acceptedHead: UUID())
+        }
+        #expect(staleModel.failure == .staleHead)
+        #expect(staleModel.candidate == nil)
+        #expect(staleModel.previewScene == nil)
+        #expect(staleModel.acceptedScene == nil)
+        #expect(staleModel.phase == .empty)
+        #expect(staleModel.failure?.reasonText.en.isEmpty == false)
+        #expect(staleModel.failure?.recoveryText.vi.isEmpty == false)
     }
 }
