@@ -39,7 +39,19 @@ public enum ShotRenderer {
 
         public func frame(at frame: Int) throws -> CGImage {
             guard frame >= shot.range.start, frame < shot.range.end else { throw Issue.invalidFrame }
-            if let scene { return try renderScene(scene, at: frame) }
+            if let scene {
+                let image = try renderScene(scene, at: frame)
+                if shot.visual.grade == .neutral { return image }
+                guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                              bytesPerRow: 0, space: colorSpace,
+                                              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+                    throw Issue.graphicsUnavailable
+                }
+                context.draw(image, in: canvas)
+                drawGrade(in: context)
+                guard let graded = context.makeImage() else { throw Issue.graphicsUnavailable }
+                return graded
+            }
             guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                           bytesPerRow: 0, space: colorSpace,
                                           bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
@@ -63,6 +75,7 @@ public enum ShotRenderer {
                 let image = try renderScene(scene, at: frame)
                 context.saveGState()
                 context.draw(image, in: canvas)
+                drawGrade(in: context)
                 context.restoreGState()
                 return
             }
@@ -104,6 +117,19 @@ public enum ShotRenderer {
             }
             if illustrative {
                 drawText("Illustration · Hình minh họa", size: 32, y: 135, in: context)
+            }
+        }
+
+        private func drawGrade(in context: CGContext) {
+            switch shot.visual.grade {
+            case .darker:
+                context.setFillColor(gray: 0, alpha: 0.22)
+                context.fill(canvas)
+            case .brighter:
+                context.setFillColor(gray: 1, alpha: 0.12)
+                context.fill(canvas)
+            case .neutral:
+                break
             }
         }
 

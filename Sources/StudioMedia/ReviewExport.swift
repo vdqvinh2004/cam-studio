@@ -69,7 +69,7 @@ public enum ReviewExport {
         try sidecar.write(to: captions, options: .withoutOverwriting)
         let visualScratch = stage.appending(path: "visuals", directoryHint: .isDirectory)
         try fm.createDirectory(at: visualScratch, withIntermediateDirectories: false)
-        let sceneSlots = sceneTextSlots(for: episode, edition: edition, approvedFacts: approvedFacts)
+        let sceneSlots = sceneTextSlots(for: episode, approvedFacts: approvedFacts)
         let frameSource = try PortraitMovie.FrameSource(episode.shots, productName: episode.brief.productName,
                                                        assets: assets, mode: mode, in: visualScratch,
                                                        language: language, lines: sceneSlots.lines, facts: sceneSlots.facts)
@@ -92,11 +92,18 @@ public enum ReviewExport {
                       captions: final.appending(path: captions.lastPathComponent), loudness: loudness, frameCount: Episode.frameCount)
     }
 
-    private static func sceneTextSlots(for episode: Episode, edition: CutEdition,
-                                       approvedFacts: [ProductFact]) -> (lines: [String: LocalizedText], facts: [String: LocalizedText]) {
+    static func sceneTextSlots(for episode: Episode, approvedFacts: [ProductFact])
+        -> (lines: [String: LocalizedText], facts: [String: LocalizedText]) {
         var lines: [String: LocalizedText] = [:]
-        for line in edition.script {
-            lines[line.id.uuidString] = LocalizedText(en: line.text, vi: line.text)
+        for edition in episode.editions {
+            for line in edition.script {
+                let id = line.id.uuidString
+                let existing = lines[id] ?? LocalizedText(en: line.text, vi: line.text)
+                switch edition.language {
+                case .en: lines[id] = LocalizedText(en: line.text, vi: existing.vi)
+                case .vi: lines[id] = LocalizedText(en: existing.en, vi: line.text)
+                }
+            }
         }
         var facts: [String: LocalizedText] = [:]
         for fact in episode.brief.facts + approvedFacts {

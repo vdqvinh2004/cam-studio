@@ -49,13 +49,21 @@ enum PortraitMovie {
             self.language = language
             self.lines = lines
             self.facts = facts
+            func renderAsset(_ digest: String) throws -> MediaAdmission.Admitted {
+                guard let render = assets.first(where: { $0.asset.digest == digest && $0.asset.kind == .shotRender }),
+                      render.asset.format == .mp4 else { throw Issue.decodeFailed }
+                try render.requireExportRights()
+                return render
+            }
             for shot in shots {
                 try Task.checkCancellation()
                 _ = try ShotRenderer.checkedPhoto(for: shot, productName: productName, assets: assets, mode: mode)
-                if let digest = shot.renderAssetDigest {
-                    guard let render = assets.first(where: { $0.asset.digest == digest && $0.asset.kind == .shotRender }),
-                          render.asset.format == .mp4 else { throw Issue.decodeFailed }
-                    try render.requireExportRights()
+                if shot.visual.template == .scene {
+                    // Scene text is edition-dependent; render from the accepted SceneV1 per edition.
+                    if let digest = shot.renderAssetDigest { _ = try renderAsset(digest) }
+                    items.append(Item(shot: shot, existing: nil))
+                } else if let digest = shot.renderAssetDigest {
+                    let render = try renderAsset(digest)
                     let file = scratch.appending(path: "\(shot.id.uuidString).mp4")
                     try render.bytes.write(to: file, options: .withoutOverwriting)
                     items.append(Item(shot: shot, existing: file))

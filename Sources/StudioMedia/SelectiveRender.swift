@@ -26,6 +26,8 @@ public enum SelectiveRender {
         try episode.validatePlan(expectedBrief: episode.brief, approvedFacts: approvedFacts, assets: records)
         var shots = episode.shots
         var editions = episode.editions
+        let sceneSlots = ReviewExport.sceneTextSlots(for: episode, approvedFacts: approvedFacts)
+        let sceneLanguage = episode.edition(.en)?.language ?? episode.editions.first?.language ?? .en
         let output: MediaAdmission.Admitted
         switch intent.operation {
         case let .gradeScene(shotID, grade):
@@ -35,7 +37,9 @@ public enum SelectiveRender {
             let replacement = ShotVisual(template: visual.template, palette: visual.palette, layers: visual.layers,
                                          keyframes: visual.keyframes, grade: grade)
             let staged = Shot(id: shotID, range: original.range, visual: replacement)
-            output = try await ReviewExport.renderShot(staged, productName: episode.brief.productName, assets: assets, mode: mode)
+            output = try await ReviewExport.renderShot(staged, productName: episode.brief.productName, assets: assets,
+                                                       mode: mode, language: sceneLanguage,
+                                                       lines: sceneSlots.lines, facts: sceneSlots.facts)
             shots[i] = Shot(id: shotID, range: original.range, visual: replacement, renderAssetDigest: output.asset.digest)
         case let .changeNarrator(language, voice):
             guard scope.targetIDs == [.narration(language: language)],
@@ -56,7 +60,9 @@ public enum SelectiveRender {
                                          keyframes: scene.cameraKeyframes(frameCount: original.range.end - original.range.start),
                                          grade: visual.grade)
             let staged = Shot(id: shotID, range: original.range, visual: replacement)
-            output = try await ReviewExport.renderShot(staged, productName: episode.brief.productName, assets: assets, mode: mode)
+            output = try await ReviewExport.renderShot(staged, productName: episode.brief.productName, assets: assets,
+                                                       mode: mode, language: sceneLanguage,
+                                                       lines: sceneSlots.lines, facts: sceneSlots.facts)
             shots[i] = Shot(id: shotID, range: original.range, visual: replacement, renderAssetDigest: output.asset.digest)
         }
         try Task.checkCancellation()
