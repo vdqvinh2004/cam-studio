@@ -11,7 +11,8 @@ the shipped `StyleReleases.json` is a CamStudio bundle resource the app reads.
 Shipped resources under `Sources/**/Resources` must have a provenance record in the format
 of Sources/StudioMedia/CharacterRigProvenance.md: a Markdown record that states
 "Original CamStudio work, no third-party source" and names the repository license. Every
-shipped resource file must be named by such a record, except explicit list-only app files.
+shipped resource file must be listed by its backticked repository-relative path, except
+explicitly listed non-art app metadata.
 
 Version 1 ships no third-party art pack (OD-1), so any Kenney/OpenGameArt or art/asset pack
 path under shipped sources fails the release.
@@ -34,7 +35,6 @@ RESOURCE_ALLOWLIST = {
     "Sources/CamStudio/Resources/Localizable.xcstrings",
     "Sources/CamStudio/Resources/StyleReleases.json",
 }
-RESOURCE_ALLOWLIST_PREFIXES = ("Sources/CamStudio/Resources/AppIcon.icon/",)
 
 
 class CheckError(Exception):
@@ -63,7 +63,7 @@ def app_prompt_digests(root: Path) -> dict[str, str]:
             raise CheckError(
                 f"SceneStyleRelease.swift is missing a committed prompt digest for '{style}'"
             )
-        digests[style] = match.group(1).lower()
+        digests[style] = match.group(1)
     return digests
 
 
@@ -83,36 +83,29 @@ def check_styles(root: Path) -> None:
         file_digests[style] = digest
 
     records_path = root / "Sources/CamStudio/Resources/StyleReleases.json"
-    records = []
-    if records_path.exists():
-        if not records_path.is_file():
-            raise CheckError("StyleReleases.json is not a regular file")
-        try:
-            data = json.loads(records_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as error:
-            raise CheckError(f"StyleReleases.json is malformed: {error}") from error
-        raw = data if isinstance(data, list) else [data]
-        for item in raw:
-            if not isinstance(item, dict):
-                raise CheckError("StyleReleases.json contains a malformed record")
-            missing = STYLE_KEYS - item.keys()
-            if missing:
-                raise CheckError(
-                    "StyleReleases.json record is missing " + ", ".join(sorted(missing))
-                )
-            if item["style"] not in STYLES:
-                raise CheckError(f"StyleReleases.json has unknown style {item['style']!r}")
-            if not isinstance(item["route"], str) or not isinstance(item["promptSetDigest"], str):
-                raise CheckError("StyleReleases.json record has a non-string route or digest")
-            for key in ("prompts", "firstTryValid", "afterFollowUpsValid"):
-                if isinstance(item[key], bool) or not isinstance(item[key], int):
-                    raise CheckError(f"StyleReleases.json record has a non-integer {key}")
-            if not isinstance(item["released"], bool):
-                raise CheckError("StyleReleases.json record has a non-boolean released")
-            records.append(item)
-
+    if records_path.is_symlink() or not records_path.is_file():
+        raise CheckError("StyleReleases.json must be a regular bundle resource")
+    try:
+        data = json.loads(records_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise CheckError(f"StyleReleases.json is malformed: {error}") from error
+    records = data if isinstance(data, list) else [data]
     released = {style: False for style in STYLES}
     for record in records:
+        if not isinstance(record, dict):
+            raise CheckError("StyleReleases.json contains a malformed record")
+        missing = STYLE_KEYS - record.keys()
+        if missing:
+            raise CheckError("StyleReleases.json record is missing " + ", ".join(sorted(missing)))
+        if record["style"] not in STYLES:
+            raise CheckError(f"StyleReleases.json has unknown style {record['style']!r}")
+        if not isinstance(record["route"], str) or not isinstance(record["promptSetDigest"], str):
+            raise CheckError("StyleReleases.json record has a non-string route or digest")
+        for key in ("prompts", "firstTryValid", "afterFollowUpsValid"):
+            if isinstance(record[key], bool) or not isinstance(record[key], int):
+                raise CheckError(f"StyleReleases.json record has a non-integer {key}")
+        if not isinstance(record["released"], bool):
+            raise CheckError("StyleReleases.json record has a non-boolean released")
         if not record["released"]:
             continue
         style = record["style"]
@@ -153,28 +146,14 @@ def valid_provenance_text(text: str) -> bool:
     return "original camstudio work, no third-party source" in lower and "license" in lower
 
 
-def is_allowlisted_resource(relative: str) -> bool:
-    return relative in RESOURCE_ALLOWLIST or any(
-        relative.startswith(prefix) for prefix in RESOURCE_ALLOWLIST_PREFIXES
-    )
-
-
 def shipped_resource_assets(root: Path) -> list[Path]:
     assets: list[Path] = []
-    sources = root / "Sources"
-    if not sources.is_dir():
-        return assets
-    seen: set[Path] = set()
-    for resources in sorted(sources.rglob("*")):
-        if not resources.is_dir() or resources.name not in {"Resources", "SceneResources"}:
-            continue
-        for candidate in sorted(resources.rglob("*")):
-            if not candidate.is_file() or is_provenance_record(candidate):
-                continue
-            relative = candidate.relative_to(root).as_posix()
-            if is_allowlisted_resource(relative) or candidate in seen:
-                continue
-            seen.add(candidate)
+    for candidate in sorted((root / "Sources").rglob("*")):
+        relative = candidate.relative_to(root).as_posix()
+        in_resources = any(part in {"Resources", "SceneResources"} for part in Path(relative).parts[:-1])
+        if candidate.is_symlink() and (in_resources or candidate.name in {"Resources", "SceneResources"}):
+            raise CheckError(f"shipped resource '{relative}' must not be a symlink")
+        if in_resources and candidate.is_file() and relative not in RESOURCE_ALLOWLIST and not is_provenance_record(candidate):
             assets.append(candidate)
     return assets
 
@@ -229,7 +208,7 @@ def check_provenance(root: Path) -> None:
         for _, text, valid in records:
             if not valid:
                 continue
-            if asset.name in text or rel in text:
+            if f"`{rel}`" in text:
                 return True
         return False
 

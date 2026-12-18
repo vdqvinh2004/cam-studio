@@ -134,9 +134,23 @@ import Testing
         }
     }
 
-    @Test func shippedBundleLookupFindsStyleReleasesResource() throws {
-        let url = try #require(StyleRelease.bundledURL())
-        #expect(url.lastPathComponent == "StyleReleases.json")
-        #expect(StyleRelease.load(from: .module) == StyleRelease.decode(try Data(contentsOf: url)))
+    @Test func shippedBundleContainsTheCheckedStyleCatalog() throws {
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Sources/CamStudio/Resources/StyleReleases.json")
+        let bundled = try #require(Bundle.module.url(forResource: "StyleReleases", withExtension: "json"))
+        #expect(try Data(contentsOf: bundled) == Data(contentsOf: source))
+    }
+
+    @Test func bundledPassingPixelRecordOffersTheStyle() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "SceneStyleRelease-\(UUID()).bundle")
+        let resources = root.appending(path: "Contents/Resources")
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundlePackageType": "BNDL"], format: .xml, options: 0)
+            .write(to: root.appending(path: "Contents/Info.plist"))
+        try JSONEncoder().encode([release()]).write(to: resources.appending(path: "StyleReleases.json"))
+        let bundle = try #require(Bundle(url: root))
+        #expect(StyleRelease.offeredStyles(from: StyleRelease.load(from: bundle)) == [.pixel])
     }
 }
