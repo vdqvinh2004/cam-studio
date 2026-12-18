@@ -7,9 +7,7 @@ import Testing
 // 4.5:1, safe margins under 6% of canvas, off-canvas items, heavy overlap of a text box above 25%
 // of its area, and empty shot. Checks run without a model.
 //
-// `SceneLint` and its EN/VI finding text arrive in T049/T050 (`Sources/StudioMedia/SceneLint.swift`).
-// Until then the behaviour tests are compiled out with `SCENE_LINT` and carry the disabled trait;
-// T050 removes the flag and the disabled traits. The fixture sanity tests below run now.
+// `SceneLint` and its EN/VI finding text live in `Sources/StudioMedia/SceneLint.swift` (T049/T050).
 
 private enum LintFixtures {
     static let shortText = LocalizedText(en: "Hi", vi: "Chào")
@@ -99,16 +97,6 @@ struct SceneLintFixtureTests {
     }
 }
 
-#if SCENE_LINT
-// Enabled with T050: `SceneLint` exists. Expected seam:
-// - `SceneLint.Policy.minContrastRatio == 4.5`, `.safeMarginFraction == 0.06`,
-//   `.maxTextOverlapFraction == 0.25`.
-// - `SceneLint.Input` holds `productName: LocalizedText`, `lines: [String: LocalizedText]`,
-//   `facts: [String: LocalizedText]`, is `Decodable` with those keys and has an init with those labels.
-// - `SceneLint.findings(in: SceneV1, input: SceneLint.Input) -> [Finding]` is pure and deterministic;
-//   every finding has `source == .lint`, plain non-empty EN and VI text, and the target node ID
-//   (`nil` only for `.empty`). Text findings target the text node ID.
-// Adjust the spelling if T049/T050 land a different name; the behaviour below is fixed.
 
 private func makeInput(productName: LocalizedText = LintFixtures.shortText,
                        lines: [String: LocalizedText] = [:],
@@ -131,16 +119,14 @@ private func expectBilingualLintFindings(_ result: [Finding], sourceLocation: So
 
 @Suite("Scene lint behaviour (T046)")
 struct SceneLintBehaviourTests {
-    @Test("fixed thresholds are 4.5:1 contrast, 6% margins and 25% text overlap",
-          .disabled("T049/T050 pending: SceneLint not implemented"))
+    @Test("fixed thresholds are 4.5:1 contrast, 6% margins and 25% text overlap")
     func policyThresholds() {
         #expect(SceneLint.Policy.minContrastRatio == 4.5)
         #expect(SceneLint.Policy.safeMarginFraction == 0.06)
         #expect(SceneLint.Policy.maxTextOverlapFraction == 0.25)
     }
 
-    @Test("a safe, high-contrast scene with readable short text has no findings",
-          .disabled("T049/T050 pending: SceneLint not implemented"))
+    @Test("a safe, high-contrast scene with readable short text has no findings")
     func cleanSceneHasNoFindings() {
         let input = makeInput(productName: LintFixtures.productInput,
                               lines: ["l1": LintFixtures.shortText],
@@ -150,8 +136,7 @@ struct SceneLintBehaviourTests {
         #expect(result.isEmpty, "clean scene findings: \(result)")
     }
 
-    @Test("long English text overflows even when the Vietnamese edition is short",
-          .disabled("T049/T050 pending: SceneLint not implemented"))
+    @Test("long English text overflows even when the Vietnamese edition is short")
     func englishTextOverflow() {
         let input = makeInput(productName: LocalizedText(en: LintFixtures.longEnglish,
                                                          vi: LintFixtures.shortText.vi))
@@ -160,8 +145,7 @@ struct SceneLintBehaviourTests {
         #expect(result.contains { $0.kind == .textOverflow && $0.nodeID == "title" })
     }
 
-    @Test("long Vietnamese text overflows even when the English edition is short",
-          .disabled("T049/T050 pending: SceneLint not implemented"))
+    @Test("long Vietnamese text overflows even when the English edition is short")
     func vietnameseTextOverflow() {
         let input = makeInput(lines: ["l1": LocalizedText(en: LintFixtures.shortText.en,
                                                          vi: LintFixtures.longVietnamese)])
@@ -170,23 +154,20 @@ struct SceneLintBehaviourTests {
         #expect(result.contains { $0.kind == .textOverflow && $0.nodeID == "title" })
     }
 
-    @Test("text that fits both editions does not report overflow",
-          .disabled("T049/T050 pending: SceneLint not implemented"))
+    @Test("text that fits both editions does not report overflow")
     func shortTextFits() {
         let result = findings(LintFixtures.clean, makeInput(productName: LintFixtures.shortText))
         #expect(!result.contains { $0.kind == .textOverflow })
     }
 
-    @Test("light text on a white backdrop reports contrast below 4.5:1",
-          .disabled("T049/T050 pending: SceneLint not implemented"))
+    @Test("light text on a white backdrop reports contrast below 4.5:1")
     func lowContrastFails() {
         let result = findings(LintFixtures.lowContrast, makeInput())
         expectBilingualLintFindings(result)
         #expect(result.contains { $0.kind == .contrast && $0.nodeID == "title" })
     }
 
-    @Test("white on black passes and the contrast cut sits at 4.5:1",
-          .disabled("T049/T050 pending: SceneLint not implemented"))
+    @Test("white on black passes and the contrast cut sits at 4.5:1")
     func contrastThreshold() {
         let white = SceneBackground(top: "#FFFFFF", bottom: "#FFFFFF")
         let passing = LintFixtures.scene(background: white, nodes: [LintFixtures.text("title", color: "#767676")])
@@ -197,8 +178,7 @@ struct SceneLintBehaviourTests {
         #expect(!findings(high, makeInput()).contains { $0.kind == .contrast })
     }
 
-    @Test("text closer than 6% of the canvas to an edge reports a margin finding",
-          .disabled("T049/T050 pending: SceneLint not implemented"))
+    @Test("text closer than 6% of the canvas to an edge reports a margin finding")
     func safeMargins() {
         let left = findings(LintFixtures.tightMargin, makeInput())
         expectBilingualLintFindings(left)
@@ -212,8 +192,7 @@ struct SceneLintBehaviourTests {
         #expect(!safe.contains { $0.kind == .margin })
     }
 
-    @Test("wholly off-canvas nodes report offCanvas with their node ID while partial overlap does not",
-          .disabled("T049/T050 pending: SceneLint not implemented"))
+    @Test("wholly off-canvas nodes report offCanvas with their node ID while partial overlap does not")
     func offCanvasNodes() {
         let result = findings(LintFixtures.offCanvas, makeInput())
         expectBilingualLintFindings(result)
@@ -224,8 +203,7 @@ struct SceneLintBehaviourTests {
         #expect(!findings(partial, makeInput()).contains { $0.kind == .offCanvas && $0.nodeID == "edge" })
     }
 
-    @Test("a non-background node covering more than 25% of a text box reports heavy overlap",
-          .disabled("T049/T050 pending: SceneLint not implemented"))
+    @Test("a non-background node covering more than 25% of a text box reports heavy overlap")
     func heavyOverlap() {
         let result = findings(LintFixtures.heavyOverlap, makeInput())
         expectBilingualLintFindings(result)
@@ -238,8 +216,7 @@ struct SceneLintBehaviourTests {
         #expect(!findings(clear, makeInput()).contains { $0.kind == .overlap })
     }
 
-    @Test("an empty shot reports empty with no node ID and a scene with visible nodes does not",
-          .disabled("T049/T050 pending: SceneLint not implemented"))
+    @Test("an empty shot reports empty with no node ID and a scene with visible nodes does not")
     func emptyShot() {
         let result = findings(LintFixtures.empty, makeInput())
         expectBilingualLintFindings(result)
@@ -247,8 +224,7 @@ struct SceneLintBehaviourTests {
         #expect(!findings(LintFixtures.clean, makeInput()).contains { $0.kind == .empty })
     }
 
-    @Test("lint findings are deterministic and carry plain EN and VI text without a model call",
-          .disabled("T049/T050 pending: SceneLint not implemented"))
+    @Test("lint findings are deterministic and carry plain EN and VI text without a model call")
     func deterministicBilingualFindings() {
         let input = makeInput(productName: LocalizedText(en: LintFixtures.longEnglish,
                                                          vi: LintFixtures.longVietnamese))
@@ -259,4 +235,3 @@ struct SceneLintBehaviourTests {
         expectBilingualLintFindings(first)
     }
 }
-#endif

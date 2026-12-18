@@ -60,6 +60,26 @@ enum SceneText {
         return CTFontCreateWithFontDescriptor(descriptor, size, nil)
     }
 
+    /// Shaped line and ink bounds at the requested size, without fitting or truncation.
+    static func intrinsic(_ text: String, for node: SceneNode, canvas: CGRect,
+                          color: CGColor? = nil) throws -> Layout {
+        guard let fraction = node.size, fraction.isFinite, fraction > 0 else {
+            throw SceneDecodeError(reason: .badNumber, path: "text.size")
+        }
+        guard canvas.width > 0, canvas.height > 0 else {
+            throw SceneDecodeError(reason: .outOfRange, path: "canvas")
+        }
+        let size = max(1, CGFloat(fraction) * canvas.width)
+        let line = makeLine(text, size: size, weight: node.weight ?? .regular, color: color)
+        let advance = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        let bounds = CTLineGetBoundsWithOptions(line, [.useGlyphPathBounds])
+        let anchorX = CGFloat(node.x ?? 0.5) * canvas.width
+        let baselineY = CGFloat(node.y ?? 0.5) * canvas.height
+        let origin = originX(advance: advance, anchorX: anchorX, align: node.align ?? .center)
+        return Layout(line: line, inkBounds: inkBounds(bounds, originX: origin, baselineY: baselineY),
+                      origin: CGPoint(x: origin, y: baselineY), fontSize: size)
+    }
+
     static func layout(_ text: String, for node: SceneNode, canvas: CGRect,
                        color: CGColor? = nil) throws -> Layout {
         guard let fraction = node.size, fraction.isFinite, fraction > 0 else {

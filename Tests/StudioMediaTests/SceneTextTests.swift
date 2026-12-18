@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import ImageIO
 import StudioCore
@@ -20,6 +21,28 @@ struct SceneTextTests {
         #expect(english.data != vietnamese.data)
         #expect(english.data.filter { $0 > 0x202020FF }.count > 100)
         #expect(vietnamese.data.filter { $0 > 0x202020FF }.count > 100)
+    }
+
+    @Test("explicit font list draws every Vietnamese diacritic without missing glyphs (R-06)")
+    func vietnameseGlyphsHaveNoMissingGlyphs() throws {
+        let sample = "Đèn Mini: ấm áp, Giá rẻ, Ưu điểm, Nhược điểm, ệ ồ ữ ơ ư đ Đ ắ ộ ự ỳ ỵ"
+            + " ÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚÝàáâãèéêìíòóôõùúýĂăĐđĨĩŨũƠơƯư"
+            + " Ạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ"
+        let canvas = CGRect(x: 0, y: 0, width: 1080, height: 1920)
+        for weight in [SceneTextWeight.regular, .bold] {
+            let node = SceneNode(id: "vi", kind: .text, x: 0.5, y: 0.5, slot: .productName,
+                                 size: 0.06, color: "#FFFFFF", align: .center, weight: weight)
+            let layout = try SceneText.layout(sample, for: node, canvas: canvas)
+            #expect(CTLineGetStringRange(layout.line).length == sample.utf16.count, "\(weight)")
+            #expect(canvas.contains(layout.inkBounds), "\(weight)")
+            let runs = try #require(CTLineGetGlyphRuns(layout.line) as? [CTRun])
+            for run in runs {
+                let count = CTRunGetGlyphCount(run)
+                var glyphs = [CGGlyph](repeating: 0, count: count)
+                CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
+                #expect(!glyphs.contains(0), "missing glyph in \(weight)")
+            }
+        }
     }
 
     @Test("image node draws an admitted photo upright with contain and cover fitting")
