@@ -1,0 +1,1 @@
+Scene brief: pixel-art hero standing in a forest at dusk. Retro 16-bit look, limited palette (<=16 colors), layered trees (parallax depth), a few fireflies, a hero with a sword and cape in the foreground using a pixelGrid sprite. Use lowres [108,192].

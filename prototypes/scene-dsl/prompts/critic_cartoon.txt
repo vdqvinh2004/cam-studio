@@ -1,0 +1,9 @@
+This is a revision pass. Below is the scene JSON you wrote earlier, then review notes from a reviewer who looked at the rendered frame (text feedback only, no image is available to you).
+Return the FULL revised JSON scene, same schema, fixing the notes and changing nothing else.
+Review notes:
+1. The chef's hat overlaps the window and hides most of it; move the window or the character so they do not collide.
+2. The pot sits directly on the counter edge with no stove top or burner, so it looks like it floats; the oven below is separated from it. Add a cooktop/burner under the pot or put the pot on the stove surface.
+3. The waving hand/arm is a thin outline and looks detached from the shoulder; make the arm connect to the body.
+4. Lower third (floor) is large and empty; add a rug, a stool or a hanging cloth to balance composition.
+5. Add a soft shadow ellipse under the chef and under the pot.
+Scene JSON:

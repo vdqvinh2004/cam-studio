@@ -1,0 +1,1 @@
+Scene brief: flat-cartoon kitchen scene with a friendly chef character (round head, hat, apron, smile, waving arm) standing at a counter with a pot on a stove, wall shelves, a window with light, tiled backsplash. Flat colors, thick rounded shapes, no gradients except the wall. Built from rect, ellipse, poly, path nodes.
