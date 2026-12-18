@@ -35,6 +35,8 @@ were edited; only this evidence file was added.
    save (for example, cache/probe capability per volume or query it once), and restore the test to assert that a
    supported save has no pre-staging parent sync.
 
+   Fixed in 00e622e: the destination parent `F_FULLFSYNC` capability is probed once per volume using `statfs f_fsid` with a process-local thread-safe cache, so supported volumes skip later probes, refused volumes fail before staging, and cancellation is checked before the probe; the inode-order test again asserts no pre-staging parent sync on a supported save.
+
 ## Verification
 
 - **`3a67dea` (7a finding 4):** `ProjectPackage.validate`, `PackageGraph.validate`, and `validateCanon` default
