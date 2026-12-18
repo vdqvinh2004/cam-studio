@@ -267,6 +267,94 @@ private actor Flag {
     func set(_ value: Bool) { self.value = value }
 }
 
+private actor DeadlineGate {
+    private var entered = false
+    private var enteredWatcher: CheckedContinuation<Void, Never>?
+    private var released = false
+    private var releaseWatcher: CheckedContinuation<Void, Never>?
+
+    func enterAndWait() async {
+        if let watcher = enteredWatcher {
+            enteredWatcher = nil
+            watcher.resume()
+        } else {
+            entered = true
+        }
+        if !released {
+            await withCheckedContinuation { releaseWatcher = $0 }
+        }
+    }
+
+    func waitUntilEntered() async {
+        if entered { return }
+        await withCheckedContinuation { enteredWatcher = $0 }
+    }
+
+    func release() {
+        released = true
+        if let watcher = releaseWatcher {
+            releaseWatcher = nil
+            watcher.resume()
+        }
+    }
+}
+
+private final class SteppedDeadlineClock: @unchecked Sendable {
+    private let condition = NSCondition()
+    private let base = ContinuousClock.now
+    private var offset: Duration = .zero
+    private var polls = 0
+    private var permit = false
+
+    var now: ContinuousClock.Instant {
+        condition.lock()
+        defer { condition.unlock() }
+        return base.advanced(by: offset)
+    }
+
+    var elapsed: Duration {
+        condition.lock()
+        defer { condition.unlock() }
+        return offset
+    }
+
+    var deadlineClock: SceneDeadline.DeadlineClock {
+        SceneDeadline.DeadlineClock(now: { self.now }, pause: { self.pause() })
+    }
+
+    func advance(by duration: Duration) {
+        condition.lock()
+        offset += duration
+        condition.unlock()
+    }
+
+    func pause() {
+        condition.lock()
+        polls += 1
+        condition.broadcast()
+        while !permit { condition.wait() }
+        permit = false
+        condition.unlock()
+    }
+
+    func releaseOnePoll() {
+        condition.lock()
+        permit = true
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    func waitForPoll(atLeast count: Int, timeout: TimeInterval = 30) -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while polls < count {
+            if !condition.wait(until: deadline) { return polls >= count }
+        }
+        return true
+    }
+}
+
 @MainActor
 private final class MainThreadProbe {
     private var task: Task<Void, Never>?
@@ -304,8 +392,52 @@ struct SceneDeadlineBehaviourTests {
         #expect(SceneDeadline.Policy.allowances == .init(node: .seconds(1), frame: .seconds(2), shot: .seconds(90)))
     }
 
-    @Test("an engineered slow node stops at the node allowance and reports its node")
+    @Test("an engineered slow node stops at the node allowance in clock ticks")
     func slowNodeStopsAtAllowance() async throws {
+        let scene = try SceneV1.decode(DeadlineFixtures.slowNodeScene().data)
+        let clock = SteppedDeadlineClock()
+        let gate = DeadlineGate()
+        let completed = Flag()
+        let runner = Task {
+            do {
+                let result = try await SceneDeadline.runFrame(
+                    scene: scene, clock: clock.deadlineClock
+                ) { checkpoint in
+                    try checkpoint.beginNode("fast")
+                    try checkpoint.beginNode("slow")
+                    // Simulates one uninterruptible Core Graphics node; the caller must abandon it.
+                    await gate.enterAndWait()
+                    return "late"
+                }
+                await completed.set(true)
+                return result
+            } catch {
+                await completed.set(true)
+                throw error
+            }
+        }
+        defer { Task { await gate.release() } }
+        await gate.waitUntilEntered()
+        try #require(clock.waitForPoll(atLeast: 1))
+
+        clock.advance(by: .milliseconds(999))
+        clock.releaseOnePoll()
+        try #require(clock.waitForPoll(atLeast: 2))
+        #expect(clock.elapsed == .milliseconds(999))
+        #expect(await completed.value == false)
+
+        clock.advance(by: .milliseconds(1))
+        clock.releaseOnePoll()
+        await #expect(throws: SceneDeadline.Issue.deadlineExceeded(node: "slow")) {
+            _ = try await runner.value
+        }
+        #expect(clock.elapsed == .seconds(1))
+        #expect(await completed.value)
+        await gate.release()
+    }
+
+    @Test("real-time watchdog stops an engineered slow node (smoke)")
+    func slowNodeStopsAtAllowanceSmoke() async throws {
         let scene = try SceneV1.decode(DeadlineFixtures.slowNodeScene().data)
         let clock = ContinuousClock()
         let started = clock.now
@@ -313,14 +445,13 @@ struct SceneDeadlineBehaviourTests {
             _ = try await SceneDeadline.runFrame(scene: scene) { checkpoint in
                 try checkpoint.beginNode("fast")
                 try checkpoint.beginNode("slow")
-                // Simulates one uninterruptible Core Graphics node; the caller must abandon it.
-                blockThread(2.5)
+                blockThread(8)
                 return "late"
             }
         }
         let elapsed = started.duration(to: clock.now)
         #expect(elapsed >= .milliseconds(900))
-        #expect(elapsed < .seconds(2))
+        #expect(elapsed < .seconds(5))
     }
 
     @Test("costOverBudget refuses every legal worst scene before any node draws")

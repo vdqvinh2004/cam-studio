@@ -44,10 +44,18 @@ public enum SceneDeadline {
         public var isExpired: Bool { elapsed >= limit }
     }
 
+    struct DeadlineClock: Sendable {
+        let now: @Sendable () -> ContinuousClock.Instant
+        let pause: @Sendable () -> Void
+
+        static let live = DeadlineClock(now: { .now }, pause: { Thread.sleep(forTimeInterval: 0.005) })
+    }
+
     /// Checkpoint passed to the draw closure; the renderer calls `beginNode` before each node/effect.
     public final class Checkpoint: @unchecked Sendable {
         private let lock = NSLock()
         private let allowances: Allowances
+        private let clock: DeadlineClock
         private let frameStart: ContinuousClock.Instant
         private let shotStart: ContinuousClock.Instant
         private let shotLimit: Duration
@@ -56,8 +64,9 @@ public enum SceneDeadline {
         private var cancelled = false
 
         init(allowances: Allowances, frameStart: ContinuousClock.Instant,
-             shotStart: ContinuousClock.Instant, shotLimit: Duration) {
+             shotStart: ContinuousClock.Instant, shotLimit: Duration, clock: DeadlineClock) {
             self.allowances = allowances
+            self.clock = clock
             self.frameStart = frameStart
             self.shotStart = shotStart
             self.shotLimit = shotLimit
@@ -73,7 +82,7 @@ public enum SceneDeadline {
         }
 
         public func beginNode(_ id: String) throws {
-            let now = ContinuousClock.now
+            let now = clock.now()
             let (wasCancelled, previousNode, previousStart) = lock.withLock {
                 (cancelled, activeNode, activeNodeStart)
             }
@@ -126,15 +135,25 @@ public enum SceneDeadline {
         shot: ShotClock? = nil,
         draw: @escaping @Sendable (Checkpoint) async throws -> T
     ) async throws -> T {
+        try await runFrame(scene: scene, allowances: allowances, shot: shot, clock: .live, draw: draw)
+    }
+
+    static func runFrame<T: Sendable>(
+        scene: SceneV1,
+        allowances: Allowances = Policy.allowances,
+        shot: ShotClock? = nil,
+        clock: DeadlineClock,
+        draw: @escaping @Sendable (Checkpoint) async throws -> T
+    ) async throws -> T {
         guard !SceneCost.estimate(scene).isOverBudget else { throw Issue.costOverBudget }
-        let start = ContinuousClock.now
+        let start = clock.now()
         let shotStart = shot?.start ?? start
         let shotLimit = min(allowances.shot, shot?.limit ?? allowances.shot)
         if shotStart.duration(to: start) >= shotLimit {
             throw Issue.deadlineExceeded(node: "shot")
         }
         let checkpoint = Checkpoint(allowances: allowances, frameStart: start,
-                                    shotStart: shotStart, shotLimit: shotLimit)
+                                    shotStart: shotStart, shotLimit: shotLimit, clock: clock)
         let coordinator = ContinuationCoordinator<T>()
         let executor = DedicatedExecutor()
         let worker = Task(executorPreference: executor) {
@@ -147,7 +166,7 @@ public enum SceneDeadline {
         }
         let watchdog = Thread {
             while !coordinator.isResolved {
-                let now = ContinuousClock.now
+                let now = clock.now()
                 let snapshot = checkpoint.snapshot(at: now)
                 if let node = snapshot.activeNode, let elapsed = snapshot.nodeElapsed,
                    elapsed >= allowances.node {
@@ -168,7 +187,7 @@ public enum SceneDeadline {
                     coordinator.resolve(.failure(Issue.deadlineExceeded(node: snapshot.activeNode ?? "shot")))
                     return
                 }
-                pause()
+                clock.pause()
             }
         }
         watchdog.qualityOfService = .userInteractive
@@ -183,8 +202,6 @@ public enum SceneDeadline {
             coordinator.resolve(.failure(CancellationError()))
         }
     }
-
-    private static func pause() { Thread.sleep(forTimeInterval: 0.005) }
 
     private final class DedicatedExecutor: TaskExecutor, SerialExecutor, @unchecked Sendable {
         private let condition = NSCondition()
