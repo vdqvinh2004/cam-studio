@@ -195,11 +195,6 @@ private enum FailureStateFixture {
         }
     }
 
-    @Test(.disabled("T029 pending (also needs T017): scene renderer and shot dispatch are not implemented; a prior accepted scene picture cannot be kept yet"))
-    func failedSceneKeepsPriorAcceptedScenePicture() {
-        Issue.record("Enable when T029 renders and dispatches scene shots.")
-    }
-
     /// A scene reply that arrives after the document head changed is dropped from the real ReviewSession flow.
     @Test func lateSceneResultFromReviewSessionIsDropped() async throws {
         try await StyleRelease.$override.withValue([.review: true]) {

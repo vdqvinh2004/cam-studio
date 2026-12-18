@@ -152,32 +152,19 @@ extension SceneRenderer {
         }
         let raster = Raster(context: context, space: Calibration.space, width: CGFloat(w), height: CGFloat(h),
                             palette: scene.palette, input: slots, language: language, photos: [:],
-                            characters: [:],
-                            scene: SceneV1(style: scene.style, palette: scene.palette, background: scene.background,
-                                           lowres: scene.lowres, nodes: scene.nodes, effects: scene.effects),
-                            time: t)
+                            characters: [:], scene: scene, time: t, cache: RenderCache())
         try paintLock.withLock {
             try raster.gradient(in: raster.bounds, top: scene.background.top, bottom: scene.background.bottom)
         }
         result.base += Calibration.milliseconds(since: started)
-        for node in scene.nodes {
+        for (index, node) in scene.nodes.enumerated() {
             let start = Calibration.clock.now
-            context.saveGState()
-            defer { context.restoreGState() }
-            let camera = SceneMotion.camera(in: scene, at: t, depth: node.depth)
-            context.translateBy(x: (0.5 * (1 - camera.scale) + camera.x) * CGFloat(w),
-                                y: (0.5 * (1 - camera.scale) + camera.y) * CGFloat(h))
-            context.scaleBy(x: camera.scale, y: camera.scale)
-            let values = SceneMotion.values(for: node, at: t)
-            if case let .number(opacity)? = values["opacity"] { context.setAlpha(opacity) }
-            // The only animated property in the four references is opacity. Fail on other inputs.
-            guard values.keys.allSatisfy({ $0 == "opacity" }) else { throw Issue.motionUnavailable }
             switch node.kind {
             case .rect, .gradient, .ellipse, .poly, .path:
-                try paintLock.withLock { try raster.draw(node, at: node.id) }
+                try paintLock.withLock { try raster.draw(node, at: "nodes[\(index)]", index: index) }
                 result.shapes += Calibration.milliseconds(since: start)
             case .text, .pixelGrid, .particles:
-                try paintLock.withLock { try raster.draw(node, at: node.id) }
+                try paintLock.withLock { try raster.draw(node, at: "nodes[\(index)]", index: index) }
                 result.otherNodes += Calibration.milliseconds(since: start)
             case .image, .character:
                 throw Issue.unsupportedNode(node.kind)
@@ -196,7 +183,7 @@ extension SceneRenderer {
         result.base += Calibration.milliseconds(since: snapshot)
         for effect in scene.effects {
             let start = Calibration.clock.now
-            image = try paintLock.withLock { try SceneEffects.apply(effect, to: image, context: ci) }
+            image = try paintLock.withLock { try SceneEffects.apply([effect], to: image, context: ci) }
             // Include actual readback for CI effects, even if Core Image defers pixel production.
             switch effect.kind {
             case .bloom, .vignette, .posterize:
