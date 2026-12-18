@@ -2,14 +2,15 @@ import CoreGraphics
 import Foundation
 import StudioCore
 
+private let ink = "#2C2637"
+private let paper = "#FFF1D8"
+
 /// Original `host-v1` art. Work in a 240 × 320 design box, y down; left/right are the viewer's.
-/// Shoulders and hips root two-link chains (angles in degrees from down, positive toward +x).
-/// `facePart` fits face marks with the same chin-pinned transform as the head. `geometry` separates
-/// fixed identity from moving parts; `Geometry.draw` composites it into a y-down CGContext.
+/// Pose the shoulder → elbow → wrist and hip → knee → ankle chains with absolute degrees from down,
+/// positive toward +x. Draw face marks with `facePart` to share the head's chin-pinned transform.
+/// `geometry(pose:expression:)` uses approved names; `Geometry.draw` fits the art to a y-down CGContext.
 struct CharacterRig {
     private static let size = CGSize(width: 240, height: 320)
-    private static let ink = "#2C2637"
-    private static let paper = "#FFF1D8"
 
     struct Part: Equatable {
         let name: String
@@ -150,22 +151,23 @@ struct CharacterRig {
             }
         } else {
             shape { p in
-                p.move(85, 187); p.line(155, 187); p.line(156, 216)
-                p.quad(150, 226, 127, 222); p.quad(120, 215, 113, 222)
-                p.quad(90, 226, 84, 216); p.closeSubpath()
+                // Overlap the hip caps without drawing a second hem across the moving legs.
+                p.move(91, 187); p.line(149, 187); p.line(149, 208)
+                p.line(130, 212); p.quad(120, 207, 110, 212)
+                p.line(91, 208); p.closeSubpath()
             }
         }
-        var parts = [bodyPart("bottom.\(bottomStyle)", trousers, bottom, outlined: true)]
+        var parts = [bodyPart("bottom.\(bottomStyle)", trousers, bottom, outlined: bottomStyle == "skirt", stretch: false)]
         if bottomStyle == "skirt" {
             parts.append(bodyPart("bottom.pleat", blend(trousers, with: ink, by: 0.3), shape { p in
                 p.move(144, 205); p.line(157, 236); p.quad(151, 238, 142, 239); p.closeSubpath()
-            }))
+            }, stretch: false))
         }
         parts += [
             bodyPart("neck", skin, shape { p in
                 p.move(108, 117); p.line(132, 117); p.line(134, 146)
                 p.quad(120, 158, 106, 146); p.closeSubpath()
-            }, outlined: true),
+            }, outlined: true, stretch: false),
             bodyPart("top.\(topStyle)", top, shape { p in
                 p.move(106, 135); p.quad(120, 151, 134, 135); p.quad(156, 136, 164, 148)
                 p.quad(155, 174, 154, 204); p.quad(121, 211, 86, 204)
@@ -253,14 +255,15 @@ struct CharacterRig {
     }
 
     private func neutralFace() -> [Part] {
-        [
+        let eyeGlint = faceInk == ink ? paper : ink
+        return [
             facePart("face.brows", faceInk, stroke(2.2) { p in
                 p.move(92, 81); p.quad(98, 77, 104, 80); p.move(134, 80); p.quad(141, 76, 146, 81)
             }),
             facePart("face.eye.left", faceInk, oval(94, 85, 8, 13)),
             facePart("face.eye.right", faceInk, oval(136, 85, 8, 13)),
-            facePart("face.eye-glint.left", skin == faceInk ? ink : skin, oval(96, 87, 2.6, 3.2)),
-            facePart("face.eye-glint.right", skin == faceInk ? ink : skin, oval(138, 87, 2.6, 3.2)),
+            facePart("face.eye-glint.left", eyeGlint, oval(96, 87, 2.6, 3.2)),
+            facePart("face.eye-glint.right", eyeGlint, oval(138, 87, 2.6, 3.2)),
             facePart("face.nose", blend(skin, with: ink, by: 0.36), stroke(1.8) { p in
                 p.move(119, 93); p.quad(114, 101, 121, 101)
             }),
@@ -314,15 +317,15 @@ struct CharacterRig {
 
     /// Art is authored against the default head, then uniformly scaled about the chin (120, 130).
     func facePart(_ name: String, _ fill: String, _ path: CGPath, outlined: Bool = false) -> Part {
-        var transform = CGAffineTransform(a: headScale, b: 0, c: 0, d: headScale,
+        let transform = CGAffineTransform(a: headScale, b: 0, c: 0, d: headScale,
                                           tx: 120 * (1 - headScale), ty: 130 * (1 - headScale) + rise)
         return Part(name: name, fill: fill, path: shape { $0.addPath(path, transform: transform) }, outlined: outlined)
     }
 
-    private func bodyPart(_ name: String, _ fill: String, _ path: CGPath, outlined: Bool = false) -> Part {
+    private func bodyPart(_ name: String, _ fill: String, _ path: CGPath, outlined: Bool = false,
+                          stretch: Bool = true) -> Part {
         // Widen about the sternum, the same axis used for the shoulder pivots.
-        let scale = name.hasPrefix("top.") || name.hasPrefix("tee.") || name.hasPrefix("jacket.") || name.hasPrefix("apron.")
-            ? shoulderWidth : 1
+        let scale = stretch ? shoulderWidth : 1
         let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: 1, tx: 120 * (1 - scale), ty: rise)
         return Part(name: name, fill: fill, path: shape { $0.addPath(path, transform: transform) }, outlined: outlined)
     }
