@@ -14,18 +14,18 @@ struct ProjectPackage: Sendable {
         return Self(graph: graph, media: [:], canon: graph.canonRevisionIDs.map { CanonRevision(id: $0, facts: []) })
     }
 
-    func validate(extending previous: Self? = nil) throws {
-        try Task.checkCancellation()
-        try graph.validate(extending: previous?.graph)
-        try Task.checkCancellation()
-        try graph.validateCanon(canon, extending: previous?.canon ?? [])
+    func validate(extending previous: Self? = nil, checkingCancellation: Bool = false) throws {
+        if checkingCancellation { try Task.checkCancellation() }
+        try graph.validate(extending: previous?.graph, checkingCancellation: checkingCancellation)
+        if checkingCancellation { try Task.checkCancellation() }
+        try graph.validateCanon(canon, extending: previous?.canon ?? [], checkingCancellation: checkingCancellation)
         guard episodes.count == graph.episodes.count else { throw ProjectPackageIO.Issue.invalidLayout }
         if let previous, !previous.episodes.allSatisfy({ episodes[$0.key] == $0.value }) {
             throw ProjectValidationError.acceptedHistoryChanged
         }
         let canonByID = Dictionary(uniqueKeysWithValues: canon.map { ($0.id, $0) })
         for record in graph.episodes {
-            try Task.checkCancellation()
+            if checkingCancellation { try Task.checkCancellation() }
             guard let episode = episodes[record.reference],
                   episode.record(revisionID: record.reference.revisionID) == record,
                   let canon = canonByID[episode.canonRevisionID] else { throw ProjectPackageIO.Issue.invalidLayout }
@@ -282,7 +282,7 @@ enum ProjectPackageIO {
         let target = destination.standardizedFileURL
         let base = original?.standardizedFileURL
         let manager = FileManager.default
-        try package.validate()
+        try package.validate(checkingCancellation: true)
         let next = try package.selecting(head: package.graph.project.headRevisionID, token: publicationToken)
         // A killed writer can leave this private sibling. Only a live writer's rename publishes it.
         let parent = target.deletingLastPathComponent().resolvingSymlinksInPath()
@@ -305,7 +305,7 @@ enum ProjectPackageIO {
         if let token, let base {
             guard try manifestCoordinated(at: base).saveToken == token else { throw Issue.saveConflict }
             guard let previous else { throw Issue.saveConflict }
-            try next.validate(extending: previous)
+            try next.validate(extending: previous, checkingCancellation: true)
         } else if token != nil {
             throw Issue.saveConflict
         }
@@ -423,11 +423,12 @@ enum ProjectPackageIO {
         var budget = Budget()
         var directoryCount = 0
         func visit(_ fd: Int32, parts: [String]) throws {
-            try Task.checkCancellation()
+            // Cancellation checkpoints belong to the save staging flush, not ordinary package reads.
+            if sync != nil { try Task.checkCancellation() }
             directoryCount += 1
             guard directoryCount <= fileLimit + 5 else { throw Issue.boundsExceeded }
             try entries(in: fd) { name in
-                try Task.checkCancellation()
+                if sync != nil { try Task.checkCancellation() }
                 let components = parts + [name]
                 let path = components.joined(separator: "/")
                 var info = stat()

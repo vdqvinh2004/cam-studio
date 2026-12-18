@@ -130,6 +130,8 @@ import os
                 throw ProjectPackageIO.Issue.unsupportedVersion
             } catch let issue as ProjectPackageIO.Issue {
                 throw issue
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 throw ProjectPackageIO.Issue.invalidLayout
             }

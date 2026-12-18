@@ -417,6 +417,24 @@ import Testing
         #expect(try manager.contentsOfDirectory(atPath: directory.path) == [url.lastPathComponent])
     }
 
+    @Test func cancelledReadOfHealthyPackageDoesNotReportDamage() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let manager = FileManager.default
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: directory) }
+        let url = directory.appending(path: "Review.camstudio")
+        let saved = try saveAndReopen(.empty(), to: url)
+        let progress = ProgressManager(totalCount: 1)
+        let reader = StudioDocument.Reader()
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await reader.read(from: url, progress: progress.subprogress(assigningCount: 1))
+        }
+        let snapshot = try await task.value
+        #expect(snapshot.package.graph.project == saved.graph.project)
+        #expect(snapshot.openedToken == saved.graph.project.saveToken)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CAMSTUDIO_MEASURE_PACKAGE_SAVE"] == "1"))
     func measurePackageResave() throws {
         try withPackageDirectory { directory in

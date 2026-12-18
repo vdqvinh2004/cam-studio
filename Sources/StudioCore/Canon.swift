@@ -215,11 +215,12 @@ public struct CanonRevision: Codable, Equatable, Sendable {
 
 public extension PackageGraph {
     /// Validate typed canon files separately from the graph projection. Compare all old files on save, including undo.
-    func validateCanon(_ snapshots: [CanonRevision], extending previous: [CanonRevision] = []) throws {
+    func validateCanon(_ snapshots: [CanonRevision], extending previous: [CanonRevision] = [],
+                       checkingCancellation: Bool = false) throws {
         var byID: [UUID: CanonRevision] = [:]
         let assets = try canonAssetIndex(assets)
         for snapshot in snapshots {
-            try Task.checkCancellation()
+            if checkingCancellation { try Task.checkCancellation() }
             guard byID.updateValue(snapshot, forKey: snapshot.id) == nil else { throw ProjectValidationError.duplicateCanon }
             _ = try snapshot.approved(assets: assets)
         }
