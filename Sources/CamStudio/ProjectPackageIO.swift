@@ -45,7 +45,7 @@ struct ProjectPackage: Sendable {
 
 enum ProjectPackageIO {
     enum Issue: LocalizedError, Equatable {
-        case invalidLayout, boundsExceeded, unsafeFile, saveConflict, unsupportedVersion, saveFailed
+        case invalidLayout, boundsExceeded, unsafeFile, saveConflict, unsupportedVersion, saveFailed, saveDurabilityUnconfirmed
 
         var errorDescription: String? {
             switch self {
@@ -54,9 +54,13 @@ enum ProjectPackageIO {
             case .saveConflict: studioText("This project changed on disk. Reopen it before saving again.")
             case .unsupportedVersion: studioText("This package was created by a newer version of CamStudio. Update CamStudio to open it.")
             case .saveFailed: studioText("CamStudio couldn’t save this project. The original hasn’t been replaced.")
+            case .saveDurabilityUnconfirmed:
+                studioText("CamStudio couldn’t confirm the save reached disk. Reopen the project before saving again.")
             }
         }
     }
+
+    typealias Sync = (Int32, Int32) throws -> Void
 
     private static let jsonLimit = 4 * 1024 * 1024
     private static let mediaLimit = 256 * 1024 * 1024
@@ -100,14 +104,15 @@ enum ProjectPackageIO {
     @discardableResult
     static func save(_ package: ProjectPackage, to url: URL, expecting token: UUID?,
                      beforePublish: () throws -> Void = {},
-                     onAssetWrite: ((String) throws -> Void)? = nil) throws -> ProjectPackage {
+                     onAssetWrite: ((String) throws -> Void)? = nil,
+                     sync: @escaping Sync = syncDescriptor) throws -> ProjectPackage {
         let coordinator = NSFileCoordinator()
         var coordinationError: NSError?
         var result: Result<ProjectPackage, any Error>?
         coordinator.coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { url in
             result = Result {
                 try saveCoordinated(package, to: url, original: url, expecting: token, publicationToken: UUID(),
-                                    beforePublish: beforePublish, onAssetWrite: onAssetWrite)
+                                    beforePublish: beforePublish, onAssetWrite: onAssetWrite, sync: sync)
             }
         }
         if let coordinationError { throw coordinationError }
@@ -187,21 +192,25 @@ enum ProjectPackageIO {
 
     static func saveCoordinated(_ package: ProjectPackage, to destination: URL, original: URL?, expecting token: UUID?,
                                 publicationToken: UUID, beforePublish: () throws -> Void = {},
-                                onAssetWrite: ((String) throws -> Void)? = nil) throws -> ProjectPackage {
+                                onAssetWrite: ((String) throws -> Void)? = nil,
+                                sync: @escaping Sync = syncDescriptor) throws -> ProjectPackage {
         let target = destination.standardizedFileURL
         let base = original?.standardizedFileURL
         let manager = FileManager.default
         try package.validate()
         let next = try package.selecting(head: package.graph.project.headRevisionID, token: publicationToken)
         // A killed writer can leave this private sibling. Only a live writer's rename publishes it.
-        let staging = target.deletingLastPathComponent().appending(path: ".camstudio-\(UUID().uuidString).tmp")
+        let parent = target.deletingLastPathComponent().resolvingSymlinksInPath()
+        let staging = parent.appending(path: ".camstudio-\(UUID().uuidString).tmp")
         try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? manager.removeItem(at: staging) }
+        var discardStaging = true
+        defer { if discardStaging { try? manager.removeItem(at: staging) } }
         var previous: ProjectPackage?
         if token != nil, let base, try entryExists(at: base) {
             previous = try readCoordinated(from: base, includingMedia: false)
         }
         try write(next, to: staging, base: base, previous: previous, onAssetWrite: onAssetWrite)
+        try withDirectory(path: staging.path) { _ = try scan($0, sync: sync) }
         try beforePublish()
 
         // Compare after staging, under SwiftUI's (or the standalone caller's) write coordination.
@@ -221,7 +230,18 @@ enum ProjectPackageIO {
             }
         }
         let flags = targetExists ? UInt32(RENAME_SWAP) : UInt32(RENAME_EXCL)
-        guard renamex_np(staging.path, target.path, flags) == 0 else { throw posixError() }
+        try withDirectory(path: parent.path) { fd in
+            guard renameatx_np(fd, staging.lastPathComponent, fd, target.lastPathComponent, flags) == 0 else {
+                throw posixError()
+            }
+            do {
+                try sync(fd, F_FULLFSYNC)
+            } catch {
+                // The new name is already visible. Keep any swapped-out package rather than claiming rollback.
+                discardStaging = false
+                throw Issue.saveDurabilityUnconfirmed
+            }
+        }
         return next
     }
 
@@ -304,7 +324,7 @@ enum ProjectPackageIO {
         }
     }
 
-    private static func scan(_ root: Int32) throws -> [String: Int] {
+    private static func scan(_ root: Int32, sync: Sync? = nil) throws -> [String: Int] {
         var files: [String: Int] = [:]
         var budget = Budget()
         var directoryCount = 0
@@ -326,9 +346,14 @@ enum ProjectPackageIO {
                     guard let size = Int(exactly: info.st_size) else { throw Issue.boundsExceeded }
                     try budget.add(size: size, path: path)
                     files[path] = size
+                    if let sync {
+                        try withRegularFile(at: name, in: fd, size: size) { try sync($0, F_FULLFSYNC) }
+                    }
                 default: throw Issue.unsafeFile
                 }
             }
+            // Directory entries must reach disk after their files and subdirectories.
+            try sync?(fd, F_FULLFSYNC)
         }
         try visit(root, parts: [])
         return files
@@ -434,6 +459,12 @@ enum ProjectPackageIO {
         if lstat(url.path, &info) == 0 { return true }
         if errno == ENOENT { return false }
         throw posixError()
+    }
+
+    private static func syncDescriptor(_ fd: Int32, _ command: Int32) throws {
+        while fcntl(fd, command) != 0 {
+            if errno != EINTR { throw posixError() }
+        }
     }
 
     private static func posixError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }

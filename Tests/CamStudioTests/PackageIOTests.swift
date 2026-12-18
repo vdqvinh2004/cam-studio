@@ -259,6 +259,82 @@ import Testing
         }
     }
 
+    @Test(arguments: [false, true])
+    func flushesEveryStagedEntryBeforeRenameAndParentAfter(replacing: Bool) throws {
+        try withPackageDirectory { directory in
+            let parent = directory.resolvingSymlinksInPath()
+            let url = parent.appending(path: "Photo.camstudio")
+            let fixture = try packageWithPhoto()
+            let original = replacing ? try saveAndReopen(fixture, to: url) : nil
+            let originalToken = original?.graph.project.saveToken
+            let parentInode = try inode(at: parent.path)
+            var flushed: [ino_t] = []
+            var stagedCount = 0
+            var publishedToken: UUID?
+            let saved = try ProjectPackageIO.save(original ?? fixture, to: url, expecting: originalToken,
+                beforePublish: {
+                    let siblings = try FileManager.default.contentsOfDirectory(atPath: parent.path)
+                    let stage = try #require(siblings.first { $0.hasSuffix(".tmp") })
+                    let root = parent.appending(path: stage).path
+                    let contents = try #require(FileManager.default.enumerator(atPath: root))
+                    let paths = [root] + contents.compactMap { ($0 as? String).map { root + "/" + $0 } }
+                    let byInode = try Dictionary(uniqueKeysWithValues: paths.map { (try inode(at: $0), $0) })
+                    stagedCount = paths.count
+                    #expect(Set(flushed) == Set(byInode.keys))
+                    #expect(flushed.count == stagedCount)
+                    var seen: [String] = []
+                    for item in flushed {
+                        let path = try #require(byInode[item])
+                        #expect(!seen.contains { path.hasPrefix($0 + "/") })
+                        seen.append(path)
+                    }
+                }, sync: { fd, command in
+                    #expect(command == F_FULLFSYNC)
+                    let item = try inode(of: fd)
+                    if item == parentInode {
+                        #expect(flushed.count == stagedCount)
+                        publishedToken = try ProjectPackageIO.manifestCoordinated(at: url).saveToken
+                        #expect(publishedToken != originalToken)
+                    } else {
+                        #expect((try? ProjectPackageIO.manifestCoordinated(at: url).saveToken) == originalToken)
+                    }
+                    flushed.append(item)
+                })
+            #expect(flushed.last == parentInode)
+            #expect(flushed.count == stagedCount + 1)
+            #expect(publishedToken == saved.graph.project.saveToken)
+            try expectReopened(saved, at: url)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func distinguishesSyncFailureBeforeAndAfterRename(failAfterRename: Bool) throws {
+        try withPackageDirectory { directory in
+            let parent = directory.resolvingSymlinksInPath()
+            let url = parent.appending(path: "Photo.camstudio")
+            let original = try saveAndReopen(packageWithPhoto(), to: url)
+            let next = try appendingRevision(to: original)
+            let parentInode = try inode(at: parent.path)
+            let sync: ProjectPackageIO.Sync = { fd, _ in
+                if (try inode(of: fd) == parentInode) == failAfterRename { throw POSIXError(.EIO) }
+            }
+            func save() throws {
+                try ProjectPackageIO.save(next, to: url, expecting: original.graph.project.saveToken, sync: sync)
+            }
+            let siblings: () throws -> [String] = { try FileManager.default.contentsOfDirectory(atPath: parent.path) }
+            if failAfterRename {
+                #expect(throws: ProjectPackageIO.Issue.saveDurabilityUnconfirmed, performing: save)
+                #expect(try ProjectPackageIO.read(from: url).graph.project.headRevisionID == next.graph.project.headRevisionID)
+                let backup = try #require(try siblings().first { $0.hasSuffix(".tmp") })
+                try expectReopened(original, at: parent.appending(path: backup))
+            } else {
+                #expect(throws: POSIXError(.EIO), performing: save)
+                try expectReopened(original, at: url)
+                #expect(try siblings() == [url.lastPathComponent])
+            }
+        }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CAMSTUDIO_MEASURE_PACKAGE_SAVE"] == "1"))
     func measurePackageResave() throws {
         try withPackageDirectory { directory in
@@ -421,6 +497,18 @@ import Testing
         #expect(redone.package.graph.project.headRevisionID == candidate.graph.project.headRevisionID)
         #expect(redone.package.graph.project.saveToken != undone.package.graph.project.saveToken)
     }
+}
+
+private func inode(at path: String) throws -> ino_t {
+    var info = stat()
+    try #require(lstat(path, &info) == 0)
+    return info.st_ino
+}
+
+private func inode(of fd: Int32) throws -> ino_t {
+    var info = stat()
+    try #require(fstat(fd, &info) == 0)
+    return info.st_ino
 }
 
 private func killWriterProcess() throws -> Never {
