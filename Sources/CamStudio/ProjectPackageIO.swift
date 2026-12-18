@@ -167,12 +167,9 @@ enum ProjectPackageIO {
             try ProjectPackage(graph: graph, media: [:], episodes: episodes, canon: canon).validate()
             guard includingMedia else {
                 var expected = consumed
-                for asset in assets {
-                    let path = try asset.relativePath()
-                    guard let size = files[path], size > 0 else { throw Issue.invalidLayout }
-                    expected.insert(path)
-                }
-                guard expected.count == files.count else { throw Issue.invalidLayout }
+                // The snapshot can restore missing or damaged media, but not unrecognized package entries.
+                for asset in assets { expected.insert(try asset.relativePath()) }
+                guard files.keys.allSatisfy(expected.contains) else { throw Issue.invalidLayout }
                 return ProjectPackage(graph: graph, media: [:], episodes: episodes, canon: canon)
             }
             var media: [String: Data] = [:]
@@ -196,6 +193,7 @@ enum ProjectPackageIO {
         let manager = FileManager.default
         try package.validate()
         let next = try package.selecting(head: package.graph.project.headRevisionID, token: publicationToken)
+        // A killed writer can leave this private sibling. Only a live writer's rename publishes it.
         let staging = target.deletingLastPathComponent().appending(path: ".camstudio-\(UUID().uuidString).tmp")
         try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: staging) }
@@ -262,26 +260,30 @@ enum ProjectPackageIO {
             guard bytes.count <= mediaLimit else { throw Issue.boundsExceeded }
             let path = try asset.relativePath()
             try budget.add(size: bytes.count, path: path)
+            try validateMedia(asset, bytes: bytes)
+            let destination = root.appending(path: path)
             if let base, previousAssets[asset.digest] == asset {
-                try cloneReusedAsset(at: base.appending(path: path), to: root.appending(path: path))
-            } else {
-                try validateMedia(asset, bytes: bytes)
-                try writeBytes(bytes, to: root.appending(path: path))
-                try onAssetWrite?(path)
+                try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if (try? cloneMatchesSnapshot(path, from: base, into: root, bytes: bytes)) == true { continue }
+                if try entryExists(at: destination) { try manager.removeItem(at: destination) }
             }
+            try writeBytes(bytes, to: destination)
+            try onAssetWrite?(path)
         }
     }
 
-    private static func cloneReusedAsset(at source: URL, to destination: URL) throws {
-        let manager = FileManager.default
-        try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if clonefile(source.path, destination.path, 0) == 0 { return }
-        let cloneErrno = errno
-        guard cloneErrno == EXDEV || cloneErrno == ENOTSUP else {
-            throw POSIXError(POSIXErrorCode(rawValue: cloneErrno) ?? .EIO)
+    private static func cloneMatchesSnapshot(_ path: String, from base: URL, into staging: URL,
+                                             bytes: Data) throws -> Bool {
+        try withDirectory(path: base.path) { source in
+            try withDirectory(path: staging.path) { destination in
+                let cloned = try withRegularFile(at: path, in: source, size: bytes.count) { fd in
+                    fclonefileat(fd, destination, path, UInt32(CLONE_NOFOLLOW_ANY | CLONE_NOOWNERCOPY)) == 0
+                }
+                // Compare the private staged inode, not the mutable original, with the SHA-256-verified snapshot.
+                guard cloned else { return false }
+                return try contents(at: path, in: destination, sizes: [path: bytes.count]) == bytes
+            }
         }
-        if copyfile(source.path, destination.path, nil, copyfile_flags_t(COPYFILE_DATA)) == 0 { return }
-        throw posixError()
     }
 
     private static func validateMedia(_ asset: Asset, bytes: Data) throws {
@@ -370,21 +372,28 @@ enum ProjectPackageIO {
 
     private static func contents(at path: String, in root: Int32, sizes: [String: Int]) throws -> Data {
         guard let size = sizes[path] else { throw Issue.invalidLayout }
+        return try withRegularFile(at: path, in: root, size: size) { fd in
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+            let data = try handle.read(upToCount: size + 1) ?? Data()
+            guard data.count == size else { throw Issue.unsafeFile }
+            return data
+        }
+    }
+
+    private static func withRegularFile<T>(at path: String, in root: Int32, size: Int,
+                                           _ body: (Int32) throws -> T) throws -> T {
         let parts = path.split(separator: "/").map(String.init)
-        func openLeaf(_ parent: Int32, _ i: Int) throws -> Data {
+        func openLeaf(_ parent: Int32, _ i: Int) throws -> T {
             if i < parts.count - 1 {
                 return try withDirectory(path: parts[i], parent: parent) { try openLeaf($0, i + 1) }
             }
             let fd = openat(parent, parts[i], O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
             guard fd >= 0 else { throw posixError() }
-            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            defer { try? handle.close() }
+            defer { close(fd) }
             var info = stat()
             guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
                   info.st_size == size else { throw Issue.unsafeFile }
-            let data = try handle.read(upToCount: size + 1) ?? Data()
-            guard data.count == size else { throw Issue.unsafeFile }
-            return data
+            return try body(fd)
         }
         return try openLeaf(root, 0)
     }
