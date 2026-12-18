@@ -60,6 +60,14 @@ GPU use, EBU R128 pass time and AVAssetWriter throughput. For these the audit ha
   Compositing 60,000 overlapping translucent squares in one pass can round differently, so this needs SSIM 1.0
   on the 150 frames or it must not ship.
 
+
+- After (items 1+6+7 together on main f389685; T083 scripts `frame-draw.sh` and `shot-export.sh review en`, host load 28-55 so single runs are noisy; medians EN ms/frame before -> after):
+  pixel 38.1 -> 32.5, flat 141.2 -> 135.2, motion 146.7 -> 90.3, review 298.3 -> 90.0, review VI 231.4 -> 49.7.
+  One after-run review worst sample was a 595 s host stall, not a render measurement; medians are the usable signal.
+  Byte guard: 150 frames x four reference styles plus 150 grain-only frames, SHA-256 of all pixel bytes, 750/750 lines
+  identical before -> after; `SceneRenderByteStabilityTests` pins the four scene hashes and the grain hash at the rebased base,
+  and the R-06 repeat/GPU-vs-software tests pass. The color hoist kept the same draw call order, so no rounding changed.
+
 ### 2. A global `paintLock` serializes all drawing
 - Baseline: 150 frames on all cores give only 1.0-1.6x speedup (motion 0.94x). CPU/wall is about 0.56-0.94, so
   cores sit idle.
@@ -120,6 +128,13 @@ GPU use, EBU R128 pass time and AVAssetWriter throughput. For these the audit ha
 - Proof test: same output hashes; `/usr/bin/time -l` peak footprint of a scene export before and after, and a
   10-minute repeat-export session for drift.
 
+
+- After (same items 1+6+7 run): 5 s review shot (150 frames, EN) peak RSS 1,167,130,624 bytes (1113 MiB) before ->
+  399,130,624 bytes (381 MiB) after; export wall time 29.28 s -> 23.78 s (host load 32-33). Movie size stayed 1,428,071
+  bytes and `PortraitMovie.check` passes; frames are byte-identical to before (750/750 hashes in item 1).
+  Per-frame render runs inside `autoreleasepool` in `FrameSource.frame`, and the write loop's synchronous progress/stat and
+  PCM-buffer steps are pooled too (`await` cannot sit inside an autoreleasepool).
+
 ### 7. Encode loop polls with a 2 ms sleep (unmeasured)
 - Hot spot: `PortraitMovie.swift:206` (`Task.sleep(.milliseconds(2))` when no input is ready), plus a
   `resourceValues(.fileSizeKey)` stat every second (fine).
@@ -127,6 +142,13 @@ GPU use, EBU R128 pass time and AVAssetWriter throughput. For these the audit ha
   tags) and the pixel-buffer pool (`PortraitMovie.swift:~150-170`, shared pool, threshold 16) are fine; keep them.
 - Gain: small; the renderer, not the writer, is the bottleneck while it runs at 5-9 fps. Quality risk: none.
 - Proof test: identical MP4 stream hashes; cancel and 180 s deadline tests still pass.
+
+
+- After (same items 1+6+7 run): the 2 ms sleep poll is gone; `PortraitMovie.write` awaits the receiver's `append(_:with:)`
+  and `append(_:)` readiness instead. Export wall time 29.28 s -> 23.78 s under host load 32-33 (render-bound). A 180 s
+  watchdog cancels the writer so a stalled append still fails at the deadline; cancellation and export tests pass.
+  Movie size 1,428,071 bytes before and after; decoded frame hashes are equal via the 150-frame pixel guard. The MP4
+  container digest differs (writer metadata), so stream equality was checked on decoded/rendered pixel bytes, not file bytes.
 
 ### 8. Test suite: 323 s, why
 - Causes: (a) every CamStudioTests export test renders both editions (up to 900 frames each) with the slow
