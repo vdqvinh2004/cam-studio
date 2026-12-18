@@ -1,0 +1,6 @@
+# Review 7a package ingress
+
+- Task `task_6012f3a0567d`, dispatch `ctx_69b9c96f5ec8`; review-7a findings 2 and 3, FR-019 and constitution IV/V. Base report `21ea21e`. Only this lane edits `Scene.swift`, `CutPlan.swift`, package codec call sites, and regression tests; other workers own the remaining findings.
+- Preserve opaque report bytes rather than block saving: accepted history is immutable, so repairing a newer head cannot remove a historical unreadable report. Keep original JSON layout and golden hashes. Preflight should follow actual shot/visual/layer structure and record shot report ranges.
+- Red test checkpoint: `swift test --filter 'unreadableReportOpensAndResavesExactBytes|changingOnlyWideIntegerInUnreadableReportRejectsSave|scenePackageRoundTripsOfflineAfterMove'` confirmed false unsupported-version refusal, changed wide numbers, accepted history mutation, and preflight number overflow. The real future scene still correctly refuses. See `/tmp/cs-r7a-ingress-red.log`.
+- Next: add structural scanner states and record raw report ranges, then use those ranges in package-only decode and re-encode. Run Green, then foreground build/full tests. No commands running. Zero live provider calls.
