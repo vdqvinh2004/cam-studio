@@ -1,75 +1,63 @@
-# Claude scene qualification attempt (owner-approved, T084 follow-up)
+# Claude scene qualification result (owner-approved, T084 follow-up)
 
-**Status: blocked by missing Settings UI; zero live calls made; no qualification record stored.**
-No defect was fixed in this run.
+**Status: PASSED — Ready. One live Claude scene qualification call made; no retry; Codex untouched.**
+Record stored at `~/Library/Application Support/CamStudio/ProviderQualification/claude-scene-2.1.351.json`.
 
-## Staged shipping build
+## Build and launch
 
-- Current main at start of step 2 had advanced from `5256ab8` to `d197573`
-  (`perf(media): prepare scene shots once and reuse static export frames`); the clean shipping app was rebuilt
-  and staged at `.build/app/CamStudio.app` with bundle id `com.camstudio.CamStudio` using
-  `sh scripts/build-app.sh`. All temporary T084 QA host source changes were reverted before this build; the
-  only build-script workaround was a temporary absolute `actool` icon path (restored immediately after build).
-- Original owner app defaults were restored from backup before launch. Session `live-claude-qual` launched the
-  staged app hidden with a fresh copy of the fixture at `/tmp/camstudio-t084/live/T084Fixture.camstudio`
-  (pid 13909, document window 14830, Settings window 14839) to reach the menu bar and `Settings`.
-- Opened Settings via `cua-driver` hotkey `cmd+,` (CamStudio > Settings…) and clicked the `Providers` toolbar
-  button. Window title readback: `Providers`.
+- Clean main `c23aa50` (`fix(app,providers): add scene capability rows and qualification`, includes
+  `d297794`/`8a26cb3` fixed scene qualification and D2 rows), built and staged with
+  `sh scripts/build-app.sh` at `.build/app/CamStudio.app` (bundle id `com.camstudio.CamStudio`, version
+  `0.1.0`, SDK `27.2`).
+- Registered the staged bundle once with `lsregister -f`; launched through `cua-driver call launch_app`
+  with `creates_new_application_instance: true`, session `live-claude-qual2`, pid `94913`, fixture
+  `file:///tmp/camstudio-t084/live/T084Fixture.camstudio` (document window `15015`).
+- Opened Settings via `cua-driver` hotkey `cmd+,` (CamStudio > Settings…), window `15024` title
+  `Providers`. Quit only pid `94913` with `cua-driver` `cmd+q` after capturing evidence; verified the
+  process exited. No `open`, `osascript`, `cliclick` or `screencapture` was used.
 
-## What was observed and done
+## Pre-call confirmation in Settings > Providers > Claude Code — Scene
 
-1. **Providers list (actual AX rows):**
-   - `Claude Code — Text planning` — Ready, installed version label `2.1.351`
-   - `Codex — Text planning` — Ready, installed version label `0.178.0`
-   - `Codex — Illustrative stills` — Ready, installed version label `0.178.0`
-   - `OpenCode — Text planning` — Not qualified, sign-in needed
-   - **No `Claude Code — Scene` row exists.** There is therefore no scene-route “Allow requests on this route”
-     toggle, no scene billing row, and no `Check this version…` / `Run One Check` / Qualify control for the
-     scene capability. The only qualification button visible for any row was absent because the scene route
-     is never listed; source confirms `ProviderDetection.discover` emits only `.text` and `.still` routes and
-     `StudioProviderSettings.canQualify` accepts only `.text`.
-2. **Read Claude terms:** clicked `Claude Code terms` in `Settings > Providers` (`https://www.anthropic.com/legal/consumer-terms`);
-   Brave opened the Anthropic `Consumer Terms of Service` page. Also reviewed the terms content: account and
-   login responsibility, permissible use/AUP, responsibility for Inputs/Actions, output accuracy limits,
-   subscription billing/renewal/cancellation, third-party service terms, and warranty/liability limits. No
-   project data was sent while reading terms.
-3. **Billing attestation:** clicked the Claude-row checkbox `My plan cannot spend paid credits or incur extra
-   usage charges.` in `Settings > Providers`; AX readback changed to value `1` (checked); `defaults read
-   com.camstudio.CamStudio` after the run shows `studio.providerBillingAttested.claude = 1`. This is the
-   vendor-level attestation exposed on the Claude text-planning row; there is no separate Claude scene row.
-4. **Did not enable a substitute route:** the Claude text-planning route “Allow requests on this route”
-   checkbox was not toggled (`studio.enabledProviderRoutes` remains absent) because the task asked for the
-   Claude **scene** route and enabling text planning would be a different capability. Codex was not enabled or qualified; no Codex call was made.
-5. **Qualify for scene capability:** not run — the staged shipping UI has no Claude scene row and no scene
-   qualification action. No `claude-scene-*.json` record was created. The intended exactly-one live call was
-   **not spent** (0 live calls), and `~/Library/Application Support/CamStudio` does not exist after the run
-   (checked with `ls` and `find`), so no qualification record is stored there.
+- **Terms read:** `studio.providerTermsRead = 1`; no first-run terms notice blocked the controls and all
+  route controls were enabled (Claude terms link present on the Claude Code — Scene row).
+- **Claude Code — Scene row present:** `Claude Code — Scene`, `Installed version label: 2.1.351`,
+  initial status `Detected — not ready` with `This route has no passing local safety qualification.`
+- **Route enabled:** enabled only the Claude Code — Scene `Allow requests on this route` checkbox (AX
+  value changed `0` → `1`); `defaults read com.camstudio.CamStudio studio.enabledProviderRoutes` became
+  `("claude.scene")`. Claude text planning remained `0` and all Codex/OpenCode route toggles remained
+  `0`; no Codex row or control was touched.
+- **Billing attestation set:** Claude Code — Scene row billing checkbox
+  `My plan cannot spend paid credits or incur extra usage charges.` read `1`; defaults
+  `studio.providerBillingAttested.claude = 1`. The confirmation sheet's local billing checkbox was
+  checked (`0` → `1`) to enable its Run One Check button; no other checkbox was changed.
 
-## Defect (not fixed)
+## Qualification action and result
 
-### D2 (blocker) — Shipping `Settings > Providers` does not expose the Claude scene route, so the owner-approved scene qualification cannot be started
+- Pressed `Check this version…` once on the Claude Code — Scene row to open the confirmation sheet.
+  The sheet identified `Claude Code 2.1.351`, executable
+  `/Users/vinhvu/.local/share/claude/versions/bundles/2.1.351@f4f43b9b4fde.e247a7ea/claude.app/Contents/MacOS/claude`;
+  SHA-256 `d316f1795018b33bfe2eac19fc06fce658b99e8ac23a5615faae97c934c6d6a4`; and displayed the fixed
+  scene probe prompt beginning `Return exactly this JSON object and nothing else: {"version":1,"style":"flat",...}`
+  (the scene qualification schema, not the text probe). Prepared without a live call.
+- Pressed `Run One Check` **exactly once** (ax press at click return timestamp 2026-12-19 01:34:56;
+  live call completed by 01:35:14). No retry, no cancellation, no second Qualify, and no Codex call.
+- Settings closed the sheet and refreshed the Claude Code — Scene row to **Ready**, with
+  `This version passed the local check.` and `Requests still require separate confirmation.`
+- **Record exists:** `~/Library/Application Support/CamStudio/ProviderQualification/claude-scene-2.1.351.json`
+  (`-rw-------`, 243 bytes), contents:
+  `{"version":"2.1.351","policyRevision":1,"vendor":"claude","capability":"scene","binarySHA256":"d316f1795018b33bfe2eac19fc06fce658b99e8ac23a5615faae97c934c6d6a4","schemaSHA256":"7e92a174007bbe415a3aa2c27f9e40da16cdc77063a7dc578378a7bee4083462"}`.
+  Storage directories `ProviderAdmission` and `ProviderQualification` were created under
+  `~/Library/Application Support/CamStudio` (0700).
 
-- **Where:** `Sources/CamStudio/StudioProviderSettings.swift` (`canQualify` restricts to `.text`);
-  `Sources/StudioProviders/ProviderDetection.swift` (`discover` creates only `.text` and `.still` routes);
-  `Sources/CamStudio/ProviderRoutesPane.swift` (renders discovered rows and qualification action).
-- **Repro:**
-  1. Build and launch the clean shipping app from main `d197573` (or `5256ab8`) as described above.
-  2. Open `Settings` (`cmd+,`) and click `Providers`.
-  3. Inspect the rows: only Claude Code — Text planning, Codex — Text planning, Codex — Illustrative stills
-     and OpenCode — Text planning are listed; `Claude Code — Scene` is absent.
-  4. Look for a scene route toggle or scene qualification control: none exists, so “enable the Claude scene
-     route” and “Qualify for the scene capability once” cannot be completed through the staged app.
-- **Expected per task/owner approval:** a Claude scene row with route enable toggle, billing attestation, and
-  a single-call qualification control for the scene capability.
-- **Observed:** no scene route row or control; zero live calls made; no record in
-  `~/Library/Application Support/CamStudio`.
+## Screenshot
 
-## Evidence
+- `screenshots/live-claude-qualified.png` — Settings > Providers after the single live Claude scene
+  qualification: Claude Code — Scene visibly `Ready`, `Installed version label: 2.1.351`, and
+  `This version passed the local check.`, with the Claude scene route enabled and billing attestation
+  checked; Codex scene remains `Detected — not ready` (untouched).
 
-- `screenshots/live-claude-settings-providers.png` — Settings > Providers rows before billing attestation click.
-- `screenshots/live-claude-settings-providers-attested.png` — same Providers rows with the Claude billing
-  attestation checkbox checked; still no Claude scene row.
-- Defaults after attempt: `studio.providerBillingAttested.claude = 1`, `studio.language = english`,
-  `studio.providerTermsRead = 1`, `studio.settingsPane = providers`; no `studio.enabledProviderRoutes` key.
-- Storage check: `~/Library/Application Support/CamStudio` absent; no `ProviderQualification` directory or
-  scene qualification record.
+## Superseded prior attempt
+
+The earlier blocked attempt on clean main `d197573` (no scene rows yet; D2, since fixed in `c23aa50`)
+is retained in git history and old screenshots `screenshots/live-claude-settings-providers.png` and
+`screenshots/live-claude-settings-providers-attested.png`; it made zero live calls and stored no record.
