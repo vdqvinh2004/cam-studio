@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import StudioCore
 import Testing
@@ -215,6 +216,38 @@ struct SceneQualificationIsolationTests {
         _ = await task.value
         #expect(log.has("reserved-b") && log.has("released-b") && !log.has("spawned-b"))
         #expect(log.has("spawned-a") && !log.has("released-a"))
+    }
+
+    /// Review-3 finding 8: old records with the schema+probe-only digest must not qualify after binding
+    /// the model-facing spec text and parser/command revision.
+    @Test("scene qualification digest binds spec text and parser revision and refuses legacy records")
+    func sceneQualificationDigestBindsSpecAndParser() async throws {
+        let files = try FakeProcessDirectory(); defer { files.clean() }
+        let exe = try Iso.cli(files)
+        let (result, request) = await Iso.qualify(files, exe, Iso.sceneRoute)
+        _ = try result.get()
+        let schema = try JSONSerialization.data(withJSONObject: SceneSchema.jsonSchema, options: [.sortedKeys])
+        let prompt = try #require(ProviderQualificationService.prompt(for: .sceneQualification))
+        let legacy = SHA256.hash(data: schema + Data(prompt.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        let current = ProviderQualificationService.sceneDigest
+        #expect(legacy != current)
+        #expect(ProviderQualificationService.sceneDigest(
+            schema: schema, specText: SceneSchema.specText, scenePrompt: prompt,
+            parserRevision: ProviderQualificationService.sceneParserRevision) == current)
+        #expect(ProviderQualificationService.sceneDigest(
+            schema: schema, specText: SceneSchema.specText + " changed", scenePrompt: prompt,
+            parserRevision: ProviderQualificationService.sceneParserRevision) != current)
+        #expect(ProviderQualificationService.sceneDigest(
+            schema: schema, specText: SceneSchema.specText, scenePrompt: prompt,
+            parserRevision: ProviderQualificationService.sceneParserRevision + "-next") != current)
+
+        let file = files.root.appending(path: "ProviderQualification/codex-scene-\(Iso.version).json")
+        let record = try String(contentsOf: file, encoding: .utf8)
+        #expect(record.contains(current))
+        try Data(record.replacingOccurrences(of: current, with: legacy).utf8).write(to: file)
+        #expect(await Iso.service(files, exe).hasEvidence(for: Iso.sceneRoute,
+                                                         authorization: Iso.auth(Iso.sceneRoute, request?.identity)) == false)
     }
 }
 

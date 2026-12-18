@@ -174,10 +174,23 @@ public struct ProviderQualificationService: Sendable {
     private static let scenePrompt = "Return exactly this JSON object and nothing else: \(probeSceneJSON) Do not use tools, shell, web, or attachments."
     static let probeScene: SceneV1? = try? SceneV1.decode(Data(probeSceneJSON.utf8))
 
-    /// Binds a scene record to the schema, probe and reply parser it passed, so a schema change needs a new probe.
+    /// Bump when the scene reply parser or the fixed scene CLI arguments change.
+    static let sceneParserRevision = "scene-parser-v1"
+
+    /// Binds a scene record to the schema, model-facing spec, fixed probe and parser/command revision it passed.
+    static func sceneDigest(schema: Data, specText: String, scenePrompt: String, parserRevision: String) -> String {
+        var hash = SHA256()
+        hash.update(data: schema)
+        hash.update(data: Data(specText.utf8))
+        hash.update(data: Data(scenePrompt.utf8))
+        hash.update(data: Data(parserRevision.utf8))
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
     static let sceneDigest: String = {
         let schema = (try? JSONSerialization.data(withJSONObject: SceneSchema.jsonSchema, options: [.sortedKeys])) ?? Data()
-        return SHA256.hash(data: schema + Data(scenePrompt.utf8)).map { String(format: "%02x", $0) }.joined()
+        return sceneDigest(schema: schema, specText: SceneSchema.specText, scenePrompt: scenePrompt,
+                           parserRevision: sceneParserRevision)
     }()
     private static let schema: ProviderShape = .object(["ok": .boolean])
 }
