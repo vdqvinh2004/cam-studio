@@ -93,8 +93,7 @@ struct CharacterRigFixtureTests {
 
 @Suite("Character rig behaviour (T054, T057)")
 struct CharacterRigBehaviourTests {
-    @Test("same definition gives identical fixed-trait geometry across 3 poses x 3 expressions",
-          .disabled("Enable when T058 and T059 ship the named pose and expression catalogs"))
+    @Test("same definition gives identical fixed-trait geometry across 3 poses x 3 expressions")
     func fixedTraitGeometryIsStableAcrossPosesAndExpressions() throws {
         let definition = CharacterRigFixture.definition()
         let rig = try CharacterRig(definition: definition)
@@ -229,6 +228,73 @@ struct CharacterRigBehaviourTests {
         #expect(pixels == secondPixels)
         let emptyPixels = try #require(sample(nil).makeImage()?.dataProvider?.data as Data?)
         #expect(pixels != emptyPixels)
+    }
+
+    @Test("T058 and T059 catalogs cover the base and stay in frame at proportion bounds and both bottoms")
+    func catalogCoversBaseAtBounds() throws {
+        let definition = CharacterRigFixture.definition(
+            poses: CharacterBase.host.poses, expressions: CharacterBase.host.expressions)
+        #expect(definition.poses.count >= 6)
+        #expect(definition.expressions.count >= 5)
+        for bottom in ["skirt", "trousers"] {
+            for key in CharacterBase.host.proportions.keys {
+                for high in [false, true] {
+                    let adapted = CharacterDefinition(
+                        name: definition.name, base: definition.base,
+                        proportions: CharacterRigFixture.atBound(key, high: high).proportions,
+                        palette: definition.palette, outfit: ["bottom": bottom, "top": "tee"],
+                        poses: definition.poses, expressions: definition.expressions)
+                    let rig = try CharacterRig(definition: adapted)
+                    for pose in definition.poses {
+                        for expression in definition.expressions {
+                            let geometry = try rig.geometry(pose: pose, expression: expression)
+                            for part in geometry.fixedTraits + geometry.pose + geometry.expression {
+                                #expect(part.points.allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) },
+                                        "\(pose)/\(expression) \(part.name) at \(key) \(high) \(bottom)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("draw a contact sheet of every pose across three expressions for owner review")
+    func contactSheet() throws {
+        guard let evidence = ProcessInfo.processInfo.environment["CAMSTUDIO_T058_EVIDENCE_DIR"] else { return }
+        let definition = CharacterRigFixture.definition(
+            poses: CharacterBase.host.poses, expressions: CharacterBase.host.expressions)
+        let rig = try CharacterRig(definition: definition)
+        let poses = definition.poses
+        let expressions = ["happy", "neutral", "surprised"]
+        let cell = CGSize(width: 300, height: 400)
+        let width = Int(cell.width) * poses.count
+        let height = Int(cell.height) * expressions.count
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                            bytesPerRow: width * 4, space: space,
+                                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        context.setFillColor(red: 0.96, green: 0.93, blue: 0.87, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+        for (column, pose) in poses.enumerated() {
+            for (row, expression) in expressions.enumerated() {
+                let origin = CGPoint(x: CGFloat(column) * cell.width, y: CGFloat(row) * cell.height)
+                context.setFillColor(red: 0.88, green: 0.83, blue: 0.75, alpha: 1)
+                context.fillEllipse(in: CGRect(x: origin.x + cell.width * 0.2, y: origin.y + cell.height * 0.85,
+                                               width: cell.width * 0.6, height: cell.height * 0.05))
+                let geometry = try rig.geometry(pose: pose, expression: expression)
+                geometry.draw(in: context, bounds: CGRect(x: origin.x + 12, y: origin.y + 12,
+                                                          width: cell.width - 24, height: cell.height - 24))
+            }
+        }
+        let image = try #require(context.makeImage())
+        let url = URL(fileURLWithPath: evidence, isDirectory: true)
+            .appendingPathComponent("T058-T059-sheet.png")
+        let output = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(output, image, nil)
+        try #require(CGImageDestinationFinalize(output))
     }
 
     @Test("draw three original character variants at combined proportion bounds")

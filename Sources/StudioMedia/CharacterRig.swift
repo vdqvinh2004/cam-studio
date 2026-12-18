@@ -124,9 +124,9 @@ struct CharacterRig {
         guard definition.poses.contains(pose), definition.expressions.contains(expression) else {
             throw CanonError.invalidReference
         }
-        guard pose == "idle" else { throw Issue.unavailablePose(pose) }
-        guard expression == "neutral" else { throw Issue.unavailableExpression(expression) }
-        return geometry(pose: Self.idle, expression: neutralFace())
+        guard let pose = Self.pose(named: pose) else { throw Issue.unavailablePose(pose) }
+        guard let face = face(named: expression) else { throw Issue.unavailableExpression(expression) }
+        return geometry(pose: pose, expression: face)
     }
 
     static let idle = Pose(leftArm: .init(upper: -21, lower: -8), rightArm: .init(upper: 22, lower: 10),
@@ -254,7 +254,7 @@ struct CharacterRig {
         return 0.2126 * r + 0.7152 * g + 0.0722 * b < 100 ? paper : ink
     }
 
-    private func neutralFace() -> [Part] {
+    func neutralFace() -> [Part] {
         let eyeGlint = faceInk == ink ? paper : ink
         return [
             facePart("face.brows", faceInk, stroke(2.2) { p in
