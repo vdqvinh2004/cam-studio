@@ -574,8 +574,8 @@ struct SceneShotView: View {
                     Text(description)
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        // Read the selectable text's native AX value; a custom label can recurse in AppKit.
                         .textSelection(.enabled)
-                        .accessibilityLabel(studioText("Scene description"))
                         .accessibilityIdentifier("camstudio.sceneShot.description")
                 }
                 if model.phase == .loading, model.previewScene != nil {

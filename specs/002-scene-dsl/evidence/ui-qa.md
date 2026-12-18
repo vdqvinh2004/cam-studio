@@ -1,5 +1,7 @@
 # T084 native UI QA result
 
+**Follow-up:** [D1 retest](#d1-fix-retest) passed. T084 remains open; the original blocked run is preserved below.
+
 Date: 2026-12-19 (local +07:00), macOS 27.0.1 (`26A434`), Apple Silicon (`arm64`).
 **Status: attempted and blocked by a reproducible crash; T084 is NOT ticked.** The run started from main
 `5256ab8` and used an offline QA-only fixture host as planned in `evidence/T084/qa-plan.md`. Step 1a passed,
@@ -132,3 +134,12 @@ recorded as not checked. No defect was fixed in this run.
 
 T084 remains open in `specs/002-scene-dsl/tasks.md` because the run did not pass all steps and no remaining
 matrix/keyboard/VoiceOver checks were applicable without resolving D1.
+
+## D1 fix retest
+
+2026-12-19 (+07:00), macOS 27.0.1 (`26A434`), arm64, SDK 27.2. On the original code, Add Scene Shot and Approve both completed; the post-Approve AX read then crashed the app. A per-attribute AX walk stopped at `camstudio.sceneShot.description`. Dropping only the custom accessibility label from the selectable scene description eliminated the crash and let AppKit report the full description as the native text value. The preview retains its image label. The hosting-view regression makes a real approved batch complete against an offline reply and reads titles, descriptions and values throughout the window's AX tree. On the unfixed view it did not find the full scene description.
+
+- **Draft candidate (EN, Dark, 1200×900):** Cua Driver `launch_app` → shipping Add Scene Shot → Approve Up to 3 Calls → `get_window_state`. The same PID returned a non-degraded, untruncated tree with the scene image and full description, a lint finding, `1 of 3 used`, and Discard, Revise and Accept actions. `cmd+q` targeted only the QA instance; its windows then disappeared. [Post-Approve screenshot](T084/screenshots/D1-post-approve-AX.png).
+- **Refused reply:** A separate offline `{"version":2}` fixture also returned a usable AX tree after Approve, with the refusal reason, `At version` and the Repair action.
+- **Fixture boundary:** An isolated QA copy of the app used a temporary in-memory `.sceneApproval` client and the `.review` style override, plus a fresh copy of `T084Fixture.camstudio` per launch. Each Approve used one fixture reply; no vendor subprocess or live provider call was made. The fixture injection was not shipped.
+- **Not checked in this retest:** spoken VoiceOver, keyboard/focus walkthrough, the remaining appearance/language/window matrix, and the rest of the T084 end-to-end steps.

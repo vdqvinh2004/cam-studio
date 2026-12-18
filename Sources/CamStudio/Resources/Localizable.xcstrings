@@ -331,7 +331,6 @@
     "Provider calls used: %d of %d": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Lượt gọi nhà cung cấp đã dùng: %1$d trên %2$d"}}}},
     "Provider route": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Tuyến nhà cung cấp"}}}},
     "Refusal details": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Chi tiết từ chối"}}}},
-    "Scene description": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Mô tả cảnh"}}}},
     "Scene findings": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Các phát hiện trong cảnh"}}}},
     "Scene generation approval": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Chấp thuận tạo cảnh"}}}},
     "Scene generation was cancelled. The shot is unchanged.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đã hủy tạo cảnh. Cảnh quay không bị thay đổi."}}}},
