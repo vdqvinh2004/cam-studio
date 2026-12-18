@@ -36,19 +36,22 @@ enum PortraitMovie {
         private let language: EditionLanguage
         private let lines: [String: LocalizedText]
         private let facts: [String: LocalizedText]
+        private let characters: [String: CharacterDefinition]
         private var prepared: ShotRenderer.Prepared?
         private var reader: FrameReader?
         private var frameInShot = 0
 
         init(_ shots: [Shot], productName: String, assets: [MediaAdmission.Admitted], mode: ShotRenderer.Mode,
              in scratch: URL, language: EditionLanguage = .en,
-             lines: [String: LocalizedText] = [:], facts: [String: LocalizedText] = [:]) throws {
+             lines: [String: LocalizedText] = [:], facts: [String: LocalizedText] = [:],
+             characters: [String: CharacterDefinition] = [:]) throws {
             self.productName = productName
             self.assets = assets
             self.mode = mode
             self.language = language
             self.lines = lines
             self.facts = facts
+            self.characters = characters
             func renderAsset(_ digest: String) throws -> MediaAdmission.Admitted {
                 guard let render = assets.first(where: { $0.asset.digest == digest && $0.asset.kind == .shotRender }),
                       render.asset.format == .mp4 else { throw Issue.decodeFailed }
@@ -88,7 +91,8 @@ enum PortraitMovie {
                 output = still
             } else {
                 let renderer = try prepared ?? ShotRenderer.prepare(item.shot, productName: productName, assets: assets, mode: mode,
-                                                                       language: language, lines: lines, facts: facts)
+                                                                       language: language, lines: lines, facts: facts,
+                                                                       characters: characters)
                 prepared = renderer
                 var pixel = try pool.makeMutablePixelBuffer(.init(allocationThreshold: 16))
                 try pixel.accessUnsafeMutableRawPlaneBytes { planes in

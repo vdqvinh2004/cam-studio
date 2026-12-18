@@ -38,6 +38,7 @@ public enum ReviewExport {
     @concurrent public static func export(_ episode: Episode, language: EditionLanguage, assets: [MediaAdmission.Admitted],
                                          approvedFacts: [ProductFact] = [], to parent: URL, folderName: String,
                                          mode: ShotRenderer.Mode,
+                                         characters: [String: CharacterDefinition] = [:],
                                          progress: @Sendable (Progress) -> Void = { _ in }) async throws -> Result {
         try Task.checkCancellation()
         guard parent.isFileURL, !folderName.isEmpty, !folderName.hasPrefix("."), folderName.utf8.count <= 200,
@@ -53,7 +54,8 @@ public enum ReviewExport {
         guard let mixDigest = edition.mixAssetDigest,
               let mix = assets.first(where: { $0.asset.digest == mixDigest && $0.asset.kind == .mix }) else { throw Issue.missingMix }
         try mix.requireExportRights()
-        try episode.validatePlan(expectedBrief: episode.brief, approvedFacts: approvedFacts, assets: assets.map(\.asset))
+        try episode.validatePlan(expectedBrief: episode.brief, approvedFacts: approvedFacts, assets: assets.map(\.asset),
+                                 characters: characters)
         guard let lastCue = edition.captions.last, try ReviewAudio.decode(narration).count / 2 >= lastCue.range.end else {
             throw ReviewAudio.Issue.timingConflict
         }
@@ -72,7 +74,8 @@ public enum ReviewExport {
         let sceneSlots = sceneTextSlots(for: episode, approvedFacts: approvedFacts)
         let frameSource = try PortraitMovie.FrameSource(episode.shots, productName: episode.brief.productName,
                                                        assets: assets, mode: mode, in: visualScratch,
-                                                       language: language, lines: sceneSlots.lines, facts: sceneSlots.facts)
+                                                       language: language, lines: sceneSlots.lines, facts: sceneSlots.facts,
+                                                       characters: characters)
         try await PortraitMovie.write(to: movie, frameCount: Episode.frameCount, audio: pcm, source: frameSource) { i in
             progress(.rendering(frame: i))
         }
@@ -105,14 +108,15 @@ public enum ReviewExport {
     @concurrent public static func renderShot(_ shot: Shot, productName: String, assets: [MediaAdmission.Admitted],
                                              mode: ShotRenderer.Mode, language: EditionLanguage = .en,
                                              lines: [String: LocalizedText] = [:],
-                                             facts: [String: LocalizedText] = [:]) async throws -> MediaAdmission.Admitted {
+                                             facts: [String: LocalizedText] = [:],
+                                             characters: [String: CharacterDefinition] = [:]) async throws -> MediaAdmission.Admitted {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
         let movie = root.appending(path: "shot.mp4")
         let fresh = Shot(id: shot.id, range: shot.range, visual: shot.visual)
         let frames = try PortraitMovie.FrameSource([fresh], productName: productName, assets: assets, mode: mode, in: root,
-                                                   language: language, lines: lines, facts: facts)
+                                                   language: language, lines: lines, facts: facts, characters: characters)
         let count = shot.range.end - shot.range.start
         try await PortraitMovie.write(to: movie, frameCount: count, audio: nil, source: frames)
         try await PortraitMovie.check(movie, frameCount: count, hasAudio: false)

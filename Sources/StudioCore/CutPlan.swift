@@ -345,15 +345,18 @@ public struct Episode: Codable, Equatable, Sendable {
 
     /// A provider can plan but not choose accepted identities or bind completed outputs.
     public func validateCandidate(expectedEpisodeID: UUID, expectedCanonRevisionID: UUID, expectedBrief: ProductBrief,
-                                  approvedFacts: [ProductFact] = [], assets: [Asset]) throws {
+                                  approvedFacts: [ProductFact] = [], assets: [Asset],
+                                  characters: [String: CharacterDefinition] = [:]) throws {
         do throws(CutPlanViolation) {
             try validateProviderCandidate(expectedEpisodeID: expectedEpisodeID, expectedCanonRevisionID: expectedCanonRevisionID,
-                                          expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets)
+                                          expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets,
+                                          characters: characters)
         } catch { throw error.error }
     }
 
     package func validateProviderCandidate(expectedEpisodeID: UUID, expectedCanonRevisionID: UUID, expectedBrief: ProductBrief,
-                                           approvedFacts: [ProductFact], assets: [Asset]) throws(CutPlanViolation) {
+                                           approvedFacts: [ProductFact], assets: [Asset],
+                                           characters: [String: CharacterDefinition] = [:]) throws(CutPlanViolation) {
         guard id == expectedEpisodeID else { throw .init(.unexpectedIdentity, "$.id", "must match the requested episode") }
         guard canonRevisionID == expectedCanonRevisionID else {
             throw .init(.unexpectedIdentity, "$.canonRevisionID", "must match the pinned canon revision")
@@ -367,31 +370,39 @@ public struct Episode: Codable, Equatable, Sendable {
             if !edition.captions.isEmpty { throw .init(.unexpectedOutput, path + ".captions", "captions must be empty in plans") }
             if edition.mixAssetDigest != nil { throw .init(.unexpectedOutput, path + ".mixAssetDigest", "mixes are not allowed in plans") }
         }
-        try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets, quality: .plan)
+        try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets,
+                     characters: characters, quality: .plan)
     }
 
-    public func validatePlan(expectedBrief: ProductBrief, approvedFacts: [ProductFact] = [], assets: [Asset]) throws {
+    public func validatePlan(expectedBrief: ProductBrief, approvedFacts: [ProductFact] = [], assets: [Asset],
+                             characters: [String: CharacterDefinition] = [:]) throws {
         do throws(CutPlanViolation) {
-            try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets, quality: .plan)
+            try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets,
+                         characters: characters, quality: .plan)
         } catch { throw error.error }
     }
 
-    public func validateCompleted(expectedBrief: ProductBrief, approvedFacts: [ProductFact] = [], assets: [Asset]) throws {
+    public func validateCompleted(expectedBrief: ProductBrief, approvedFacts: [ProductFact] = [], assets: [Asset],
+                                  characters: [String: CharacterDefinition] = [:]) throws {
         do throws(CutPlanViolation) {
-            try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets, quality: .completed)
+            try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets,
+                         characters: characters, quality: .completed)
         } catch { throw error.error }
     }
 
     /// Drafts may be empty or have one edition; every populated field is still validated.
-    public func validateDraft(expectedBrief: ProductBrief, approvedFacts: [ProductFact] = [], assets: [Asset]) throws {
+    public func validateDraft(expectedBrief: ProductBrief, approvedFacts: [ProductFact] = [], assets: [Asset],
+                              characters: [String: CharacterDefinition] = [:]) throws {
         do throws(CutPlanViolation) {
-            try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets, quality: .draft)
+            try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets,
+                         characters: characters, quality: .draft)
         } catch { throw error.error }
     }
 
     private enum Quality { case draft, plan, completed }
 
-    private func validate(expectedBrief: ProductBrief, approvedFacts: [ProductFact], assets: [Asset], quality: Quality)
+    private func validate(expectedBrief: ProductBrief, approvedFacts: [ProductFact], assets: [Asset],
+                          characters: [String: CharacterDefinition], quality: Quality)
         throws(CutPlanViolation) {
         guard brief == expectedBrief else { throw .init(.invalidBrief, "$.brief", "must match the approved brief") }
         guard validCutText(brief.text, limit: 8192) else { throw .init(.invalidBrief, "$.brief.text", "invalid brief text") }
@@ -411,7 +422,7 @@ public struct Episode: Codable, Equatable, Sendable {
             }
         }
         let sceneContexts = sceneValidationContexts(productName: expectedBrief.productName, facts: facts,
-                                                    assets: assetsByDigest)
+                                                    assets: assetsByDigest, characters: characters)
         if quality != .draft || !shots.isEmpty {
             guard (3...5).contains(shots.count) else { throw .init(.invalidTimeline, "$.shots", "expected 3–5 shots") }
             var ids = Set<UUID>()
@@ -444,7 +455,8 @@ public struct Episode: Codable, Equatable, Sendable {
     }
 
     private func sceneValidationContexts(productName: String, facts: [UUID: LocalizedText],
-                                         assets: [String: Asset]) -> [SceneValidationContext] {
+                                         assets: [String: Asset],
+                                         characters: [String: CharacterDefinition]) -> [SceneValidationContext] {
         let assetInfo = assets.values.reduce(into: [String: SceneValidationContext.AssetInfo]()) { result, asset in
             result[asset.digest] = .init(kind: asset.kind.rawValue,
                                          exportUse: asset.exportUse == .cleared ? "cleared" : "pending")
@@ -452,10 +464,13 @@ public struct Episode: Codable, Equatable, Sendable {
         let factIDs = facts.keys.map(\.uuidString).sorted()
         let factTexts = facts.reduce(into: [String: LocalizedText]()) { $0[$1.key.uuidString] = $1.value }
         let lineTexts = sceneLineTexts
+        let characterChoices = characters.mapValues {
+            SceneValidationContext.CharacterChoices(poses: $0.poses, expressions: $0.expressions)
+        }
         let editionsToCheck: [CutEdition?] = editions.isEmpty ? [nil] : editions.map(Optional.some)
         return editionsToCheck.map { edition in
             SceneValidationContext(lines: edition.map { sceneLineIDs(for: $0.language) } ?? [],
-                                   facts: factIDs, characters: [:], assets: assetInfo,
+                                   facts: factIDs, characters: characterChoices, assets: assetInfo,
                                    releasedStyles: nil, productName: productName,
                                    lineTexts: lineTexts, factTexts: factTexts)
         }
