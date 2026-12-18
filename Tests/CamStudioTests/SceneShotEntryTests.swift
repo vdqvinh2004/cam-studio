@@ -368,4 +368,96 @@ private enum EntryFixture {
             #expect(document.activeEpisode?.shots.first?.visual.template != .scene)
         }
     }
+
+    /// D3: accepting an identical scene again is its own no-change outcome, not a stale head. The pane keeps the
+    /// accepted picture, discards the candidate, leaves the document revision untouched, and shows/announces the
+    /// exact localized no-change message in English and Vietnamese.
+    @Test func identicalSceneReacceptKeepsAcceptedCutAndShowsLocalizedNoChange() async throws {
+        try await StyleRelease.$override.withValue([.review: true]) {
+            let document = StudioDocument(package: try exportFixturePackage())
+            let workspace = ReviewWorkspace()
+            let session = ReviewSession()
+            let name = "CamStudio.SceneNoChange.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: name))
+            defer { defaults.removePersistentDomain(forName: name) }
+            let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            defer { try? FileManager.default.removeItem(at: root) }
+            let executable = try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh")))
+            let pair = EntryFixture.scenes()
+            let runner = EntryRunner(executable: executable, draft: pair.draft, revised: pair.revised)
+            let (settings, _) = try await EntryFixture.settings(runner: runner, executable: executable,
+                                                               root: root, defaults: defaults)
+            let entry = SceneShotEntry()
+            let undo = UndoManager()
+            var acceptTask: Task<Void, Never>?
+
+            // First scene acceptance commits one revision.
+            entry.addSceneShot(in: document, workspace: workspace, settings: settings)
+            let firstRequest = try #require(entry.request)
+            let firstModel = try #require(entry.approveSceneApproval(SceneApprovalBatch(approving: firstRequest),
+                                                                     in: document, settings: settings))
+            await entry.draftTask?.value
+            try #require(firstModel.candidate != nil)
+            let firstView = SceneShotView(model: firstModel, language: .en, acceptedHead: { document.head?.id },
+                                          onAccept: { scene in
+                                              acceptTask = entry.acceptScene(scene, in: document, undo: undo, session: session)
+                                          })
+            firstView.acceptScene()
+            await acceptTask?.value
+            let acceptedHead = try #require(document.head)
+            #expect(acceptedHead.id != firstRequest.baseRevisionID)
+            let acceptedRevisionCount = document.package.graph.revisions.count
+            let acceptedEpisode = try #require(document.activeEpisode)
+            let acceptedShot = try #require(acceptedEpisode.shots.first)
+            let acceptedDigest = acceptedShot.renderAssetDigest
+            #expect(session.sceneStatus == .accepted)
+            #expect(firstModel.failure == nil)
+
+            // A second draft returns the already accepted scene.
+            entry.addSceneShot(in: document, workspace: workspace, settings: settings)
+            let secondRequest = try #require(entry.request)
+            let secondModel = try #require(entry.approveSceneApproval(SceneApprovalBatch(approving: secondRequest),
+                                                                      in: document, settings: settings))
+            await entry.draftTask?.value
+            #expect(secondModel.acceptedScene == pair.draft)
+            try #require(secondModel.candidate != nil)
+            acceptTask = nil
+            let secondView = SceneShotView(model: secondModel, language: .en, acceptedHead: { document.head?.id },
+                                           onAccept: { scene in
+                                               acceptTask = entry.acceptScene(scene, in: document, undo: undo, session: session)
+                                           })
+            secondView.acceptScene()
+
+            #expect(acceptTask == nil)
+            #expect(session.sceneStatus == .noChange)
+            #expect(!secondModel.isAccepting)
+            #expect(secondModel.candidate == nil)
+            #expect(secondModel.acceptedScene == pair.draft)
+            #expect(secondModel.previewScene == pair.draft)
+            #expect(secondModel.phase == .ready)
+            #expect(secondModel.failure == .noChange)
+            #expect(secondModel.attempt.outcome == .candidate)
+            #expect(secondView.acceptAction == nil)
+            #expect(secondView.discardAction == nil)
+            #expect(secondView.cancelAction == nil)
+            #expect(secondView.previewDescription == SceneDescription.describe(pair.draft)[.en])
+            #expect(secondView.failureCard?.identifier == SceneShotView.failureIdentifier)
+            #expect(secondView.failureCard?.reason == "This scene is already accepted. Nothing changed.")
+            #expect(secondView.failureCard?.recovery.isEmpty == true)
+            #expect(secondView.failureCard?.accessibilityLabel == "This scene is already accepted. Nothing changed.")
+            #expect(secondView.noChangeAnnouncement == "This scene is already accepted. Nothing changed.")
+            let viView = SceneShotView(model: secondModel, language: .vi)
+            #expect(viView.failureCard?.reason == "Cảnh này đã được chấp nhận. Không có gì thay đổi.")
+            #expect(viView.failureCard?.recovery.isEmpty == true)
+            #expect(viView.failureCard?.accessibilityLabel == "Cảnh này đã được chấp nhận. Không có gì thay đổi.")
+            #expect(viView.noChangeAnnouncement == "Cảnh này đã được chấp nhận. Không có gì thay đổi.")
+            #expect(document.head?.id == acceptedHead.id)
+            #expect(document.package.graph.revisions.count == acceptedRevisionCount)
+            #expect(document.activeEpisode?.id == acceptedEpisode.id)
+            #expect(document.activeEpisode?.shots.first?.renderAssetDigest == acceptedDigest)
+            #expect(document.activeEpisode?.shots.first?.visual == acceptedShot.visual)
+            #expect(await runner.purposes() == [.sceneDraft, .sceneDraft])
+        }
+    }
 }

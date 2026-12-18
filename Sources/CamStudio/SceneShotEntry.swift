@@ -119,8 +119,9 @@ import StudioProviders
         }
     }
 
-    /// Bound to `SceneShotView`'s Accept action; renders and commits one revision only against the live head.
-    /// The pane stays on the prior accepted picture until the session reports committed, stale, failed or cancelled.
+    /// Bound to `SceneShotView`'s Accept action; renders and commits one revision only against the live head, or
+    /// reports noChange when that scene is already accepted. The pane stays on the prior accepted picture until
+    /// the session reports committed, noChange, stale, failed or cancelled.
     @discardableResult
     func acceptScene(_ scene: SceneV1, in document: StudioDocument, undo: UndoManager?,
                      session: ReviewSession) -> Task<Void, Never>? {

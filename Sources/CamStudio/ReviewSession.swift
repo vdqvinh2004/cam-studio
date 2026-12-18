@@ -136,7 +136,7 @@ struct ReviewProviderClient: Sendable {
     @ObservationIgnored private var sceneAcceptance: SceneAcceptance?
     @ObservationIgnored private var activeSceneSnapshot: SceneSnapshot?
 
-    enum SceneAcceptanceOutcome: Equatable { case committed(SceneV1), stale, failed, cancelled }
+    enum SceneAcceptanceOutcome: Equatable { case committed(SceneV1), noChange, stale, failed, cancelled }
 
     private struct SceneAcceptance {
         // A nil completion means the result is final, but the task still owns the document until it drains.
@@ -167,7 +167,7 @@ struct ReviewProviderClient: Sendable {
     }
 
     enum SceneStatus: Equatable {
-        case idle, running, ready, accepting, accepted, undone, stale, failure(ProviderFailure)
+        case idle, running, ready, accepting, accepted, undone, noChange, stale, failure(ProviderFailure)
     }
 
     /// One locally prepared scene batch; nothing is sent until `confirmScene` and nothing is committed until the
@@ -845,6 +845,17 @@ struct ReviewProviderClient: Sendable {
         let scope: EditScope
         do {
             scope = try intent.scope(in: episode, acceptedHead: baseRevisionID, assets: document.package.graph.assets)
+        } catch let error as ScopedEditError where error == .noChange {
+            // The shot already carries this scene: keep the accepted cut, discard the candidate, and report no-op.
+            sceneCandidate = nil
+            sceneValidation = nil
+            sceneFindings = []
+            lastSceneReply = nil
+            sceneBatch?.cancel()
+            sceneBatch = nil
+            sceneStatus = .noChange
+            finish(.noChange)
+            return nil
         } catch {
             sceneStatus = .stale
             finish(.stale)
@@ -908,7 +919,9 @@ struct ReviewProviderClient: Sendable {
                     self.finishSceneAcceptance(.committed(scene), status: .accepted)
                 }
             } catch {
-                if error as? ProjectPackageIO.Issue == .saveConflict || error as? ScopedEditError == .staleBase
+                if error as? ScopedEditError == .noChange {
+                    finishSceneAcceptance(.noChange, status: .noChange)
+                } else if error as? ProjectPackageIO.Issue == .saveConflict || error as? ScopedEditError == .staleBase
                     || error as? SelectiveRender.Issue == .scopeChanged {
                     finishSceneAcceptance(.stale, status: .stale)
                 } else if Task.isCancelled || error is CancellationError {

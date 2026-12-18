@@ -1,6 +1,7 @@
 # T084 native UI QA result
 
-**Status:** full T084 matrix run passed on main `8d9ee4d` (2026-12-19, +07:00); **T084 is ticked** with spoken
+**Status:** full T084 matrix run passed on main `8d9ee4d` (2026-12-19, +07:00); **T084 is ticked**, with D3's
+no-change re-acceptance path fixed in a follow-up (see [Fixed finding D3](#fixed-finding-d3) and spoken
 VoiceOver left as an owner manual check (not claimed as passed). The original blocked run and the
 [D1 fix retest](#d1-fix-retest) are preserved below.
 
@@ -165,20 +166,35 @@ Return, Escape, ⌘Z, ⇧⌘Z).
   failure issue `.value` contains the unsupported-version reason and `At version` (plus AXSpeech helper).
   Verified by the focused test run and full `swift test` (161 tests/26 suites passed).
 
-### Open finding D3 (reported to coordinator; NOT fixed in this run)
+### Fixed finding D3
 
-- **Re-accepting an identical deterministic scene reports stale head instead of no change.**
+- **Re-accepting an identical deterministic scene reported stale head instead of no change — fixed.**
   Repro: fresh fixture → Add Scene Shot → Approve draft → Accept (one accepted scene committed) → Add Scene
-  Shot again → Approve the same draft → Accept. Observed: candidate is discarded and the pane shows the
+  Shot again → Approve the same draft → Accept. Previously the candidate was discarded and the pane showed the
   stale-head message “The project changed before this result could be applied, so the candidate was
-  discarded. Generate this scene again from the current project revision.”; no new head is accepted. The
+  discarded. Generate this scene again from the current project revision.”; no new head was accepted. The
   debug host log showed `addSceneShot`, `approve`, and `onAccept` all observed the same live head, so the
-  project did not change: `ReviewSession.acceptSceneShot` computes `intent.scope` before starting the job and
-  catches all errors from it as `.stale`, mapping `ScopedEditError.noChange` (shot visual already equals the
-  proposed scene) to staleHead. This discards an identical candidate with a misleading recovery message.
-  Needs a product decision on distinct no-change handling/copy/outcome (medium; reported before fixing per
-  instructions). The QA pending tests alternate the revised/draft candidates so they exercise pending/cancel
-  without this path.
+  project did not change: `ReviewSession.acceptSceneShot` computed `intent.scope` before starting the job and
+  caught all errors from it as `.stale`, mapping `ScopedEditError.noChange` (shot visual already equals the
+  proposed scene) to staleHead.
+  **Fix:** `ReviewSession.acceptSceneShot` now maps `ScopedEditError.noChange` from `intent.scope` to its own
+  `SceneAcceptanceOutcome.noChange` / `SceneStatus.noChange` outcome before claiming activity or starting a
+  job, so the document and accepted revision are untouched and the session batch is closed. The pane's
+  `SceneShotModel.finishAcceptance(.noChange)` discards the candidate, keeps the accepted picture, closes the
+  approval batch, marks the attempt `.candidate` and sets `SceneFailure.noChange`. `SceneShotView` shows an
+  informational card with exactly `This scene is already accepted. Nothing changed.` (EN) /
+  `Cảnh này đã được chấp nhận. Không có gì thay đổi.` (VI), exposes the same single message as its
+  accessibility label, and posts it through `AccessibilityNotification.Announcement` for VoiceOver. Only a
+  real head change still uses the stale-head project-changed message. Both strings were added to
+  `Sources/CamStudio/Resources/Localizable.xcstrings`.
+  **Regression test:** `SceneShotEntryTests/identicalSceneReacceptKeepsAcceptedCutAndShowsLocalizedNoChange`
+  drives the shipping entry and `SceneShotView` twice against a real `StudioDocument` (first acceptance commits
+  a revision; second identical draft produces the no-change outcome), asserting the accepted head, revision
+  count, active episode, shot visual and render digest are unchanged, the candidate is discarded with no
+  pending controls, `session.sceneStatus == .noChange`, exact EN/VI visible card/accessibility labels land in
+  `failureCard`, and the EN/VI announcement strings match. `swift build` and the full `swift test` passed on
+  the final tree. The earlier QA pending tests alternate revised/draft candidates, so they remain valid
+  evidence from the matrix run; this test now covers the identical re-accept path.
 
 ### Evidence index (full run)
 

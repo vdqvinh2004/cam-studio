@@ -70,6 +70,7 @@ enum SceneFailure: Equatable, Sendable {
     case failed
     case cancelled
     case staleHead
+    case noChange
     case storedValidationMismatch
 
     var issues: [ValidationReport.Issue] {
@@ -100,6 +101,8 @@ enum SceneFailure: Equatable, Sendable {
             return SceneLocalization.localized("Scene generation was cancelled. The shot is unchanged.")
         case .staleHead:
             return SceneLocalization.localized("The project changed before this result could be applied, so the candidate was discarded.")
+        case .noChange:
+            return SceneLocalization.localized("This scene is already accepted. Nothing changed.")
         case .storedValidationMismatch:
             return SceneLocalization.localized("This shot’s saved validation does not match the scene.")
         }
@@ -118,6 +121,8 @@ enum SceneFailure: Equatable, Sendable {
             return SceneLocalization.localized("Start a new scene request when you are ready.")
         case .staleHead:
             return SceneLocalization.localized("Generate this scene again from the current project revision.")
+        case .noChange:
+            return LocalizedText(en: "", vi: "")
         case .storedValidationMismatch:
             return SceneLocalization.localized("Generate this scene again from the current project revision.")
         }
@@ -327,13 +332,14 @@ private enum SceneLocalization {
         phase = acceptedScene == nil ? .empty : .ready
         failure = switch outcome {
         case .committed: nil
+        case .noChange: .noChange
         case .stale: .staleHead
         case .failed: .failed
         case .cancelled: .cancelled
         }
         if !attempt.isTerminal {
             switch outcome {
-            case .committed: try? attempt.finish(.candidate)
+            case .committed, .noChange: try? attempt.finish(.candidate)
             case .failed: try? attempt.finish(.failed)
             case .stale, .cancelled: try? attempt.finish(.cancelled)
             }
@@ -579,6 +585,10 @@ struct SceneShotView: View {
         model.isAccepting ? studioText("Accepting scene…") : nil
     }
 
+    var noChangeAnnouncement: String? {
+        model.failure == .noChange ? SceneFailure.noChange.reasonText[language] : nil
+    }
+
     var cancelAction: ActionItem? {
         if model.isAccepting {
             let label = studioText("Cancel Scene Acceptance")
@@ -659,6 +669,11 @@ struct SceneShotView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(studioText("Scene shot pane"))
         .accessibilityIdentifier("camstudio.sceneShot")
+        .onChange(of: model.failure, initial: true) { _, failure in
+            if failure == .noChange, let announcement = noChangeAnnouncement {
+                AccessibilityNotification.Announcement(announcement).post()
+            }
+        }
         .onChange(of: model.isAccepting, initial: true) { wasAccepting, isAccepting in
             if let progress = acceptanceProgress {
                 cancelFocused = true
@@ -764,9 +779,11 @@ struct SceneShotView: View {
     @ViewBuilder private var failureSection: some View {
         if let failure = model.failure, let card = failureCard {
             VStack(alignment: .leading, spacing: 6) {
-                CamNoticeCard(tone: .warning, systemImage: "exclamationmark.triangle",
+                let noChange = failure == .noChange
+                CamNoticeCard(tone: noChange ? .info : .warning,
+                              systemImage: noChange ? "info.circle" : "exclamationmark.triangle",
                               title: card.reason,
-                              message: card.recovery)
+                              message: card.recovery.isEmpty ? nil : card.recovery)
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel(card.accessibilityLabel)
                     .accessibilityIdentifier(card.identifier)
@@ -810,7 +827,9 @@ struct SceneShotView: View {
     }
 
     private func failureAccessibilityLabel(_ failure: SceneFailure) -> String {
-        "\(failure.reasonText[language]) \(failure.recoveryText[language])"
+        let reason = failure.reasonText[language]
+        let recovery = failure.recoveryText[language]
+        return recovery.isEmpty ? reason : "\(reason) \(recovery)"
     }
 
     func acceptScene() {
