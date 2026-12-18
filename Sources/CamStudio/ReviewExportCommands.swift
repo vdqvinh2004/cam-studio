@@ -636,6 +636,13 @@ private extension EditionLanguage {
         URL.applicationSupportDirectory.appending(path: "CamStudio/Packs/Voice", directoryHint: .isDirectory)
     }
 
+    func checkInstalledMusic() async {
+        let folder = Self.musicFolder()
+        let check = Task.detached(priority: .utility) { (try? MusicPack.installed(in: folder)) != nil }
+        let verified = await check.value
+        if !Task.isCancelled, verified { installedMusic = true }
+    }
+
     func beginConsent(for pack: Pack) throws {
         let offer = offer(for: pack)
         guard offer.installable else {
@@ -867,6 +874,7 @@ struct AudioPackConsentSection: View {
                 Text(studioText("Music pack installed and verified.")).accessibilityIdentifier("camstudio.packs.installed")
             }
         }
+        .task { await packs.checkInstalledMusic() }
         .sheet(item: $packs.pendingConsent) { pack in
             consentSheet(pack)
         }

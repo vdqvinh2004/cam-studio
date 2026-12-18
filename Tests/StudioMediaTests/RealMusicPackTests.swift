@@ -73,12 +73,16 @@ func realFluidR3PackRendersSamplerAndMeetsEncodedLoudness() async throws {
 
     if let configuredSubset = environment[realMusicSubsetEnvironmentKey], !configuredSubset.isEmpty {
         let subsetURL = URL(fileURLWithPath: configuredSubset)
-        let subsetData = try MediaAdmission.readRegularFile(subsetURL, byteLimit: MusicPack.bytes)
-        let subsetPCM = try score.renderPCM(soundBank: subsetURL)
+        let subset = try MusicPack.installed(in: subsetURL.deletingLastPathComponent())
+        let rendered = try ReviewScore.render(midi, bank: subset)
+        let subsetPCM = try ReviewAudio.decode(rendered)
+        #expect(subset.digest == MusicPack.subsetSHA256)
+        #expect(rendered.asset.provenance.source.contains(subset.digest))
+        let unsupported = try ReviewScore(tempo: 120, tracks: [.init(program: 1, notes: [note(1, 2, 60)])]).midi()
+        #expect(throws: MusicPack.Issue.unsupportedProgram) { try ReviewScore.render(unsupported, bank: subset) }
         let matches = subsetPCM.count == musicPCM.count
             && zip(subsetPCM, musicPCM).allSatisfy { abs($0 - $1) <= 0.000001 }
-        print("Real music subset: bytes=\(subsetData.count), sha256=\(Asset.sha256(of: subsetData)), matchesFull=\(matches)")
-        #expect(subsetData.count < MusicPack.bytes)
+        print("Real music subset: sha256=\(subset.digest), matchesFull=\(matches)")
         #expect(matches, "subset SF2 playback differs from the pinned full bank for its programs")
     }
 

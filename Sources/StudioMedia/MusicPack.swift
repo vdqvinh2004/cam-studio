@@ -9,8 +9,14 @@ public enum MusicPack {
     public static let bytes = 148_398_306
     public static let sha256 = "74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0"
     public static let fileName = "FluidR3_GM.sf2"
+    // The bank inside the separate release archive, independent of its tar/gzip metadata.
+    static let subsetBytes = 15_610_848
+    static let subsetSHA256 = "f9b15ac2ca4acc50a418250db8ccb41aca13df4a54adb735f2bdab5444b9be4a"
+    static let subsetPrograms: Set<Int> = [0, 32, 48, 73]
 
-    public enum Issue: Error, Equatable, Sendable { case missing, unverified, consentConsumed, alreadyInstalled, activationFailed }
+    public enum Issue: Error, Equatable, Sendable {
+        case missing, unverified, consentConsumed, alreadyInstalled, activationFailed, unsupportedProgram
+    }
 
     public actor Approval {
         private let folder: URL
@@ -18,19 +24,20 @@ public enum MusicPack {
 
         fileprivate init(folder: URL) { self.folder = folder }
 
-        /// The app stages the exact approved download; this boundary owns only verification and activation.
+        /// The in-app download offer is for the full bank only.
         public func activate(stagedFile: URL) throws -> Installed {
             guard !consumed else { throw Issue.consentConsumed }
             consumed = true
             try Task.checkCancellation()
-            let data = try verifiedData(stagedFile)
+            let (data, digest) = try verifiedData(stagedFile)
+            guard digest == sha256 else { throw Issue.unverified }
             let final = folder.appending(path: fileName)
             let stage = folder.appending(path: ".\(UUID().uuidString).sf2")
             defer { try? FileManager.default.removeItem(at: stage) }
             try data.write(to: stage, options: .withoutOverwriting)
             try Task.checkCancellation()
             try publishExclusively(stage, as: final, conflict: Issue.alreadyInstalled, failure: Issue.activationFailed)
-            return Installed(file: final)
+            return Installed(file: final, digest: digest)
         }
     }
 
@@ -40,16 +47,23 @@ public enum MusicPack {
     public static func installed(in ownedMusicFolder: URL) throws -> Installed {
         let file = ownedMusicFolder.appending(path: fileName)
         guard FileManager.default.fileExists(atPath: file.path) else { throw Issue.missing }
-        _ = try verifiedData(file)
-        return Installed(file: file)
+        let (_, digest) = try verifiedData(file)
+        return Installed(file: file, digest: digest)
     }
 
     public struct Installed: Sendable {
         private let file: URL
-        fileprivate init(file: URL) { self.file = file }
+        let digest: String
 
-        func withVerifiedFile<T>(_ work: (URL) throws -> T) throws -> T {
-            let data = try verifiedData(file)
+        fileprivate init(file: URL, digest: String) {
+            self.file = file
+            self.digest = digest
+        }
+
+        func withVerifiedFile<T>(programs: [Int], _ work: (URL) throws -> T) throws -> T {
+            if digest == subsetSHA256, !subsetPrograms.isSuperset(of: programs) { throw Issue.unsupportedProgram }
+            let (data, actualDigest) = try verifiedData(file)
+            guard digest == actualDigest else { throw Issue.unverified }
             let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
@@ -60,10 +74,16 @@ public enum MusicPack {
         }
     }
 
-    private static func verifiedData(_ file: URL) throws -> Data {
-        guard let data = try? MediaAdmission.readRegularFile(file, byteLimit: bytes), data.count == bytes,
-              Asset.sha256(of: data) == sha256 else { throw Issue.unverified }
-        return data
+    private static func verifiedData(_ file: URL) throws -> (Data, String) {
+        guard let data = try? MediaAdmission.readRegularFile(file, byteLimit: bytes) else { throw Issue.unverified }
+        let expected: String
+        switch data.count {
+        case bytes: expected = sha256
+        case subsetBytes: expected = subsetSHA256
+        default: throw Issue.unverified
+        }
+        guard Asset.sha256(of: data) == expected else { throw Issue.unverified }
+        return (data, expected)
     }
 }
 

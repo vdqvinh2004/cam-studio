@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stage only a local, ad-hoc signed app. Never install or launch it.
+# Stage an app, ad-hoc signed unless CAMSTUDIO_SIGN_IDENTITY is set. Never install or launch it.
 set -eu
 cd "$(dirname "$0")/.."
 app="$PWD/.build/app/CamStudio.app"
@@ -23,6 +23,7 @@ contents="$bundle/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$bin/CamStudio" "$contents/MacOS/CamStudio"
 cp Sources/CamStudio/Info.plist "$contents/Info.plist"
+cp Sources/StudioLoudness/COPYING.libebur128 "$contents/Resources/"
 /usr/bin/ditto "$bin/CamKit_CamKit.bundle" "$contents/Resources/CamKit_CamKit.bundle"
 /usr/bin/ditto "$bin/CamStudio_CamStudio.bundle" "$contents/Resources/CamStudio_CamStudio.bundle"
 xcrun actool Sources/CamStudio/Resources/AppIcon.icon --compile "$contents/Resources" \
@@ -30,7 +31,7 @@ xcrun actool Sources/CamStudio/Resources/AppIcon.icon --compile "$contents/Resou
     --output-partial-info-plist "$stage/icon.plist"
 plutil -lint "$contents/Info.plist"
 # Replace the linker signature on the staging copy and seal the bundle resources.
-codesign --force --sign - --options runtime --timestamp=none "$bundle"
+codesign --force --sign "${CAMSTUDIO_SIGN_IDENTITY:--}" --options runtime --timestamp=none "$bundle"
 codesign --verify --deep --strict "$bundle"
 sh "$kit/scripts/check-app.sh" "$bundle"
 

@@ -192,8 +192,8 @@ public struct ReviewScore: Sendable {
         try midi.requireExportRights()
         guard midi.asset.kind == .score else { throw Issue.invalidScore }
         let score = try decodeMIDI(midi.bytes)
-        return try bank.withVerifiedFile { url in
-            try ReviewAudio.encode(score.renderPCM(soundBank: url), kind: .music, source: "FluidR3 GM 3.1 / \(MusicPack.sha256)")
+        return try bank.withVerifiedFile(programs: score.tracks.map(\.program)) { url in
+            try ReviewAudio.encode(score.renderPCM(soundBank: url), kind: .music, source: "FluidR3 GM 3.1 / \(bank.digest)")
         }
     }
 

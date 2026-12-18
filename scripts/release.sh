@@ -7,7 +7,8 @@
 # Usage:
 #   sh scripts/release.sh [--verify-only | --publish TAG] [--app CAMSTUDIO_APP]
 #   VOICE_RUNTIME_OUT / MUSIC_PACK_OUT point at already built helper and pack archives.
-# --publish uploads to an existing GitHub release TAG with gh; the default and --verify-only never publish.
+# --publish uploads to an existing GitHub release v<version> with gh; --verify-only never publishes.
+# --app uses an already signed bundle with the bundled MIT notice; it is never modified.
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -22,7 +23,7 @@ app=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --verify-only) tag="" ;;
-        --publish) [ "$#" -ge 2 ] || { usage; exit 2; }; tag=$2; shift ;;
+        --publish) [ "$#" -ge 2 ] && [ -n "$2" ] || { usage; exit 2; }; tag=$2; shift ;;
         --app) [ "$#" -ge 2 ] || { usage; exit 2; }; app=$2; shift ;;
         -h|--help) usage; exit 0 ;;
         *) usage; exit 2 ;;
@@ -39,11 +40,7 @@ case "$music_out" in /*) ;; *) music_out=$root/$music_out ;; esac
 subset_programs=0,32,48,73
 
 voice_name=camstudio-voice-runtime-arm64.tar.gz
-# The voice helper is signed with codesign, which embeds the current signing time (and changes
-# the CMS signature bytes), so its signed archive bytes vary clean to clean. Pin the composite
-# inputs hash and the unsigned payload hash (Mach-O signatures stripped) instead; both are
-# deterministic across clean builds. The music packs contain no signed binaries, so their
-# deterministic archive sizes and SHA-256 values are pinned exactly.
+# Signed CMS bytes vary across clean builds. Pin inputs and unsigned payload, not the signed archive.
 voice_payload_sha=6d999616908c94c8f6543984ca129b7eebffb78171f51da790342dd92000637e
 voice_inputs_sha=71b7c0d1a2c08217157b87220d09a1f4544172e1e973d5e714fa8d2ad949afd3
 subset_name=camstudio-fluidr3-gm-subset-0-32-48-73.tar.gz
@@ -53,12 +50,33 @@ full_name=camstudio-fluidr3-gm-pack.tar.gz
 full_bytes=131822967
 full_sha=2d33ad556b82581530868cc3ecedc8ac3bbcc09d79ce935f99122982c7cf6c7e
 
-check_pin() { # dir name bytes sha256: exact archive pin and a matching .sha256 sidecar
-    f="$1/$2"
-    [ -f "$f" ] && [ ! -L "$f" ] || fail "missing $f (build it first)"
-    [ "$(wc -c < "$f" | tr -d '[:space:]')" = "$3" ] || fail "$2 size does not match its pin"
-    [ "$(shasum -a 256 < "$f" | awk '{print $1}')" = "$4" ] || fail "$2 SHA-256 does not match its pin"
-    [ "$(awk '{print $1}' "$f.sha256")" = "$4" ] || fail "$2.sha256 does not match its pin"
+# The Cam Group release leaf, also pinned by CamNotch's scripts/release.sh.
+release_identity=F13E5527F7F83774C9AB9F60534DBEF7F2A2892B
+bundle_id=com.camstudio.CamStudio
+license=Sources/StudioLoudness/COPYING.libebur128
+
+stage_pinned() ( # source-dir destination-dir name bytes sha256
+    source="$1/$3"
+    copy="$2/$3"
+    [ -f "$source" ] && [ ! -L "$source" ] || fail "missing $source (build it first)"
+    cp -P "$source" "$copy" || fail "could not copy $3"
+    [ -f "$copy" ] && [ ! -L "$copy" ] || fail "$3 is not a regular archive"
+    [ "$(wc -c < "$copy" | tr -d '[:space:]')" = "$4" ] || fail "$3 size does not match its pin"
+    [ "$(shasum -a 256 < "$copy" | awk '{print $1}')" = "$5" ] || fail "$3 SHA-256 does not match its pin"
+    # The Media verifiers need a sidecar. Never read one from the source directory.
+    printf '%s  %s\n' "$5" "$3" > "$copy.sha256"
+)
+
+plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$2/Contents/Info.plist"; }
+
+verify_publish_app() { # extracted app
+    [ "$(plist CFBundleIdentifier "$1")" = "$bundle_id" ] || fail "extracted app bundle ID must be $bundle_id"
+    [ "$(plist CFBundleExecutable "$1")" = CamStudio ] || fail "extracted app must name the CamStudio executable"
+    /usr/bin/lipo -verify_arch arm64 "$1/Contents/MacOS/CamStudio" || fail "extracted app has no arm64 slice"
+    [ "$tag" = "v$(plist CFBundleShortVersionString "$1")" ] || fail "tag must match the extracted app version (v<version>)"
+    /usr/bin/codesign --verify --all-architectures --strict \
+        -R="identifier \"$bundle_id\" and certificate leaf = H\"$release_identity\"" "$1" \
+        || fail "extracted app must be signed by the Cam Group release certificate (not ad-hoc)"
 }
 
 camkit_checks() { # label app
@@ -67,55 +85,72 @@ camkit_checks() { # label app
     sh "$kit/scripts/check-app.sh" "$2" || fail "CamKit app check failed ($1)"
 }
 
-# Helper and pack: the Media scripts verify structure and signing; the pins above verify identity.
-VOICE_RUNTIME_OUT="$voice_out" sh scripts/build-voice-runtime.sh --verify-only >/dev/null || fail "voice helper verification failed"
-voice_inputs=$(sh scripts/build-voice-runtime.sh --inputs-digest) || fail "voice helper inputs digest failed"
-[ "$voice_inputs" = "$voice_inputs_sha" ] || fail "voice helper inputs do not match their pin"
-voice_payload=$(sh scripts/build-voice-runtime.sh --payload-digest "$voice_out/$voice_name") || fail "voice helper payload digest failed"
-[ "$voice_payload" = "$voice_payload_sha" ] || fail "voice helper unsigned payload does not match its pin"
-MUSIC_PACK_OUT="$music_out" sh scripts/fetch-music-pack.sh --verify-only --subset "$subset_programs" || fail "subset music pack verification failed"
-MUSIC_PACK_OUT="$music_out" sh scripts/fetch-music-pack.sh --verify-only || fail "full music pack verification failed"
-check_pin "$music_out" "$subset_name" "$subset_bytes" "$subset_sha"
-check_pin "$music_out" "$full_name" "$full_bytes" "$full_sha"
+# Stage everything privately. Neither verification nor upload reopens a caller-owned archive.
+mkdir -p "$root/build"
+work=$(mktemp -d "$root/build/.release.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+candidate="$work/candidate"
+mkdir "$candidate" "$work/full" "$work/check"
+stage_pinned "$music_out" "$candidate" "$subset_name" "$subset_bytes" "$subset_sha"
+stage_pinned "$music_out" "$work/full" "$full_name" "$full_bytes" "$full_sha"
 
-# App: build unless given, check before archiving, archive, then check the extracted archive.
+# Build unless given an existing signed app. The staged copy includes the MIT notice before signing.
 if [ -z "$app" ]; then
-    CONFIGURATION=release sh scripts/build-app.sh
+    identity=-
+    if [ -n "$tag" ]; then identity=$release_identity; fi
+    CONFIGURATION=release CAMSTUDIO_SIGN_IDENTITY="$identity" sh scripts/build-app.sh
     app="$root/.build/app/CamStudio.app"
 fi
+case "$app" in /*) ;; *) app=$root/$app ;; esac
 [ -d "$app" ] || fail "missing app bundle $app"
-version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+version=$(plist CFBundleShortVersionString "$app")
+case "$version" in *[!0-9.]*) fail "invalid bundle version" ;; esac
+printf '%s\n' "$version" | grep -Exq '[0-9]+\.[0-9]+\.[0-9]+' || fail "invalid bundle version"
 zip_name="CamStudio-$version-macos-arm64.zip"
 camkit_checks "before archive" "$app"
 
-rm -rf "$out"
-mkdir -p "$out"
-/usr/bin/ditto -c -k --keepParent "$app" "$out/$zip_name"
-(cd "$out" && shasum -a 256 "$zip_name" > "$zip_name.sha256")
-check=$(mktemp -d "$out/.check.XXXXXX")
-trap 'rm -rf "$check"' EXIT
-/usr/bin/ditto -x -k "$out/$zip_name" "$check"
-extracted="$check/CamStudio.app"
+/usr/bin/ditto -c -k --keepParent "$app" "$candidate/$zip_name"
+(cd "$candidate" && shasum -a 256 "$zip_name" > "$zip_name.sha256")
+/usr/bin/ditto -x -k "$candidate/$zip_name" "$work/check"
+extracted="$work/check/CamStudio.app"
 camkit_checks "after archive" "$extracted"
-codesign --verify --deep --strict "$extracted" || fail "extracted app signature is invalid"
+/usr/bin/codesign --verify --deep --strict "$extracted" || fail "extracted app signature is invalid"
+[ "$(plist CFBundleShortVersionString "$extracted")" = "$version" ] || fail "app version changed during archiving"
+if [ -n "$tag" ]; then verify_publish_app "$extracted"; fi
+notice="$extracted/Contents/Resources/COPYING.libebur128"
+[ -f "$notice" ] && [ ! -L "$notice" ] && cmp -s "$license" "$notice" || fail "extracted app is missing the exact libebur128 MIT notice"
 if find "$extracted" \( -iname '*.sf2' -o -iname '*voice-runtime*' -o -iname 'camstudio-fluidr3*' \) | grep -q .; then
     fail "the app ZIP must not contain the voice helper or music pack"
 fi
 
-# Separate assets with their own .sha256 files, named after the archive.
-for pair in "$voice_out:$voice_name" "$music_out:$subset_name"; do
-    cp "${pair%%:*}/${pair#*:}" "${pair%%:*}/${pair#*:}.sha256" "$out/"
-    (cd "$out" && shasum -a 256 -c "${pair#*:}.sha256" >/dev/null) || fail "${pair#*:} does not match its .sha256 file"
-done
+# Only the pinned copies reach the Media verifiers, including in standalone --verify-only.
+voice_inputs=$(sh scripts/build-voice-runtime.sh --inputs-digest) || fail "voice helper inputs digest failed"
+[ "$voice_inputs" = "$voice_inputs_sha" ] || fail "voice helper inputs do not match their pin"
+python3 scripts/stage-voice-release.py "$voice_out/$voice_name" "$candidate/$voice_name" \
+    "$voice_payload_sha" "$release_identity" || fail "voice helper admission failed"
+(cd "$candidate" && shasum -a 256 "$voice_name" > "$voice_name.sha256")
+VOICE_RUNTIME_OUT="$candidate" sh scripts/build-voice-runtime.sh --verify-only --app "$extracted" >/dev/null || fail "voice helper verification failed"
+MUSIC_PACK_OUT="$candidate" sh scripts/fetch-music-pack.sh --verify-only --subset "$subset_programs" || fail "subset music pack verification failed"
+MUSIC_PACK_OUT="$work/full" sh scripts/fetch-music-pack.sh --verify-only || fail "full music pack verification failed"
 
-note "staged in $out:"
-(cd "$out" && ls -l "$zip_name" "$zip_name.sha256" "$voice_name" "$voice_name.sha256" "$subset_name" "$subset_name.sha256")
+# The verified release archive must contain the exact SF2 the app will open.
+/usr/bin/tar -xOf "$candidate/$subset_name" FluidR3-GM-pack/FluidR3_GM.sf2 > "$work/subset.sf2" \
+    || fail "cannot read the pinned subset bank"
+subset_bank_bytes=$(awk '/static let subsetBytes = / { gsub(/_/, "", $NF); print $NF }' Sources/StudioMedia/MusicPack.swift)
+subset_bank_sha=$(awk -F '"' '/static let subsetSHA256 = / { print $2 }' Sources/StudioMedia/MusicPack.swift)
+[ "$(wc -c < "$work/subset.sf2" | tr -d '[:space:]')" = "$subset_bank_bytes" ] &&
+    [ "$(shasum -a 256 < "$work/subset.sf2" | awk '{print $1}')" = "$subset_bank_sha" ] \
+    || fail "subset bank does not match MusicPack.swift"
 
-if [ -z "$tag" ]; then
-    note "verified; nothing published"
-    exit 0
+if [ -n "$tag" ]; then
+    command -v gh >/dev/null 2>&1 || fail "gh is required to publish"
+    (cd "$candidate" && gh release upload --repo vdqvinh2004/cam-studio "$tag" "$zip_name" "$zip_name.sha256" \
+        "$voice_name" "$voice_name.sha256" "$subset_name" "$subset_name.sha256")
+    note "published to $tag"
 fi
-command -v gh >/dev/null 2>&1 || fail "gh is required to publish"
-(cd "$out" && gh release upload "$tag" "$zip_name" "$zip_name.sha256" "$voice_name" "$voice_name.sha256" \
-    "$subset_name" "$subset_name.sha256")
-note "published to $tag"
+rm -rf "$out"
+mv "$candidate" "$out"
+note "staged in $out:"
+ls -l "$out/"
+if [ -z "$tag" ]; then note "verified; nothing published"; fi
