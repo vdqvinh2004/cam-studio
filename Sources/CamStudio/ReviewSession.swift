@@ -75,9 +75,10 @@ struct ReviewProviderClient: Sendable {
     private(set) var editStatus: EditStatus = .idle
     @ObservationIgnored private var editTask: Task<Void, Never>?
     @ObservationIgnored private var pendingEditID: UUID?
+    @ObservationIgnored private var editUndoObservers: [NSObjectProtocol] = []
 
     enum EditStatus: Equatable {
-        case idle, rendering, accepted, stale, failed
+        case idle, rendering, accepted, undone, stale, failed
     }
 
     /// A local, unconfirmed scoped change. Nothing is rendered or published until `confirmEdit`.
@@ -249,6 +250,7 @@ struct ReviewProviderClient: Sendable {
                                                        acceptedHead: proposal.intent.baseRevisionID, assets: graph)
                     try self.commit(candidate.episode, adding: candidate.createdAssets, in: document, undo: undo)
                     self.editStatus = .accepted
+                    self.observeEditHistory(undo)
                 }
             } catch {
                 if error as? ProjectPackageIO.Issue == .saveConflict || error as? ScopedEditError == .staleBase
@@ -268,6 +270,24 @@ struct ReviewProviderClient: Sendable {
     private func checkEdit(_ proposal: EditProposal, in document: StudioDocument) throws {
         try Task.checkCancellation()
         guard stillCurrent(proposal, in: document) else { throw ProjectPackageIO.Issue.saveConflict }
+    }
+
+    private func observeEditHistory(_ undo: UndoManager) {
+        for observer in editUndoObservers { NotificationCenter.default.removeObserver(observer) }
+        let center = NotificationCenter.default
+        let undoObserver = center.addObserver(forName: .NSUndoManagerDidUndoChange, object: undo, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.editStatus == .accepted else { return }
+                self.editStatus = .undone
+            }
+        }
+        let redoObserver = center.addObserver(forName: .NSUndoManagerDidRedoChange, object: undo, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.editStatus == .undone else { return }
+                self.editStatus = .accepted
+            }
+        }
+        editUndoObservers = [undoObserver, redoObserver]
     }
 
     func cancel() {

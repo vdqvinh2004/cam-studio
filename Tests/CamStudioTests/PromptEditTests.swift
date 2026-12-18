@@ -39,6 +39,17 @@ import Testing
         }
     }
 
+    @Test func editStatusTextUpdatesAfterUndoInBothLanguages() {
+        CamLanguage.$override.withValue(false) {
+            #expect(PromptEditView.editStatusMessage(.accepted) == "Change applied. Choose Undo to revert it.")
+            #expect(PromptEditView.editStatusMessage(.undone) == "Change undone. Choose Redo to reapply it.")
+        }
+        CamLanguage.$override.withValue(true) {
+            #expect(PromptEditView.editStatusMessage(.accepted) == "Đã áp dụng thay đổi. Chọn Hoàn tác để khôi phục.")
+            #expect(PromptEditView.editStatusMessage(.undone) == "Đã hoàn tác thay đổi. Chọn Làm lại để áp dụng lại.")
+        }
+    }
+
     @Test func proposedGradeLeavesAcceptedPackageIntactUntilConfirmationAndSupportsUndoRedo() async throws {
         try await withPreparedEdit { document, url, saved in
             let before = try #require(document.activeEpisode)

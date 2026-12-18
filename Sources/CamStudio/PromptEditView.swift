@@ -59,7 +59,7 @@ struct PromptEditView: View {
                 Text(reason).foregroundStyle(.secondary)
             }
             if session.isEditing { ProgressView(studioText("Re-rendering the scene…")) }
-            if let message = statusMessage { Text(message).foregroundStyle(.secondary) }
+            if let message = Self.editStatusMessage(session.editStatus) { Text(message).foregroundStyle(.secondary) }
         }
         .confirmationDialog(studioText("Apply this change?"), isPresented: Binding(get: { proposal != nil }, set: { if !$0 { cancelProposal() } }),
                             presenting: proposal) { request in
@@ -73,10 +73,11 @@ struct PromptEditView: View {
         }
     }
 
-    private var statusMessage: String? {
-        switch session.editStatus {
+    static func editStatusMessage(_ status: ReviewSession.EditStatus) -> String? {
+        switch status {
         case .idle, .rendering: nil
         case .accepted: studioText("Change applied. Choose Undo to revert it.")
+        case .undone: studioText("Change undone. Choose Redo to reapply it.")
         case .stale: studioText("The project changed. Preview the change again.")
         case .failed: studioText("Couldn’t apply this change. The project is unchanged.")
         }

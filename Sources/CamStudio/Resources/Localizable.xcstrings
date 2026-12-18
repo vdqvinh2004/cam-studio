@@ -116,6 +116,7 @@
     "Apply Change": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Áp dụng thay đổi"}}}},
     "Re-renders %d item and keeps %d others unchanged. You can undo this.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Dựng lại %d mục và giữ nguyên %d mục khác. Bạn có thể hoàn tác."}}}},
     "Change applied. Choose Undo to revert it.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đã áp dụng thay đổi. Chọn Hoàn tác để khôi phục."}}}},
+    "Change undone. Choose Redo to reapply it.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đã hoàn tác thay đổi. Chọn Làm lại để áp dụng lại."}}}},
     "The project changed. Preview the change again.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Dự án đã thay đổi. Hãy xem trước thay đổi lại."}}}},
     "Couldn’t apply this change. The project is unchanged.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Không thể áp dụng thay đổi này. Dự án không bị thay đổi."}}}},
     "Conflicting facts": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Dữ kiện mâu thuẫn"}}}},

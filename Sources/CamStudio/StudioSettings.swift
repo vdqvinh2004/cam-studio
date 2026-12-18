@@ -107,6 +107,7 @@ private struct ProviderTerms: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(studioText("Provider terms")).font(.headline).accessibilityAddTraits(.isHeader)
             Text(studioText("You are responsible for your own provider account and plan terms. CamStudio does not sign you in, switch providers, or fall back to paid API usage."))
+                .fixedSize(horizontal: false, vertical: true)
             ForEach(ProviderVendor.allCases, id: \.self) { provider in
                 Link(provider.displayName, destination: provider.termsURL)
                     .accessibilityLabel(String(format: studioText("%@ terms"), provider.displayName))

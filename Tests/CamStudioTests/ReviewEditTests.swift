@@ -38,8 +38,10 @@ import Testing
         undo.undo()
         #expect(document.activeEpisode == before)
         #expect(document.head?.id == beforeHead)
+        #expect(session.editStatus == .undone)
         undo.redo()
         #expect(document.activeEpisode == edited)
+        #expect(session.editStatus == .accepted)
     }
 
     @Test func aProposalGoesStaleWhenTheDocumentMovesOrIsDismissed() async throws {
