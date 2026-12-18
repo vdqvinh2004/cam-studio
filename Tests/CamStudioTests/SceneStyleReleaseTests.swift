@@ -134,6 +134,31 @@ import Testing
         }
     }
 
+    @Test func trialSummaryRefusesReleaseWhileAnyPromptIsUnattempted() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "SceneStyleRelease-\(UUID())",
+                                                                    directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let evidence = root.appending(path: "evidence.json")
+        let output = root.appending(path: "record.json")
+        let entries: [[String: Any]] = (0..<20).map { index in
+            ["index": index + 1, "prompt": "prompt \(index + 1)", "attempted": index != 19,
+             "firstTryValid": index < 19, "withinCapValid": index < 19,
+             "callsUsed": 1, "durationsMs": [1], "refusalReasons": []]
+        }
+        let payload: [String: Any] = ["style": StyleRelease.Style.pixel.rawValue, "route": "claude",
+                                      "prompts": 20, "perPrompt": entries]
+        try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]).write(to: evidence)
+        let (status, log) = try runTrialSummary(evidence: evidence, output: output)
+        #expect(status == 0, "\(log)")
+        let data = try Data(contentsOf: output)
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["firstTryValid"] as? Int == 19)
+        #expect(object["afterFollowUpsValid"] as? Int == 19)
+        #expect(object["released"] as? Bool == false, "\(log)")
+        #expect(StyleRelease.decode(data).first?.released == false)
+    }
+
     @Test func shippedBundleContainsTheCheckedStyleCatalog() throws {
         let source = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

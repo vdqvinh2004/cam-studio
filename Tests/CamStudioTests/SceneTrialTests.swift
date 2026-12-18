@@ -86,6 +86,23 @@ struct SceneTrialPromptFile: Equatable, Sendable {
 
 /// Runs one committed prompt set sequentially through `SceneAuthoring` and a fresh `ProviderBatchConsent`
 /// per prompt (one draft plus up to two repair/revise follow-ups, cap 3). Every attempt is recorded.
+enum SceneTrialRefusal: Error, Equatable, CustomStringConvertible, Sendable {
+    case rangeOutsidePromptSet(ClosedRange<Int>, promptCount: Int)
+    case mismatchedEvidence(String)
+    case attemptedRange(ClosedRange<Int>)
+
+    var description: String {
+        switch self {
+        case let .rangeOutsidePromptSet(range, promptCount):
+            return "batch range \(range.lowerBound)-\(range.upperBound) is outside 1-\(promptCount)"
+        case let .mismatchedEvidence(path):
+            return "existing evidence style, route or prompt-set digest does not match: \(path)"
+        case let .attemptedRange(range):
+            return "batch range \(range.lowerBound)-\(range.upperBound) already has attempted entries; use --rerun to replace them"
+        }
+    }
+}
+
 struct SceneTrialRunner: Sendable {
     let style: StyleRelease.Style
     let route: ProviderRoute
@@ -95,6 +112,23 @@ struct SceneTrialRunner: Sendable {
     let prompts: [String]
     let promptSetDigest: String
     let output: URL
+    let range: ClosedRange<Int>?
+    let rerun: Bool
+
+    init(style: StyleRelease.Style, route: ProviderRoute, identity: ProviderCLIIdentity,
+         authorization: ProviderAuthorization, authoring: SceneAuthoring, prompts: [String],
+         promptSetDigest: String, output: URL, range: ClosedRange<Int>? = nil, rerun: Bool = false) {
+        self.style = style
+        self.route = route
+        self.identity = identity
+        self.authorization = authorization
+        self.authoring = authoring
+        self.prompts = prompts
+        self.promptSetDigest = promptSetDigest
+        self.output = output
+        self.range = range
+        self.rerun = rerun
+    }
 
     private static func inputs(for prompt: String) -> ScenePromptInputs {
         ScenePromptInputs(shotBrief: prompt, approvedFacts: [], characterNames: ["mika"],
@@ -319,13 +353,41 @@ struct SceneTrialRunner: Sendable {
         let lintInput = Self.lintInput()
         var completed: [Int: SceneTrialPromptResult] = [:]
         var stop: String?
+        var indices = Array(prompts.indices.map { $0 + 1 })
+        if let range {
+            guard range.lowerBound >= 1, range.upperBound <= prompts.count else {
+                throw SceneTrialRefusal.rangeOutsidePromptSet(range, promptCount: prompts.count)
+            }
+            indices = Array(range)
+            if FileManager.default.fileExists(atPath: output.path) {
+                let existing = try JSONDecoder().decode(SceneTrialEvidence.self,
+                                                       from: try Data(contentsOf: output))
+                guard existing.style == style.rawValue, existing.route == route.provider.rawValue,
+                      existing.promptSetDigest == promptSetDigest, existing.prompts == prompts.count,
+                      existing.perPrompt.count == prompts.count else {
+                    throw SceneTrialRefusal.mismatchedEvidence(output.path)
+                }
+                let inRange = existing.perPrompt.filter { range.contains($0.index) }
+                if !rerun && inRange.contains(where: \.attempted) {
+                    throw SceneTrialRefusal.attemptedRange(range)
+                }
+                for item in existing.perPrompt where !range.contains(item.index) {
+                    let slot = item.index - 1
+                    guard slot >= 0, slot < prompts.count, item.prompt == prompts[slot] else {
+                        throw SceneTrialRefusal.mismatchedEvidence(output.path)
+                    }
+                    completed[slot] = item
+                }
+            }
+        }
         try SceneTrialEvidence.make(style: style.rawValue, route: route.provider.rawValue,
                                     promptSetDigest: promptSetDigest, prompts: prompts,
                                     completed: completed, stopped: nil).write(to: output)
-        for (index, prompt) in prompts.enumerated() {
-            let (result, stopReason) = await runPrompt(index: index + 1, prompt: prompt, context: context,
+        for index in indices {
+            let prompt = prompts[index - 1]
+            let (result, stopReason) = await runPrompt(index: index, prompt: prompt, context: context,
                                                       lintInput: lintInput)
-            completed[index] = result
+            completed[index - 1] = result
             let evidence = SceneTrialEvidence.make(style: style.rawValue, route: route.provider.rawValue,
                                                    promptSetDigest: promptSetDigest, prompts: prompts,
                                                    completed: completed, stopped: stopReason)
@@ -650,6 +712,131 @@ struct SceneTrialTests {
         #expect(!FileManager.default.fileExists(atPath: count.path))
         #expect(!FileManager.default.fileExists(atPath: sandbox.path("trial.json").path))
     }
+
+    @Test("scene-trial.sh --batch shows the batch prompt count and 15-call cap")
+    func scriptBatchShowsCountAndRequiresApproval() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let sandbox = try Sandbox()
+        let count = sandbox.path("calls")
+        let fake = try sandbox.writeScript("fake-cli", "#!/bin/sh\nprintf 'x\\n' >> '\(count.path)'\n")
+        let process = Process()
+        process.executableURL = URL(filePath: "/bin/sh")
+        process.arguments = [root.appending(path: "scripts/scene-trial.sh").path,
+                             "pixel", "codex", "--batch", "2"]
+        var environment = ProcessInfo.processInfo.environment
+        environment["CAMSTUDIO_SCENE_TRIAL_FAKE_CHILD"] = fake.path
+        environment["CAMSTUDIO_SCENE_TRIAL_OUTPUT"] = sandbox.path("trial.json").path
+        process.environment = environment
+        let input = Pipe()
+        let output = Pipe()
+        let error = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = error
+        try process.run()
+        try input.fileHandleForWriting.write(contentsOf: Data("no\n".utf8))
+        try input.fileHandleForWriting.close()
+        process.waitUntilExit()
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            + String(decoding: error.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        #expect(process.terminationStatus != 0)
+        #expect(text.contains("Batch 2: prompts 6-10"))
+        #expect(text.contains("Batch prompt count: 5"))
+        #expect(text.contains("Total call count: up to 15 calls"))
+        #expect(text.contains("Not approved. No provider calls were made."))
+        #expect(!FileManager.default.fileExists(atPath: count.path))
+        #expect(!FileManager.default.fileExists(atPath: sandbox.path("trial.json").path))
+    }
+
+    @Test("a batch runs only its range and merges into the existing evidence")
+    func batchRangeMergesEvidence() async throws {
+        let sandbox = try Sandbox()
+        let count = sandbox.path("calls")
+        let route = try #require(ProviderRoute(provider: .codex, capability: .scene))
+        let child = try makeFakeChild(sandbox, name: "fake-cli", scene: SceneFixture.clean(style: .pixel),
+                                      count: count)
+        let configured = try sandbox.configure(route: route, child: child)
+        let output = sandbox.path("pixel-codex.json")
+        let prompts = (1...10).map { "prompt \($0)" }
+        let first = try await SceneTrialRunner(style: .pixel, route: route, identity: configured.identity,
+                                               authorization: configured.authorization, authoring: configured.authoring,
+                                               prompts: prompts, promptSetDigest: "full-digest", output: output,
+                                               range: 1...5).run()
+        #expect(first.prompts == 10 && first.promptSetDigest == "full-digest")
+        #expect(first.perPrompt.map(\.attempted) == Array(repeating: true, count: 5)
+            + Array(repeating: false, count: 5))
+        #expect(first.firstTryValid == 5 && first.withinCapValid == 5 && first.totalCalls == 5)
+        let firstBatch = Array(first.perPrompt.prefix(5))
+        #expect(try String(contentsOf: count, encoding: .utf8).split(separator: "\n").count == 5)
+
+        let second = try await SceneTrialRunner(style: .pixel, route: route, identity: configured.identity,
+                                                authorization: configured.authorization, authoring: configured.authoring,
+                                                prompts: prompts, promptSetDigest: "full-digest", output: output,
+                                                range: 6...10).run()
+        #expect(Array(second.perPrompt.prefix(5)) == firstBatch)
+        #expect(second.perPrompt.allSatisfy { $0.attempted })
+        #expect(second.prompts == 10 && second.promptSetDigest == "full-digest")
+        #expect(second.firstTryValid == 10 && second.withinCapValid == 10 && second.totalCalls == 10)
+        #expect(try String(contentsOf: count, encoding: .utf8).split(separator: "\n").count == 10)
+        #expect(try JSONDecoder().decode(SceneTrialEvidence.self, from: Data(contentsOf: output)) == second)
+    }
+
+    @Test("batch merge refuses repeat and mismatched evidence unless rerun is given")
+    func batchMergeRefusals() async throws {
+        let sandbox = try Sandbox()
+        let count = sandbox.path("calls")
+        let route = try #require(ProviderRoute(provider: .codex, capability: .scene))
+        let otherRoute = try #require(ProviderRoute(provider: .claude, capability: .scene))
+        let child = try makeFakeChild(sandbox, name: "fake-cli", scene: SceneFixture.clean(style: .pixel),
+                                      count: count)
+        let configured = try sandbox.configure(route: route, child: child)
+        let output = sandbox.path("evidence.json")
+        let prompts = (1...10).map { "prompt \($0)" }
+
+        func runner(style: StyleRelease.Style = .pixel, route: ProviderRoute, digest: String = "full-digest",
+                    range: ClosedRange<Int>, rerun: Bool = false) -> SceneTrialRunner {
+            SceneTrialRunner(style: style, route: route, identity: configured.identity,
+                             authorization: configured.authorization, authoring: configured.authoring,
+                             prompts: prompts, promptSetDigest: digest, output: output, range: range, rerun: rerun)
+        }
+
+        _ = try await runner(route: route, range: 1...5).run()
+        let callsAfterFirst = try String(contentsOf: count, encoding: .utf8).split(separator: "\n").count
+        #expect(callsAfterFirst == 5)
+
+        do {
+            _ = try await runner(route: route, range: 1...5).run()
+            Issue.record("repeat batch should be refused without rerun")
+        } catch let refusal as SceneTrialRefusal {
+            #expect(refusal == .attemptedRange(1...5))
+        }
+        do {
+            _ = try await runner(route: route, digest: "other-digest", range: 6...10).run()
+            Issue.record("digest mismatch should be refused")
+        } catch let refusal as SceneTrialRefusal {
+            #expect(refusal == .mismatchedEvidence(output.path))
+        }
+        do {
+            _ = try await runner(style: .flat, route: route, range: 6...10).run()
+            Issue.record("style mismatch should be refused")
+        } catch let refusal as SceneTrialRefusal {
+            #expect(refusal == .mismatchedEvidence(output.path))
+        }
+        do {
+            _ = try await runner(route: otherRoute, range: 6...10).run()
+            Issue.record("route mismatch should be refused")
+        } catch let refusal as SceneTrialRefusal {
+            #expect(refusal == .mismatchedEvidence(output.path))
+        }
+        let callsBeforeRerun = try String(contentsOf: count, encoding: .utf8).split(separator: "\n").count
+        #expect(callsBeforeRerun == callsAfterFirst)
+
+        let rerun = try await runner(route: route, range: 1...5, rerun: true).run()
+        #expect(rerun.totalCalls == 5 && rerun.perPrompt.prefix(5).allSatisfy { $0.attempted })
+        #expect(rerun.perPrompt.suffix(5).allSatisfy { !$0.attempted })
+        #expect(try String(contentsOf: count, encoding: .utf8).split(separator: "\n").count == 10)
+    }
 }
 
 @Suite struct SceneTrialHarnessTests {
@@ -673,6 +860,18 @@ struct SceneTrialTests {
         let promptsURL = URL(fileURLWithPath: try #require(env["CAMSTUDIO_SCENE_TRIAL_PROMPTS"]))
         let outputURL = URL(fileURLWithPath: try #require(env["CAMSTUDIO_SCENE_TRIAL_OUTPUT"]))
         let promptFile = try SceneTrialPromptFile.load(promptsURL)
+        let range: ClosedRange<Int>?
+        if let rawRange = env["CAMSTUDIO_SCENE_TRIAL_RANGE"], !rawRange.isEmpty {
+            let parts = rawRange.split(separator: "-", omittingEmptySubsequences: false)
+            guard parts.count == 2, let lower = Int(parts[0]), let upper = Int(parts[1]),
+                  lower >= 1, lower <= upper else {
+                throw SceneTrialHarnessFailure.invalidRange(rawRange)
+            }
+            range = lower...upper
+        } else {
+            range = nil
+        }
+        let rerun = env["CAMSTUDIO_SCENE_TRIAL_RERUN"] == "1"
 
         if let childPath = env["CAMSTUDIO_SCENE_TRIAL_FAKE_CHILD"], !childPath.isEmpty {
             let root = try Self.tempDirectory()
@@ -693,7 +892,7 @@ struct SceneTrialTests {
             let runner = SceneTrialRunner(style: style, route: route, identity: identity,
                                           authorization: authorization, authoring: authoring,
                                           prompts: promptFile.lines, promptSetDigest: promptFile.digest,
-                                          output: outputURL)
+                                          output: outputURL, range: range, rerun: rerun)
             let evidence = try await runner.run()
             print("SCENE_TRIAL_RESULT prompts=\(evidence.prompts) firstTryValid=\(evidence.firstTryValid) withinCapValid=\(evidence.withinCapValid) calls=\(evidence.totalCalls) stopped=\(evidence.stopped ?? "none")")
             return
@@ -709,7 +908,9 @@ struct SceneTrialTests {
             let evidence = SceneTrialEvidence.notRun(style: style.rawValue, route: vendor.rawValue,
                                                      promptSetDigest: promptFile.digest, prompts: promptFile.lines,
                                                      stopped: "routeNotQualified:\(SceneTrialRunner.failureDescription(failure))")
-            try evidence.write(to: outputURL)
+            if range == nil || !FileManager.default.fileExists(atPath: outputURL.path) {
+                try evidence.write(to: outputURL)
+            }
             print("SCENE_TRIAL_STOPPED routeNotQualified")
             return
         }
@@ -718,7 +919,9 @@ struct SceneTrialTests {
             let evidence = SceneTrialEvidence.notRun(style: style.rawValue, route: vendor.rawValue,
                                                      promptSetDigest: promptFile.digest, prompts: promptFile.lines,
                                                      stopped: "routeNotQualified:qualificationMissing")
-            try evidence.write(to: outputURL)
+            if range == nil || !FileManager.default.fileExists(atPath: outputURL.path) {
+                try evidence.write(to: outputURL)
+            }
             print("SCENE_TRIAL_STOPPED routeNotQualified")
             return
         }
@@ -729,12 +932,12 @@ struct SceneTrialTests {
         let runner = SceneTrialRunner(style: style, route: route, identity: identity,
                                       authorization: authorization, authoring: authoring,
                                       prompts: promptFile.lines, promptSetDigest: promptFile.digest,
-                                      output: outputURL)
+                                      output: outputURL, range: range, rerun: rerun)
         let evidence = try await runner.run()
         print("SCENE_TRIAL_RESULT prompts=\(evidence.prompts) firstTryValid=\(evidence.firstTryValid) withinCapValid=\(evidence.withinCapValid) calls=\(evidence.totalCalls) stopped=\(evidence.stopped ?? "none")")
     }
 }
 
 private enum SceneTrialHarnessFailure: Error {
-    case invalidFakeChild, qualificationSetup
+    case invalidFakeChild, qualificationSetup, invalidRange(String)
 }

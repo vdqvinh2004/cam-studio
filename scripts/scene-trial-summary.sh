@@ -55,9 +55,13 @@ if declared is not None and declared != prompts:
 
 first_try = 0
 within_cap = 0
+all_attempted = True
 for index, item in enumerate(records):
     if not isinstance(item, dict):
         fail(f"perPrompt[{index}] is not an object")
+    if item.get("attempted") is not True:
+        all_attempted = False
+        continue
     if item.get("firstTryValid") is True:
         first_try += 1
     if item.get("withinCapValid") is True:
@@ -70,7 +74,8 @@ except OSError as error:
     fail(f"cannot read committed prompt set: {error}")
 
 released = (
-    prompts == 20
+    all_attempted
+    and prompts == 20
     and 16 <= first_try <= 20
     and 19 <= within_cap <= 20
     and first_try <= within_cap
