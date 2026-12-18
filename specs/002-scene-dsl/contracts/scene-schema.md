@@ -25,7 +25,7 @@ Sizes marked "of width" are fractions of width. Colour is `#RRGGBB`, `#RRGGBBAA`
 | `text` | slot, x, y, size, color, align, weight (no literal text) |
 | `pixelGrid` | x, y, w, rows, colors |
 | `particles` | preset, seed, count, x,y,w,h, size, color |
-| `image` | assetDigest, x,y,w,h, fit |
+| `image` | assetDigest, x,y,w,h, fit (`cover` or `contain`) |
 | `character` | ref, pose, expression, x, y, size |
 
 Text `slot` forms: `{"slot":"productName"}`, `{"slot":"line","id":"<script line id>"}`,
@@ -55,7 +55,7 @@ list (position, size, opacity, rotation of whole node, fill). `ease`: `linear|in
 
 `unsupportedVersion`, `unknownKey`, `unknownKind`, `badNumber`, `outOfRange`, `badColor`, `duplicateID`,
 `badReference` (asset, character, pose, expression, slot ID, palette index), `textSource`, `tooManyNodes`,
-`pathTooLong`, `tooManyPoints`, `gridTooLarge`, `tooManyParticles`, `tooManyEffects`, `sceneTooLarge`,
+`pathTooLong`, `tooManyPoints`, `gridTooLarge`, `tooManyParticles`, `tooManyEffects`, `sceneTooLarge`, `textTooLong` (resolved text over 140 characters),
 `badKeyframe`, `costOverBudget`, `deadlineExceeded`, `styleNotReleased`. Each carries a path (for example
 `nodes[3].d`) and is shown with plain EN/VI text.
 

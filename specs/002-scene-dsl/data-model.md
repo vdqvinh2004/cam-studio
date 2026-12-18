@@ -31,8 +31,8 @@ shapes are in [contracts/scene-schema.md](contracts/scene-schema.md). Terms foll
 | `poly.pts` | 3-256 points. |
 | `pixelGrid` | Rectangular rows, at most 128x128, colour map entries valid; non-mapped characters transparent. |
 | `particles` | `preset` from the allow-list, `count` at most 2000 scene-wide, integer `seed`. |
-| `text` | `slot` is one of `productName`, `line(id)`, `fact(id)`, `label(name)`; IDs must resolve in the episode; no literal strings. Size 0.01-0.2 of width. |
-| `image` | `assetDigest` of an admitted exportable photo; `illustrative` flag follows 001 rules; no URLs or paths. |
+| `text` | `slot` is one of `productName`, `line(id)`, `fact(id)`, `label(name)`; IDs must resolve in the episode; no literal strings. Size 0.01-0.2 of width. Resolved text per slot at most 140 characters per edition (`textTooLong`). |
+| `image` | `assetDigest` of an admitted `photo` asset; export requires `Asset.exportUse` = `cleared` (otherwise refused, `badReference`); the illustrative label follows 001 rights rules and lives on the asset, not the node; no URLs or paths. |
 | `character` | `ref` names an approved character; `pose` and `expression` must be in its sets; position and size bounded. No trait overrides. |
 | Totals | At most 8,000 points per scene, 20,000 grid cells per scene, 400 nodes. |
 
@@ -56,12 +56,13 @@ shapes are in [contracts/scene-schema.md](contracts/scene-schema.md). Terms foll
 | `ShotVisual.layers` | For `scene`: exactly one `.scene(SceneV1)`; `palette`, `grade` and `keyframes` follow 001 meaning (keyframes derived from `Scene.camera`). |
 | `Shot.renderAssetDigest` | Hash of accepted rendered media; absent until accepted. |
 | Validation | A scene shot is valid only if its scene validates against the current episode (slots, assets, characters) and its draw cost is within budget. |
+| Package format | Scene-bearing packages are refused unmodified by pre-002 readers. The mechanism (format version or refusal of an unknown template) is fixed by the R-08 evidence (T006) before T066; packages without scene shots keep their current bytes and version. |
 
 ## SceneAttempt, ValidationReport, Finding, Candidate (Core values, App state)
 
 | Entity | Constraint |
 |---|---|
-| `SceneAttempt` | Request ID, base revision, shot ID, style, `callsUsed` 0-3, `callCap` 3, terminal outcome; not accepted history. |
+| `SceneAttempt` | Request ID, base revision, shot ID, style, `callsUsed` 0-3, `callCap` 3, per-call approval record (one per call, 001 `Attempt.consent`), terminal outcome; not accepted history. |
 | `ValidationReport` | Pass, or ordered list of `{reason, path, limit?}` from a closed reason list; never contains model text beyond the offending key name and path. |
 | `Finding` | Source `lint` or `critic`; kind from the lint list; target node ID; plain-language text in EN and VI. |
 | `Candidate` | A validated scene awaiting accept/discard; at most one per shot; commits only against the unchanged base head. |

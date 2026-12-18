@@ -27,25 +27,27 @@ JSON mode, so tasks must test the real structured mode. A partial draw is never 
 
 ## Consent
 
+Consent is per operation (Constitution 2.0.0 II(b); 001 `Attempt.consent` is single-operation and not reusable).
 Before the first call the approval sheet shows: the call cap (3), that follow-ups may run, which data go to the
 vendor (shot brief text, approved fact text and character names, scene data, finding text) and the provider
-route. One approval covers this request's calls; it ends at the first terminal outcome, cancel, route change or
-qualification loss. Declining or cancelling sends nothing. Each call re-checks route enabled, runtime
-qualification and billing guards; any failure ends the request with a distinct reason. This reading of
-exact-operation consent is flagged for confirmation against the 001 provider contract (research R-04).
+route. That approval covers the draft call only. Before each follow-up (`sceneRepair` or `sceneRevise`), the app
+shows that call's data and the calls used and left, and sends only after a new explicit approval. Declining or
+cancelling sends nothing further and ends the request; the last valid candidate, if any, stays a candidate.
+Each call re-checks route enabled, runtime qualification and billing guards; any failure ends the request with a
+distinct reason. The exact wording is confirmed against the 001 provider contract (research R-04, T003, T004).
 
 ## Request flow
 
-1. Style must be released (OD-3). 2. User approves. 3. `sceneDraft`. 4. Core validates; on failure and calls left,
+1. Style must be released (OD-3). 2. User approves. 3. `sceneDraft`. 4. Core validates; on a validation refusal (not an uncertain outcome such as timeout or lost response) and calls left,
 `sceneRepair` with the report; on success run lint. 5. If lint has findings and calls remain, offer `sceneRevise`
-(user may skip). 6. Each valid result is a candidate; only the user's accept commits it. 7. A request ending
+(user may skip; it sends only after its own approval). 6. Each valid result is a candidate; only the user's accept commits it. 7. A request ending
 without a valid candidate leaves the shot unchanged and shows the failure.
 
 ## Fixed lint (no model, in Media)
 
 Text fits its slot in both editions (no clipping, at most the allowed line count), contrast ratio at least 4.5:1
-for text over its measured backdrop, safe margins (6% default), nothing wholly off canvas, overlap ratio between
-text and non-background nodes below a threshold, scene not empty. Findings carry node IDs and plain text.
+for text over its measured backdrop, safe margins (6% default), nothing wholly off canvas, overlap of a text box
+by a non-background node at most 25% of the text box area (initial; tuned in T050), scene not empty. Findings carry node IDs and plain text.
 
 ## Style trials (OD-3)
 
