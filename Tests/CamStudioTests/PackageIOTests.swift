@@ -266,12 +266,20 @@ import Testing
             let parent = directory.resolvingSymlinksInPath()
             let url = parent.appending(path: "Photo.camstudio")
             let fixture = try packageWithPhoto()
-            let original = replacing ? try saveAndReopen(fixture, to: url) : nil
+            let cache = ProjectPackageIO.VolumeProbeCache()
+            let original: ProjectPackage?
+            if replacing {
+                original = try ProjectPackageIO.save(fixture, to: url, expecting: nil, volumeCache: cache)
+            } else {
+                let prime = parent.appending(path: "Prime.camstudio")
+                _ = try ProjectPackageIO.save(fixture, to: prime, expecting: nil, volumeCache: cache)
+                try FileManager.default.removeItem(at: prime)
+                original = nil
+            }
             let originalToken = original?.graph.project.saveToken
             let parentInode = try inode(at: parent.path)
             var flushed: [ino_t] = []
             var stagedCount = 0
-            var parentProbeCount = 0
             var publishedToken: UUID?
             let saved = try ProjectPackageIO.save(original ?? fixture, to: url, expecting: originalToken,
                 beforePublish: {
@@ -282,7 +290,6 @@ import Testing
                     let paths = [root] + contents.compactMap { ($0 as? String).map { root + "/" + $0 } }
                     let byInode = try Dictionary(uniqueKeysWithValues: paths.map { (try inode(at: $0), $0) })
                     stagedCount = paths.count
-                    #expect(parentProbeCount == 1)
                     #expect(Set(flushed) == Set(byInode.keys))
                     #expect(flushed.count == stagedCount)
                     var seen: [String] = []
@@ -294,10 +301,6 @@ import Testing
                 }, sync: { fd, command in
                     #expect(command == F_FULLFSYNC)
                     let item = try inode(of: fd)
-                    if item == parentInode && parentProbeCount == 0 {
-                        parentProbeCount = 1
-                        return
-                    }
                     if item == parentInode {
                         #expect(flushed.count == stagedCount)
                         publishedToken = try ProjectPackageIO.manifestCoordinated(at: url).saveToken
@@ -306,8 +309,7 @@ import Testing
                         #expect((try? ProjectPackageIO.manifestCoordinated(at: url).saveToken) == originalToken)
                     }
                     flushed.append(item)
-                })
-            #expect(parentProbeCount == 1)
+                }, volumeCache: cache)
             #expect(flushed.last == parentInode)
             #expect(flushed.count == stagedCount + 1)
             #expect(publishedToken == saved.graph.project.saveToken)
@@ -323,6 +325,7 @@ import Testing
             let original = try saveAndReopen(packageWithPhoto(), to: url)
             let next = try appendingRevision(to: original)
             let parentInode = try inode(at: parent.path)
+            let cache = ProjectPackageIO.VolumeProbeCache()
             var parentSyncs = 0
             let sync: ProjectPackageIO.Sync = { fd, _ in
                 if try inode(of: fd) == parentInode {
@@ -334,7 +337,8 @@ import Testing
                 }
             }
             func save() throws {
-                try ProjectPackageIO.save(next, to: url, expecting: original.graph.project.saveToken, sync: sync)
+                try ProjectPackageIO.save(next, to: url, expecting: original.graph.project.saveToken,
+                                          sync: sync, volumeCache: cache)
             }
             let siblings: () throws -> [String] = { try FileManager.default.contentsOfDirectory(atPath: parent.path) }
             if failAfterRename {
@@ -360,6 +364,7 @@ import Testing
             let next = try appendingRevision(to: original)
             let before = try ProjectPackageIO.read(from: url).graph.project
             let parentInode = try inode(at: parent.path)
+            let cache = ProjectPackageIO.VolumeProbeCache()
             var synced: [ino_t] = []
             let sync: ProjectPackageIO.Sync = { fd, _ in
                 let item = try inode(of: fd)
@@ -370,7 +375,13 @@ import Testing
                 }
             }
             #expect(throws: ProjectPackageIO.Issue.unsupportedSaveVolume) {
-                try ProjectPackageIO.save(next, to: url, expecting: original.graph.project.saveToken, sync: sync)
+                try ProjectPackageIO.save(next, to: url, expecting: original.graph.project.saveToken,
+                                          sync: sync, volumeCache: cache)
+            }
+            #expect(synced == [parentInode])
+            #expect(throws: ProjectPackageIO.Issue.unsupportedSaveVolume) {
+                try ProjectPackageIO.save(next, to: url, expecting: original.graph.project.saveToken,
+                                          sync: sync, volumeCache: cache)
             }
             #expect(synced == [parentInode])
             #expect(try ProjectPackageIO.read(from: url).graph.project == before)

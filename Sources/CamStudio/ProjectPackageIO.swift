@@ -160,6 +160,33 @@ enum ProjectPackageIO {
 
     typealias Sync = (Int32, Int32) throws -> Void
 
+    /// Process-local cache of parent-volume F_FULLFSYNC support, keyed by `statfs.f_fsid`.
+    final class VolumeProbeCache: @unchecked Sendable {
+        struct VolumeID: Hashable {
+            let first: Int32
+            let second: Int32
+        }
+
+        private let lock = NSLock()
+        private var states: [VolumeID: Bool] = [:]
+
+        static let shared = VolumeProbeCache()
+
+        func probe(_ id: VolumeID, _ body: () throws -> Void) throws {
+            lock.lock()
+            defer { lock.unlock() }
+            if let supported = states[id] {
+                if !supported { throw Issue.unsupportedSaveVolume }
+                return
+            }
+            do { try body() } catch Issue.unsupportedSaveVolume {
+                states[id] = false
+                throw Issue.unsupportedSaveVolume
+            }
+            states[id] = true
+        }
+    }
+
     private static let jsonLimit = 4 * 1024 * 1024
     private static let mediaLimit = 256 * 1024 * 1024
     private static let totalLimit = 1024 * 1024 * 1024
@@ -203,14 +230,16 @@ enum ProjectPackageIO {
     static func save(_ package: ProjectPackage, to url: URL, expecting token: UUID?,
                      beforePublish: () throws -> Void = {},
                      onAssetWrite: ((String) throws -> Void)? = nil,
-                     sync: @escaping Sync = syncDescriptor) throws -> ProjectPackage {
+                     sync: @escaping Sync = syncDescriptor,
+                     volumeCache: VolumeProbeCache = .shared) throws -> ProjectPackage {
         let coordinator = NSFileCoordinator()
         var coordinationError: NSError?
         var result: Result<ProjectPackage, any Error>?
         coordinator.coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { url in
             result = Result {
                 try saveCoordinated(package, to: url, original: url, expecting: token, publicationToken: UUID(),
-                                    beforePublish: beforePublish, onAssetWrite: onAssetWrite, sync: sync)
+                                    beforePublish: beforePublish, onAssetWrite: onAssetWrite, sync: sync,
+                                    volumeCache: volumeCache)
             }
         }
         if let coordinationError { throw coordinationError }
@@ -295,7 +324,8 @@ enum ProjectPackageIO {
     static func saveCoordinated(_ package: ProjectPackage, to destination: URL, original: URL?, expecting token: UUID?,
                                 publicationToken: UUID, beforePublish: () throws -> Void = {},
                                 onAssetWrite: ((String) throws -> Void)? = nil,
-                                sync: @escaping Sync = syncDescriptor) throws -> ProjectPackage {
+                                sync: @escaping Sync = syncDescriptor,
+                                volumeCache: VolumeProbeCache = .shared) throws -> ProjectPackage {
         try Task.checkCancellation()
         let target = destination.standardizedFileURL
         let base = original?.standardizedFileURL
@@ -304,10 +334,14 @@ enum ProjectPackageIO {
         let next = try package.selecting(head: package.graph.project.headRevisionID, token: publicationToken)
         // A killed writer can leave this private sibling. Only a live writer's rename publishes it.
         let parent = target.deletingLastPathComponent().resolvingSymlinksInPath()
-        // Probe the destination volume before staging so a filesystem without F_FULLFSYNC fails
-        // with the unsupported-volume error before any staged or published bytes are written.
+        try Task.checkCancellation()
+        // Probe the destination volume once per process before staging so a filesystem without
+        // F_FULLFSYNC fails before any staged or published bytes are written.
         try withDirectory(path: parent.path) { fd in
-            try performSync(fd, F_FULLFSYNC, sync)
+            var info = statfs()
+            guard fstatfs(fd, &info) == 0 else { throw posixError() }
+            let volume = VolumeProbeCache.VolumeID(first: info.f_fsid.val.0, second: info.f_fsid.val.1)
+            try volumeCache.probe(volume) { try performSync(fd, F_FULLFSYNC, sync) }
         }
         try Task.checkCancellation()
         let staging = parent.appending(path: ".camstudio-\(UUID().uuidString).tmp")
