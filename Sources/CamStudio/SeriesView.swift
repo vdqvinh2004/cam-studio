@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SeriesView: View {
     let document: StudioDocument
+    let settings: StudioSettings
     @Environment(\.undoManager) private var undoManager
     @State private var nextBrief = ""
     @State private var pending: SeriesStore.Review?
@@ -22,7 +23,8 @@ struct SeriesView: View {
     }
 
     var body: some View {
-        Section(studioText("Series canon")) {
+        Group {
+            Section(studioText("Series canon")) {
             if approved.isEmpty {
                 Text(studioText("No canon has been approved. Saving an episode does not approve its facts."))
             } else {
@@ -57,9 +59,11 @@ struct SeriesView: View {
                 }
                 .disabled(undoManager == nil || nextBrief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            if let issue {
-                Text(issue).accessibilityIdentifier("camstudio.series.issue")
+                if let issue {
+                    Text(issue).accessibilityIdentifier("camstudio.series.issue")
+                }
             }
+            CharacterCanonView(document: document, settings: settings)
         }
         .sheet(isPresented: $reviewing, onDismiss: { pending = nil }) {
             if let pending { reviewSheet(pending) }
@@ -125,7 +129,7 @@ struct SeriesView: View {
             String(format: studioText("%@ recording: %@"), language == .en ? "English" : "Tiếng Việt", String(digest.prefix(12)))
         case .narrator(let language, .preset(let voice, _)):
             String(format: studioText("%@ preset voice: %@"), language == .en ? "English" : "Tiếng Việt", voice.preset)
-        case .character(let definition): definition.name
+        case .character(let definition): CharacterDisplay.fullText(definition)
         }
     }
 }
