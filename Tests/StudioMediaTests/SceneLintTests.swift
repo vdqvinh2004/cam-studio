@@ -86,7 +86,7 @@ struct SceneLintFixtureTests {
                                  LintFixtures.tightMargin, LintFixtures.offCanvas,
                                  LintFixtures.heavyOverlap, LintFixtures.empty]
         for scene in scenes {
-            let decoded = try SceneV1.decode(JSONEncoder().encode(scene))
+            let decoded = try SceneV1.decode(scene.canonicalBytes)
             #expect(decoded == scene)
         }
         let title = try #require(LintFixtures.clean.nodes.first { $0.id == "title" })
