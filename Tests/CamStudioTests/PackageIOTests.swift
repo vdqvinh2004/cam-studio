@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import StudioCore
 import Testing
@@ -8,7 +9,7 @@ import Testing
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Review.camstudio")
             let original = ProjectPackage.empty()
-            let saved = try ProjectPackageIO.save(original, to: url, expecting: nil)
+            let saved = try saveAndReopen(original, to: url)
             #expect(saved.graph.project.saveToken != original.graph.project.saveToken)
             let moved = directory.appending(path: "Moved.camstudio")
             try FileManager.default.moveItem(at: url, to: moved)
@@ -23,7 +24,7 @@ import Testing
     func invalidManifestNeverGetsOverwritten(bytes: Data) throws {
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Review.camstudio")
-            let original = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            let original = try saveAndReopen(.empty(), to: url)
             let manifest = url.appending(path: "manifest.json")
             try bytes.write(to: manifest)
             #expect(throws: (any Error).self) { try ProjectPackageIO.read(from: url) }
@@ -37,7 +38,7 @@ import Testing
     @Test func aNewerCompleteManifestGetsItsOwnError() throws {
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Review.camstudio")
-            let saved = try ProjectPackageIO.save(.empty(), to: url, expecting: nil).graph.project
+            let saved = try saveAndReopen(.empty(), to: url).graph.project
             let manifest = Project(formatVersion: 2, id: saved.id, headRevisionID: saved.headRevisionID,
                                    saveToken: saved.saveToken, episodeIDs: saved.episodeIDs)
             try JSONEncoder().encode(manifest).write(to: url.appending(path: "manifest.json"))
@@ -69,7 +70,7 @@ import Testing
             var episodes = base.episodes
             episodes[reference] = updated
             let package = ProjectPackage(graph: base.graph, media: base.media, episodes: episodes, canon: base.canon)
-            _ = try ProjectPackageIO.save(package, to: url, expecting: nil)
+            try saveAndReopen(package, to: url)
 
             let enumerator = try #require(FileManager.default.enumerator(
                 at: url.appending(path: "episodes"), includingPropertiesForKeys: nil))
@@ -90,7 +91,7 @@ import Testing
     func rejectsUnexpectedLeaves(path: String) throws {
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Review.camstudio")
-            _ = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            try saveAndReopen(.empty(), to: url)
             let leaf = url.appending(path: path)
             try FileManager.default.createDirectory(at: leaf.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data().write(to: leaf)
@@ -102,7 +103,7 @@ import Testing
     func rejectsLinkInPlaceOfRegularLeaf(symbolic: Bool) throws {
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Review.camstudio")
-            _ = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            try saveAndReopen(.empty(), to: url)
             let manifest = url.appending(path: "manifest.json")
             let outside = directory.appending(path: "outside.json")
             let manager = FileManager.default
@@ -116,7 +117,7 @@ import Testing
     @Test func refusesOversizedJSONBeforeDecoding() throws {
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Review.camstudio")
-            _ = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            try saveAndReopen(.empty(), to: url)
             let manifest = url.appending(path: "manifest.json")
             let handle = try FileHandle(forWritingTo: manifest)
             defer { try? handle.close() }
@@ -129,7 +130,7 @@ import Testing
     func mediaAndTotalByteLimitsPrecedeDecode(fileCount: Int) throws {
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Review.camstudio")
-            _ = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            try saveAndReopen(.empty(), to: url)
             let leaves = url.appending(path: "assets/sha256/00")
             try FileManager.default.createDirectory(at: leaves, withIntermediateDirectories: true)
             for i in 0..<fileCount {
@@ -146,7 +147,7 @@ import Testing
     @Test func refusesTooManyRecognizableFilesBeforeDecodingThem() throws {
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Review.camstudio")
-            _ = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            try saveAndReopen(.empty(), to: url)
             for _ in 0..<1024 {
                 try Data().write(to: url.appending(path: "revisions/\(UUID().uuidString.lowercased()).json"))
             }
@@ -157,35 +158,67 @@ import Testing
     @Test func copiedPhotoReopensButChangedBytesDoNot() throws {
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Photo.camstudio")
-            let bytes = try #require(Data(base64Encoded:
-                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jOVsAAAAASUVORK5CYII="))
-            let emptyPackage = ProjectPackage.empty()
-            let empty = emptyPackage.graph
-            let asset = Asset(digest: Asset.sha256(of: bytes), kind: .photo, format: .png,
-                              provenance: .init(origin: .userImport, source: "Fixture", rights: "Original"), exportUse: .cleared)
-            let revision = Revision(id: empty.project.headRevisionID, parentID: nil,
-                                    snapshot: .init(episodes: [], canonRevisionID: empty.canonRevisionIDs[0],
-                                                    assetDigests: [asset.digest]))
-            let package = ProjectPackage(graph: .init(project: empty.project, revisions: [revision], episodes: [],
-                                                      canonRevisionIDs: empty.canonRevisionIDs, assets: [asset]),
-                                         media: [asset.digest: bytes], canon: emptyPackage.canon)
-            _ = try ProjectPackageIO.save(package, to: url, expecting: nil)
-            #expect(try ProjectPackageIO.read(from: url).media[asset.digest] == bytes)
+            let package = try saveAndReopen(packageWithPhoto(), to: url)
+            let asset = try #require(package.graph.assets.first)
+            let bytes = try #require(package.media[asset.digest])
             try Data(repeating: 0, count: bytes.count).write(to: url.appending(path: asset.relativePath()))
             #expect(throws: ProjectValidationError.assetDigestMismatch) { try ProjectPackageIO.read(from: url) }
+        }
+    }
+
+    @Test(arguments: ["same-size", "shorter", "empty", "missing"])
+    func changedDiskAssetIsRewrittenFromSnapshot(change: String) throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Photo.camstudio")
+            let snapshot = try saveAndReopen(packageWithPhoto(), to: url)
+            let asset = try #require(snapshot.graph.assets.first)
+            let path = try asset.relativePath()
+            let leaf = url.appending(path: path)
+            switch change {
+            case "same-size":
+                var corrupted = try #require(snapshot.media[asset.digest])
+                corrupted[0] ^= 0xff
+                try corrupted.write(to: leaf)
+            case "shorter": try Data([0x01]).write(to: leaf)
+            case "empty": try Data().write(to: leaf)
+            default: try FileManager.default.removeItem(at: leaf)
+            }
+            var fullWrites: [String] = []
+            let repaired = try ProjectPackageIO.save(snapshot, to: url, expecting: snapshot.graph.project.saveToken,
+                                                      onAssetWrite: { fullWrites.append($0) })
+            #expect(fullWrites == [path])
+            try expectReopened(repaired, at: url)
+            #expect(repaired.media == snapshot.media)
+            #expect(repaired.graph.project.saveToken != snapshot.graph.project.saveToken)
+        }
+    }
+
+    @Test func badSnapshotBytesCannotBeMaskedByAnUnchangedDiskAsset() throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Photo.camstudio")
+            let snapshot = try saveAndReopen(packageWithPhoto(), to: url)
+            let asset = try #require(snapshot.graph.assets.first)
+            var bytes = try #require(snapshot.media[asset.digest])
+            bytes[0] ^= 0xff
+            let invalid = ProjectPackage(graph: snapshot.graph, media: [asset.digest: bytes],
+                                         episodes: snapshot.episodes, canon: snapshot.canon)
+            #expect(throws: ProjectValidationError.assetDigestMismatch) {
+                try ProjectPackageIO.save(invalid, to: url, expecting: snapshot.graph.project.saveToken)
+            }
+            try expectReopened(snapshot, at: url)
         }
     }
 
     @Test func sameHeadPublicationsInvalidateOtherWriters() throws {
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Review.camstudio")
-            let initial = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            let initial = try saveAndReopen(.empty(), to: url)
             let stale = try ProjectPackageIO.read(from: url)
             let root = initial.graph.project.headRevisionID
             let extended = try appendingRevision(to: initial)
-            let advanced = try ProjectPackageIO.save(extended, to: url, expecting: initial.graph.project.saveToken)
-            let undone = try ProjectPackageIO.save(try advanced.selecting(head: root), to: url,
-                                                   expecting: advanced.graph.project.saveToken)
+            let advanced = try saveAndReopen(extended, to: url, expecting: initial.graph.project.saveToken)
+            let undone = try saveAndReopen(advanced.selecting(head: root), to: url,
+                                           expecting: advanced.graph.project.saveToken)
             #expect(undone.graph.project.headRevisionID == stale.graph.project.headRevisionID)
             #expect(throws: ProjectPackageIO.Issue.saveConflict) {
                 try ProjectPackageIO.save(stale, to: url, expecting: stale.graph.project.saveToken)
@@ -198,7 +231,7 @@ import Testing
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Review.camstudio")
             let manager = FileManager.default
-            let initial = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+            let initial = try saveAndReopen(.empty(), to: url)
             let manifest = url.appending(path: "manifest.json")
             let oldBytes = try Data(contentsOf: manifest)
             #expect(throws: CancellationError.self) {
@@ -207,6 +240,7 @@ import Testing
             }
             #expect(try Data(contentsOf: manifest) == oldBytes)
             #expect(try manager.contentsOfDirectory(atPath: directory.path) == [url.lastPathComponent])
+            try expectReopened(initial, at: url)
         }
     }
 
@@ -214,15 +248,14 @@ import Testing
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Review.camstudio")
             let first = try reviewFixture(in: .empty())
-            let saved = try ProjectPackageIO.save(first, to: url, expecting: nil)
+            let saved = try saveAndReopen(first, to: url)
             var writes: [String] = []
             let resaved = try ProjectPackageIO.save(saved, to: url, expecting: saved.graph.project.saveToken,
                                                     onAssetWrite: { writes.append($0) })
             #expect(writes.isEmpty)
             #expect(resaved.graph.project.saveToken != saved.graph.project.saveToken)
-            let reopened = try ProjectPackageIO.read(from: url)
-            #expect(reopened.graph.project == resaved.graph.project)
-            #expect(reopened.media == first.media)
+            try expectReopened(resaved, at: url)
+            #expect(resaved.media == first.media)
         }
     }
 
@@ -230,7 +263,7 @@ import Testing
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Review.camstudio")
             let first = try reviewFixture(in: .empty())
-            let saved = try ProjectPackageIO.save(first, to: url, expecting: nil)
+            let saved = try saveAndReopen(first, to: url)
             let manifest = url.appending(path: "manifest.json")
             let oldManifest = try Data(contentsOf: manifest)
             let bytes = fixtureToneWAV(frequency: 1_234, frames: 4_800)
@@ -262,6 +295,58 @@ import Testing
         }
     }
 
+    @Test(.serialized, .timeLimit(.minutes(1)), arguments: [false, true])
+    func killedWriterLeavesPreviousPackageReadableAndCanBeRetried(midWrite: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let manager = FileManager.default
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: directory) }
+        let url = directory.appending(path: "Photo.camstudio")
+        let original = try saveAndReopen(packageWithPhoto(), to: url)
+
+        try await #require(processExitsWith: .signal(SIGKILL)) { [url = url as URL, midWrite = midWrite as Bool] in
+            let snapshot = try ProjectPackageIO.read(from: url)
+            var next = try appendingRevision(to: snapshot)
+            if midWrite {
+                let newMedia = [440.0, 880.0].map { fixtureToneWAV(frequency: $0, frames: 4_800) }
+                let newAssets = newMedia.map { bytes in
+                    Asset(digest: Asset.sha256(of: bytes), kind: .music, format: .wav,
+                          provenance: .init(origin: .userImport, source: "Fixture", rights: "Original"), exportUse: .cleared)
+                }
+                var media = next.media
+                for (asset, bytes) in zip(newAssets, newMedia) { media[asset.digest] = bytes }
+                let graph = next.graph
+                next = ProjectPackage(graph: .init(project: graph.project, revisions: graph.revisions,
+                                                   episodes: graph.episodes, canonRevisionIDs: graph.canonRevisionIDs,
+                                                   assets: graph.assets + newAssets),
+                                      media: media, episodes: next.episodes, canon: next.canon)
+                try ProjectPackageIO.save(next, to: url, expecting: snapshot.graph.project.saveToken,
+                                          onAssetWrite: { _ in try killWriterProcess() })
+            } else {
+                try ProjectPackageIO.save(next, to: url, expecting: snapshot.graph.project.saveToken,
+                                          beforePublish: { try killWriterProcess() })
+            }
+        }
+
+        // SIGKILL skips defer. The staged package is not the live path and recovery never promotes it.
+        let siblings = try manager.contentsOfDirectory(atPath: directory.path)
+        let stage = try #require(siblings.first { $0.hasPrefix(".camstudio-") && $0.hasSuffix(".tmp") })
+        #expect(siblings.count == 2)
+        let stagedURL = directory.appending(path: stage)
+        let staged = try ProjectPackageIO.manifestCoordinated(at: stagedURL)
+        #expect(staged.headRevisionID != original.graph.project.headRevisionID)
+        if midWrite {
+            #expect(throws: ProjectPackageIO.Issue.invalidLayout) { try ProjectPackageIO.read(from: stagedURL) }
+        } else {
+            #expect(try ProjectPackageIO.read(from: stagedURL).media == original.media)
+        }
+        try expectReopened(original, at: url)
+
+        let replacement = try saveAndReopen(appendingRevision(to: original), to: url,
+                                            expecting: original.graph.project.saveToken)
+        #expect(replacement.graph.project.headRevisionID != staged.headRevisionID)
+    }
+
     @Test func nativeWriterChecksOriginalBeforeWritingToAnEmptyReplacementDirectory() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -269,7 +354,7 @@ import Testing
         let original = root.appending(path: "Original.camstudio")
         let replacement = root.appending(path: "Replacement.camstudio")
         try FileManager.default.createDirectory(at: replacement, withIntermediateDirectories: false)
-        let initial = try ProjectPackageIO.save(.empty(), to: original, expecting: nil)
+        let initial = try saveAndReopen(.empty(), to: original)
         let token = initial.graph.project.saveToken
         let progress = ProgressManager(totalCount: 2)
         let reader = StudioDocument.Reader()
@@ -278,8 +363,9 @@ import Testing
                                                openedToken: token, documentURL: original)
         try await StudioDocument.Writer().write(snapshot: snapshot, to: replacement, previous: previous,
                                                 progress: progress.subprogress(assigningCount: 1))
-        #expect(try ProjectPackageIO.read(from: replacement).graph.project.saveToken == snapshot.publicationToken)
-        #expect(try ProjectPackageIO.read(from: original).graph.project.saveToken == token)
+        try expectReopened(snapshot.package.selecting(head: snapshot.package.graph.project.headRevisionID,
+                                                      token: snapshot.publicationToken), at: replacement)
+        try expectReopened(initial, at: original)
     }
 
     @MainActor @Test func undoAndRedoRegisterNativeChangesWithoutDeletingHistory() async throws {
@@ -302,6 +388,43 @@ import Testing
         #expect(redone.package.graph.project.headRevisionID == candidate.graph.project.headRevisionID)
         #expect(redone.package.graph.project.saveToken != undone.package.graph.project.saveToken)
     }
+}
+
+private func killWriterProcess() throws -> Never {
+    // A self-signal can be pending after kill returns; never let the save resume or the child return success.
+    if kill(getpid(), SIGKILL) == 0 { _ = pause() }
+    throw CancellationError()
+}
+
+private func packageWithPhoto() throws -> ProjectPackage {
+    let bytes = try #require(Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jOVsAAAAASUVORK5CYII="))
+    let empty = ProjectPackage.empty()
+    let asset = Asset(digest: Asset.sha256(of: bytes), kind: .photo, format: .png,
+                      provenance: .init(origin: .userImport, source: "Fixture", rights: "Original"), exportUse: .cleared)
+    let revision = Revision(id: empty.graph.project.headRevisionID, parentID: nil,
+                            snapshot: .init(episodes: [], canonRevisionID: empty.graph.canonRevisionIDs[0],
+                                            assetDigests: [asset.digest]))
+    return ProjectPackage(graph: .init(project: empty.graph.project, revisions: [revision], episodes: [],
+                                       canonRevisionIDs: empty.graph.canonRevisionIDs, assets: [asset]),
+                          media: [asset.digest: bytes], canon: empty.canon)
+}
+
+@discardableResult
+private func saveAndReopen(_ package: ProjectPackage, to url: URL, expecting token: UUID? = nil) throws -> ProjectPackage {
+    let saved = try ProjectPackageIO.save(package, to: url, expecting: token)
+    try expectReopened(saved, at: url)
+    return saved
+}
+
+private func expectReopened(_ saved: ProjectPackage, at url: URL) throws {
+    let reopened = try ProjectPackageIO.read(from: url)
+    #expect(reopened.graph.project == saved.graph.project)
+    #expect(reopened.graph.assets == saved.graph.assets)
+    #expect(reopened.graph.revisions.sorted { $0.id < $1.id } == saved.graph.revisions.sorted { $0.id < $1.id })
+    #expect(reopened.canon.sorted { $0.id < $1.id } == saved.canon.sorted { $0.id < $1.id })
+    #expect(reopened.episodes == saved.episodes)
+    #expect(reopened.media == saved.media)
 }
 
 func withPackageDirectory<T>(_ body: (URL) throws -> T) throws -> T {
