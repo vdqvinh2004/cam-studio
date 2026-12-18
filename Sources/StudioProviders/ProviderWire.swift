@@ -3,16 +3,22 @@ import Foundation
 
 /// Foundation consumes the values; this pass rejects ambiguous keys and bounds nesting before decoding.
 struct ProviderJSON {
-    static func object(_ data: Data) throws(ProviderFailure) -> [String: Any] {
-        guard !data.isEmpty, data.count <= 131_072, String(data: data, encoding: .utf8) != nil else { throw .invalidOutput }
+    static func object(_ data: Data, at path: String = "$") throws(ProviderFailure) -> [String: Any] {
+        guard !data.isEmpty, data.count <= 131_072 else { throw .invalidOutput(at: path, rule: "invalid JSON byte count") }
+        guard String(data: data, encoding: .utf8) != nil else { throw .invalidOutput(at: path, rule: "expected UTF-8") }
         var scanner = Self(bytes: Array(data))
-        guard scanner.value(depth: 0), scanner.next == nil,
-              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw .invalidOutput }
+        guard scanner.value(depth: 0), scanner.next == nil else {
+            throw .invalidOutput(at: path, rule: scanner.violation)
+        }
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw .invalidOutput(at: path, rule: "expected JSON object")
+        }
         return object
     }
 
     private let bytes: [UInt8]
     private var offset = 0
+    private var violation = "malformed JSON"
 
     private var next: UInt8? {
         mutating get {
@@ -41,7 +47,8 @@ struct ProviderJSON {
     }
 
     private mutating func value(depth: Int) -> Bool {
-        guard depth <= 32, let first = next else { return false }
+        guard depth <= 32 else { violation = "JSON nesting limit exceeded"; return false }
+        guard let first = next else { return false }
         switch first {
         case 123, 91:
             let object = first == 123
@@ -51,8 +58,10 @@ struct ProviderJSON {
             var keys = Set<String>()
             repeat {
                 if object {
-                    guard let keyRange = string(), let key = try? JSONDecoder().decode(String.self, from: Data(bytes[keyRange])),
-                          keys.insert(key).inserted, take(58) else { return false }
+                    guard let keyRange = string(), let key = try? JSONDecoder().decode(String.self, from: Data(bytes[keyRange]))
+                    else { return false }
+                    guard keys.insert(key).inserted else { violation = "duplicate JSON property"; return false }
+                    guard take(58) else { return false }
                 }
                 guard value(depth: depth + 1) else { return false }
             } while take(44)
@@ -79,20 +88,20 @@ struct ProviderJSON {
 /// One closed schema for both the CLI request and local validation of the returned candidate.
 indirect enum ProviderShape: Sendable {
     case object([String: Self]), array(Self), anyOf([Self]), literal(String)
-    /// Vendor-side hints only: `schema` carries them, `accepts` ignores them so local validation can name the exact failure.
-    case described(String, Self), sized(Self, min: Int, max: Int)
-    case string, integer, number, boolean, null
+    /// Descriptions guide the vendor; local validation uses the underlying shape.
+    case described(String, Self)
+    case string, uuid, integer, number, boolean, null
 
     private var type: String {
         switch self {
         case .object: "object"
         case .array: "array"
-        case .string, .literal: "string"
+        case .string, .uuid, .literal: "string"
         case .integer: "integer"
         case .number: "number"
         case .boolean: "boolean"
         case .null: "null"
-        case .described(_, let shape), .sized(let shape, _, _): shape.type
+        case .described(_, let shape): shape.type
         case .anyOf: preconditionFailure("Union has no single JSON type")
         }
     }
@@ -105,26 +114,50 @@ indirect enum ProviderShape: Sendable {
         case .literal(let value): ["type": type, "enum": [value]]
         case .anyOf(let shapes): ["anyOf": shapes.map(\.schema)]
         case .described(let text, let shape): shape.schema.merging(["description": text]) { $1 }
-        case .sized(let shape, let min, let max): shape.schema.merging(["minItems": min, "maxItems": max]) { $1 }
+        case .uuid: ["type": type, "format": "uuid"]
         default: ["type": type]
         }
     }
 
-    func accepts(_ value: Any) -> Bool {
+    func violation(_ value: Any, at path: String = "$") -> ProviderFailure? {
         switch self {
         case .object(let fields):
-            guard let object = value as? [String: Any], fields.count == object.count else { return false }
-            return fields.allSatisfy { key, shape in object[key].map(shape.accepts) == true }
-        case .array(let shape): return (value as? [Any])?.allSatisfy(shape.accepts) == true
-        case .described(_, let shape), .sized(let shape, _, _): return shape.accepts(value)
-        case .anyOf(let shapes): return shapes.contains { $0.accepts(value) }
-        case .literal(let literal): return (value as? String) == literal
-        case .string: return value is String
-        case .integer: return ProviderJSON.integer(value) != nil
-        case .number: return (value as? NSNumber)?.doubleValue.isFinite == true && ProviderJSON.bool(value) == nil
-        case .boolean: return ProviderJSON.bool(value) != nil
-        case .null: return value is NSNull
+            guard let object = value as? [String: Any] else { break }
+            for key in fields.keys.sorted() {
+                let child = "\(path).\(key)"
+                guard let item = object[key] else { return .invalidOutput(at: child, rule: "required property missing") }
+                if let failure = fields[key]?.violation(item, at: child) { return failure }
+            }
+            return object.count == fields.count ? nil : .invalidOutput(at: path, rule: "additional property not allowed")
+        case .array(let shape):
+            guard let array = value as? [Any] else { break }
+            for (index, item) in array.enumerated() {
+                if let failure = shape.violation(item, at: "\(path)[\(index)]") { return failure }
+            }
+            return nil
+        case .described(_, let shape): return shape.violation(value, at: path)
+        case .anyOf(let shapes):
+            // For a tagged union, show the known branch's exact failing field rather than just the union path.
+            if let object = value as? [String: Any] {
+                let tagged = shapes.filter { shape in
+                    guard case let .object(fields) = shape else { return false }
+                    return fields.keys.contains { object[$0] != nil }
+                }
+                if tagged.count == 1 { return tagged[0].violation(value, at: path) }
+            }
+            return shapes.contains { $0.violation(value, at: path) == nil } ? nil :
+                .invalidOutput(at: path, rule: "no schema alternative matched")
+        case .literal(let literal):
+            return (value as? String) == literal ? nil : .invalidOutput(at: path, rule: "expected enum value")
+        case .string: if value is String { return nil }
+        case .uuid:
+            return (value as? String).flatMap(UUID.init(uuidString:)) != nil ? nil : .invalidOutput(at: path, rule: "expected UUID")
+        case .integer: if ProviderJSON.integer(value) != nil { return nil }
+        case .number: if (value as? NSNumber)?.doubleValue.isFinite == true && ProviderJSON.bool(value) == nil { return nil }
+        case .boolean: if ProviderJSON.bool(value) != nil { return nil }
+        case .null: if value is NSNull { return nil }
         }
+        return .invalidOutput(at: path, rule: "expected \(type)")
     }
 }
 
@@ -135,11 +168,14 @@ struct ProviderTerminal {
     }
 
     static func records(_ transcript: ProviderTranscript) throws(ProviderFailure) -> [[String: Any]] {
-        guard transcript.stdout.count <= 2_097_152, transcript.stdout.isEmpty || transcript.stdout.last == 10 else { throw .invalidOutput }
+        guard transcript.stdout.count <= 2_097_152 else { throw .invalidOutput(at: "stdout", rule: "transcript too large") }
+        guard transcript.stdout.isEmpty || transcript.stdout.last == 10 else {
+            throw .invalidOutput(at: "stdout", rule: "unterminated JSONL record")
+        }
         let lines = transcript.stdout.split(separator: 10, maxSplits: 4097, omittingEmptySubsequences: false).dropLast()
-        guard lines.count <= 4096 else { throw .invalidOutput }
+        guard lines.count <= 4096 else { throw .invalidOutput(at: "stdout", rule: "too many JSONL records") }
         var records: [[String: Any]] = []
-        for line in lines { records.append(try ProviderJSON.object(Data(line))) }
+        for (index, line) in lines.enumerated() { records.append(try ProviderJSON.object(Data(line), at: "stdout[\(index)]")) }
         return records
     }
 
@@ -203,59 +239,76 @@ struct ProviderTerminal {
     }
 
     static func claude(_ transcript: ProviderTranscript) throws(ProviderFailure) -> [String: Any] {
-        var payload: [String: Any]?, initialized = false, completed = false, quotaBlocked = false
+        var payload: [String: Any]?, resultPath: String?, initialized = false, quotaBlocked = false
         var failure: ProviderFailure?
-        for record in try records(transcript) {
-            guard !completed, let type = record["type"] as? String else { throw .invalidOutput }
+        for (index, record) in try records(transcript).enumerated() {
+            let path = "stdout[\(index)]"
+            func invalid(_ field: String, _ rule: String) -> ProviderFailure { .invalidOutput(at: path + field, rule: rule) }
+            guard resultPath == nil else { throw invalid("", "record after terminal result") }
+            guard let type = record["type"] as? String else { throw invalid(".type", "expected event type") }
             switch type {
             case "result":
-                guard let subtype = record["subtype"] as? String, let isError = ProviderJSON.bool(record["is_error"])
-                else { throw .invalidOutput }
-                completed = true
+                guard let subtype = record["subtype"] as? String else { throw invalid(".subtype", "expected result subtype") }
+                guard let isError = ProviderJSON.bool(record["is_error"]) else { throw invalid(".is_error", "expected boolean") }
+                resultPath = path
                 if quotaBlocked { failure = .quotaBlocked }
                 else if record["stop_reason"] as? String == "refusal" { failure = .refused }
                 else if subtype != "success" || isError { failure = problem(record["error"] as? String) ?? .providerUnavailable }
                 else {
-                    guard initialized else { throw .invalidOutput }
-                    if let reason = record["stop_reason"] as? String, !["end_turn", "tool_use"].contains(reason) { throw .invalidOutput }
+                    guard initialized else { throw invalid("", "successful result before init") }
+                    if let reason = record["stop_reason"] as? String, !["end_turn", "tool_use"].contains(reason) {
+                        throw invalid(".stop_reason", "unsupported successful stop reason")
+                    }
                     payload = record["structured_output"] as? [String: Any]
                 }
             case "system":
-                guard let subtype = record["subtype"] as? String else { throw .invalidOutput }
+                guard let subtype = record["subtype"] as? String else { throw invalid(".subtype", "expected system subtype") }
                 if subtype == "init" {
-                    guard !initialized, let tools = record["tools"] as? [String], tools == ["StructuredOutput"],
-                          (record["mcp_servers"] as? [Any] ?? []).isEmpty,
-                          record["apiKeySource"] as? String == "none",
-                          record["permissionMode"] as? String == "dontAsk" else { throw .invalidOutput }
+                    guard !initialized else { throw invalid(".subtype", "duplicate init") }
+                    guard record["tools"] as? [String] == ["StructuredOutput"] else { throw invalid(".tools", "unexpected tool inventory") }
+                    guard (record["mcp_servers"] as? [Any] ?? []).isEmpty else { throw invalid(".mcp_servers", "MCP not allowed") }
+                    guard record["apiKeySource"] as? String == "none" else { throw invalid(".apiKeySource", "expected no API key") }
+                    guard record["permissionMode"] as? String == "dontAsk" else { throw invalid(".permissionMode", "unexpected permission mode") }
                     initialized = true
                 } else {
                     // Only observed non-tool lifecycle/status notices; hooks and external integrations stay off.
-                    guard ["ui_invalidate", "status", "thinking_tokens"].contains(subtype) else { throw .invalidOutput }
+                    guard ["ui_invalidate", "status", "thinking_tokens"].contains(subtype) else {
+                        throw invalid(".subtype", "unsupported system event")
+                    }
                 }
             case "rate_limit_event":
                 guard let info = record["rate_limit_info"] as? [String: Any], let status = info["status"] as? String,
-                      ["allowed", "allowed_warning", "rejected"].contains(status) else { throw .invalidOutput }
+                      ["allowed", "allowed_warning", "rejected"].contains(status) else {
+                    throw invalid(".rate_limit_info.status", "unsupported rate limit status")
+                }
                 if status == "rejected" { quotaBlocked = true }
             case "assistant", "user":
-                guard initialized, let message = record["message"] as? [String: Any],
-                      let blocks = message["content"] as? [[String: Any]], blocks.allSatisfy(validClaudeBlock) else { throw .invalidOutput }
+                guard initialized else { throw invalid("", "message before init") }
+                guard let message = record["message"] as? [String: Any], let blocks = message["content"] as? [[String: Any]]
+                else { throw invalid(".message.content", "expected content blocks") }
+                if let index = blocks.firstIndex(where: { !validClaudeBlock($0) }) {
+                    throw invalid(".message.content[\(index)]", "unsupported content block or tool")
+                }
                 if let code = record["error"] as? String { failure = problem(code) ?? .providerUnavailable }
             case "stream_event":
-                guard initialized, let event = record["event"] as? [String: Any], let eventType = event["type"] as? String
-                else { throw .invalidOutput }
+                guard initialized else { throw invalid("", "stream event before init") }
+                guard let event = record["event"] as? [String: Any], let eventType = event["type"] as? String
+                else { throw invalid(".event.type", "expected stream event type") }
                 if eventType == "content_block_start" {
-                    guard let block = event["content_block"] as? [String: Any], validClaudeBlock(block) else { throw .invalidOutput }
+                    guard let block = event["content_block"] as? [String: Any], validClaudeBlock(block) else {
+                        throw invalid(".event.content_block", "unsupported content block or tool")
+                    }
                 } else if !["message_start", "message_delta", "message_stop", "content_block_delta", "content_block_stop"].contains(eventType) {
-                    throw .invalidOutput
+                    throw invalid(".event.type", "unsupported stream event")
                 }
-            default: throw .invalidOutput
+            default: throw invalid(".type", "unsupported Claude event")
             }
         }
         if quotaBlocked { throw .quotaBlocked }
         if let failure { throw failure }
-        guard completed else { throw .unknownCompletion }
+        guard let resultPath else { throw .unknownCompletion }
         guard transcript.exitStatus == 0 else { throw .providerUnavailable }
-        guard let payload else { throw .invalidOutput }
+        guard let payload else { throw .invalidOutput(at: resultPath + ".structured_output", rule: "expected object") }
         return payload
     }
 

@@ -48,7 +48,10 @@ private func envelope(_ vendor: ProviderVendor, payload: [String: Any]) throws -
             + record(["type": "system", "subtype": "init", "tools": ["StructuredOutput"], "mcp_servers": [],
                       "apiKeySource": "none", "permissionMode": "dontAsk"])
             + record(["type": "system", "subtype": "status", "status": "requesting"])
-            + record(["type": "result", "subtype": "success", "is_error": false, "structured_output": payload])
+            + record(["type": "stream_event", "event": ["type": "content_block_start", "content_block": ["type": "tool_use", "name": "StructuredOutput"]]])
+            + record(["type": "assistant", "message": ["content": [["type": "tool_use", "name": "StructuredOutput", "input": payload]]]])
+            + record(["type": "user", "message": ["content": [["type": "tool_result"]]]])
+            + record(["type": "result", "subtype": "success", "is_error": false, "stop_reason": "tool_use", "structured_output": payload])
     case .codex:
         return try record(["type": "thread.started", "thread_id": "fixture-thread"])
             + record(["type": "turn.started"])
@@ -83,10 +86,10 @@ private let planContext = ProviderPlanContext(episodeID: episodeID, canonRevisio
                                     context: planContext).failure == .unknownCompletion)
     #expect(TextPlanning.decodePlan(fixtureTranscript(stream, exit: 1), operation: operation,
                                     context: planContext).failure == .providerUnavailable)
-    #expect(TextPlanning.decodePlan(fixtureTranscript(stream + stream), operation: operation,
-                                    context: planContext).failure == .invalidOutput)
+    let repeated = TextPlanning.decodePlan(fixtureTranscript(stream + stream), operation: operation, context: planContext).failure
+    #expect(repeated == (vendor == .claude ? .invalidOutput(at: "stdout[7]", rule: "record after terminal result") : .invalidOutput))
     #expect(TextPlanning.decodePlan(fixtureTranscript(String(stream.dropLast())), operation: operation,
-                                    context: planContext).failure == .invalidOutput)
+                                    context: planContext).failure == .invalidOutput(at: "stdout", rule: "unterminated JSONL record"))
 }
 
 @Test func shapeDomainAndDuplicateKeysFailIndependently() throws {
@@ -104,25 +107,104 @@ private let planContext = ProviderPlanContext(episodeID: episodeID, canonRevisio
     var nested = original
     shots[0]["renderAssetDigest"] = NSNull()
     nested["shots"] = shots
-    for candidate in [unknown, stale, nested] {
+    for (candidate, reason) in [
+        (unknown, ProviderFailure.invalidOutput(at: "$.version", rule: "expected integer")),
+        (stale, .invalidOutput(at: "$.baseRevisionID", rule: "must match the approved base revision")),
+        (nested, .invalidOutput(at: "$.shots[0]", rule: "additional property not allowed")),
+    ] {
         let result = TextPlanning.decodePlan(fixtureTranscript(try envelope(.codex, payload: candidate)),
                                              operation: operation, context: planContext)
-        #expect(result.failure == .invalidOutput)
+        #expect(result.failure == reason)
     }
     let ranged = TextPlanning.decodePlan(fixtureTranscript(try envelope(.codex, payload: forged)),
                                          operation: operation, context: planContext)
-    #expect(ranged.failure == .invalidShotRanges)
+    #expect(ranged.failure == .invalidShotRanges(.init(path: "$.shots[1].range.start", rule: "expected the previous end frame (or zero)")))
     let stream = try envelope(.claude, payload: original)
     let duplicate = stream.replacingOccurrences(of: "\"version\":1", with: "\"version\":1,\"ver\\u0073ion\":1")
     #expect(duplicate != stream)
     #expect(TextPlanning.decodePlan(fixtureTranscript(duplicate), operation: planOperation(.claude),
-                                    context: planContext).failure == .invalidOutput)
+                                    context: planContext).failure == .invalidOutput(at: "stdout[4]", rule: "duplicate JSON property"))
+}
+
+// Synthesized from the live reply shape; no retained response text or IDs.
+@Test func claudePlanShortIDsFailAtTheirField() throws {
+    let facts = [ProductFact(id: UUID(), text: .init(en: "Warm light.", vi: "Ánh đèn ấm.")),
+                 ProductFact(id: UUID(), text: .init(en: "Paper shade.", vi: "Chụp đèn giấy."))]
+    let context = ProviderPlanContext(episodeID: episodeID, canonRevisionID: canon,
+                                      brief: ProductBrief(text: brief.text, productName: brief.productName, facts: facts))
+    var original = try planPayload()
+    var approvedEditions = try #require(original["editions"] as? [[String: Any]])
+    for (i, language) in [EditionLanguage.en, .vi].enumerated() {
+        var script = try #require(approvedEditions[i]["script"] as? [[String: Any]])
+        script += facts.map { ["id": UUID().uuidString, "text": $0.text[language], "factID": $0.id.uuidString] }
+        approvedEditions[i]["script"] = script
+    }
+    original["editions"] = approvedEditions
+    let operation = planOperation(.claude)
+    func decode(_ payload: [String: Any]) throws -> Result<Episode, ProviderFailure> {
+        let stream = try envelope(.claude, payload: payload)
+        return TextPlanning.decodePlan(fixtureTranscript(stream), operation: operation, context: context)
+    }
+    var shotCandidate = original
+    var shots = try #require(original["shots"] as? [[String: Any]])
+    shots[0]["id"] = "shot-1"
+    shotCandidate["shots"] = shots
+    #expect(try decode(shotCandidate).failure == .invalidOutput(at: "$.shots[0].id", rule: "expected UUID"))
+
+    var scriptCandidate = original
+    var editions = try #require(original["editions"] as? [[String: Any]])
+    var script = try #require(editions[0]["script"] as? [[String: Any]])
+    script[0]["id"] = "en-item-1"
+    editions[0]["script"] = script
+    scriptCandidate["editions"] = editions
+    #expect(try decode(scriptCandidate).failure == .invalidOutput(at: "$.editions[0].script[0].id", rule: "expected UUID"))
+    let accepted = try decode(original).get()
+    #expect(accepted.id == episodeID && accepted.shots.count == 3 && accepted.editions.map(\.script.count) == [3, 3])
+
+    let schema = TextPlanning.planSchema(lines: context.scriptLineCount)
+    let values = try #require(schema["properties"] as? [String: [String: Any]])
+    let shotItem = try #require(values["shots"]?["items"] as? [String: Any])
+    let shotFields = try #require(shotItem["properties"] as? [String: [String: Any]])
+    #expect(shotFields["id"]?["format"] as? String == "uuid")
+    let editionItem = try #require(values["editions"]?["items"] as? [String: Any])
+    let editionFields = try #require(editionItem["properties"] as? [String: [String: Any]])
+    let scriptItem = try #require(editionFields["script"]?["items"] as? [String: Any])
+    let scriptFields = try #require(scriptItem["properties"] as? [String: [String: Any]])
+    #expect(scriptFields["id"]?["format"] as? String == "uuid")
+}
+
+@Test func planDiagnosticsIdentifyTheUnsafeFieldWithoutEchoingProviderContent() throws {
+    var payload = try planPayload()
+    let marker = "Private marker that must not appear in a diagnostic"
+    let operation = planOperation(.claude)
+    func rejection() throws -> ProviderFailure {
+        let stream = try envelope(.claude, payload: payload)
+        let result = TextPlanning.decodePlan(fixtureTranscript(stream), operation: operation, context: planContext)
+        let failure = try #require(result.failure)
+        #expect(!String(describing: failure).contains(marker))
+        return failure
+    }
+    payload[marker] = marker
+    #expect(try rejection() == .invalidOutput(at: "$", rule: "additional property not allowed"))
+    payload.removeValue(forKey: marker)
+
+    var editions = try #require(payload["editions"] as? [[String: Any]])
+    var script = try #require(editions[1]["script"] as? [[String: Any]])
+    script[0]["text"] = marker
+    editions[1]["script"] = script
+    payload["editions"] = editions
+    #expect(try rejection() == .invalidOutput(at: "$.editions[1].script[0].text", rule: "must equal the reviewed text byte-for-byte"))
 }
 
 @Test func providerRefusalQuotaAndToolActivityAreNotCandidates() throws {
     let result = try record(["type": "result", "subtype": "success", "is_error": false, "stop_reason": "refusal"])
     #expect(TextPlanning.decodePlan(fixtureTranscript(result), operation: planOperation(.claude),
                                     context: planContext).failure == .refused)
+    let initEvent = try record(["type": "system", "subtype": "init", "tools": ["StructuredOutput"],
+                                "mcp_servers": [], "apiKeySource": "none", "permissionMode": "dontAsk"])
+    let missingOutput = try initEvent + record(["type": "result", "subtype": "success", "is_error": false, "stop_reason": "tool_use"])
+    #expect(TextPlanning.decodePlan(fixtureTranscript(missingOutput), operation: planOperation(.claude),
+                                    context: planContext).failure == .invalidOutput(at: "stdout[1].structured_output", rule: "expected object"))
     let quota = try record(["type": "rate_limit_event", "rate_limit_info": ["status": "rejected"]])
     #expect(TextPlanning.decodePlan(fixtureTranscript(quota, exit: 1), operation: planOperation(.claude),
                                     context: planContext).failure == .quotaBlocked)
@@ -291,7 +373,7 @@ private func syntheticPNG() throws -> Data {
         TextPlanning.decodePlan(fixtureTranscript(try envelope(.claude, payload: payload)), operation: operation, context: context)
     }
     // One line per edition although the brief has a fact.
-    #expect(try decode().failure == .wrongScriptLineCount)
+    #expect(try decode().failure == .wrongScriptLineCount(.init(path: "$.editions[0].script", rule: "expected exactly 2 reviewed lines")))
     var editions = try #require(payload["editions"] as? [[String: Any]])
     for index in editions.indices {
         var script = try #require(editions[index]["script"] as? [[String: Any]])
@@ -305,7 +387,7 @@ private func syntheticPNG() throws -> Data {
     var shots = try #require(payload["shots"] as? [[String: Any]])
     for index in shots.indices { shots[index]["range"] = ["start": index * 300, "end": index * 300 + 299] }
     payload["shots"] = shots
-    #expect(try decode().failure == .invalidShotRanges)
+    #expect(try decode().failure == .invalidShotRanges(.init(path: "$.shots[1].range.start", rule: "expected the previous end frame (or zero)")))
 }
 
 @Test func planSchemaStatesHalfOpenRangesAndExactLineCount() throws {

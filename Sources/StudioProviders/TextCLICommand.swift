@@ -72,7 +72,7 @@ enum TextCLICommand {
             object = try ProviderJSON.object(Data(text.utf8))
         case .opencode: object = try ProviderJSON.object(Data(ProviderTerminal.openCode(transcript).utf8))
         }
-        guard shape.accepts(object) else { throw .invalidOutput }
+        if let failure = shape.violation(object) { throw failure }
         return object
     }
 }

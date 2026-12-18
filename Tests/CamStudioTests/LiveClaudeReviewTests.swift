@@ -17,7 +17,15 @@ func liveClaudeReviewExportsAndReopens() async throws {
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let storage = root.appending(path: "Providers", directoryHint: .isDirectory)
-    let settings = StudioSettings(defaults: defaults, providerStorage: storage)
+    let capture = ProcessInfo.processInfo.environment["CAMSTUDIO_LIVE_CLAUDE_CAPTURE"].map { URL(filePath: $0) }
+    let client = ReviewProviderClient.installed(storage: storage, observeTextStdout: { bytes in
+        guard let capture else { return }
+        do {
+            // Caller creates a private temp directory; never overwrite an earlier attempt.
+            try bytes.write(to: capture, options: .withoutOverwriting)
+        } catch { Issue.record("Could not save private Claude stdout capture") }
+    })
+    let settings = StudioSettings(defaults: defaults, providerStorage: storage, providerClient: client)
     let route = try #require(ProviderRoute(provider: .claude, capability: .text))
     await settings.providers.refresh()
     settings.acknowledgeTermsNotice()
@@ -52,6 +60,7 @@ func liveClaudeReviewExportsAndReopens() async throws {
     let work = try #require(session.confirm(proposal, in: document, undo: undo, settings: settings))
     await work.value
     print("live-claude-review plan status=\(session.status)")
+    if let capture { try #require(FileManager.default.fileExists(atPath: capture.path), "No Claude stdout capture") }
     try #require(session.status == .accepted)
     let revision = try #require(document.head)
     try #require(revision.id != base && revision.parentID == base)

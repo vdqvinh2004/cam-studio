@@ -84,17 +84,18 @@ private func codexProbe(_ payload: String = #"{"ok":true}"#, extraEvent: String 
 @Test func probeDoesNotRecordToolsWebOrInvalidSchema() async throws {
     let files = try FakeProcessDirectory()
     defer { files.clean() }
-    let attempts = [
-        codexProbe(#"{"ok":"true"}"#), codexProbe(#"{"ok":true,"extra":1}"#),
-        codexProbe(extraEvent: #"{"type":"item.completed","item":{"type":"web_search","id":"web"}}"# + "\n"),
-        codexProbe(extraEvent: #"{"type":"item.completed","item":{"type":"command_execution","id":"shell"}}"# + "\n"),
+    let attempts: [(String, ProviderFailure)] = [
+        (codexProbe(#"{"ok":"true"}"#), .invalidOutput(at: "$.ok", rule: "expected boolean")),
+        (codexProbe(#"{"ok":true,"extra":1}"#), .invalidOutput(at: "$", rule: "additional property not allowed")),
+        (codexProbe(extraEvent: #"{"type":"item.completed","item":{"type":"web_search","id":"web"}}"# + "\n"), .invalidOutput),
+        (codexProbe(extraEvent: #"{"type":"item.completed","item":{"type":"command_execution","id":"shell"}}"# + "\n"), .invalidOutput),
     ]
-    for stream in attempts {
+    for (stream, expected) in attempts {
         let child = try files.script("printf '%s' '\(stream)'")
         let service = ProviderQualificationService(process: ProviderProcess(storage: files.root), testExecutable: child, version: "0.180.0")
         let request = try await service.prepare(textRoute, authorization: approval()).get()
         #expect(await service.qualify(request, authorization: approval(),
-                                      consent: ProviderConsent(approving: request.operation)).failure == .invalidOutput)
+                                      consent: ProviderConsent(approving: request.operation)).failure == expected)
         #expect(!(await service.hasEvidence(for: textRoute, authorization: approval())))
     }
 }

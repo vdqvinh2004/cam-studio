@@ -213,6 +213,18 @@ public enum CutPlanError: Error, Equatable, Sendable {
     case unexpectedIdentity, unexpectedOutput
 }
 
+package struct CutPlanViolation: Error {
+    package let error: CutPlanError
+    package let path: String
+    package let rule: String
+
+    init(_ error: CutPlanError, _ path: String, _ rule: String) {
+        self.error = error
+        self.path = path
+        self.rule = rule
+    }
+}
+
 public struct Episode: Codable, Equatable, Sendable {
     public static let framesPerSecond = 30
     public static let durationSeconds = 30
@@ -249,117 +261,187 @@ public struct Episode: Codable, Equatable, Sendable {
     /// A provider can plan but not choose accepted identities or bind completed outputs.
     public func validateCandidate(expectedEpisodeID: UUID, expectedCanonRevisionID: UUID, expectedBrief: ProductBrief,
                                   approvedFacts: [ProductFact] = [], assets: [Asset]) throws {
-        guard id == expectedEpisodeID, canonRevisionID == expectedCanonRevisionID else { throw CutPlanError.unexpectedIdentity }
-        guard shots.allSatisfy({ $0.renderAssetDigest == nil }),
-              editions.allSatisfy({ $0.voice == nil && $0.captions.isEmpty && $0.mixAssetDigest == nil })
-        else { throw CutPlanError.unexpectedOutput }
-        try validatePlan(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets)
+        do throws(CutPlanViolation) {
+            try validateProviderCandidate(expectedEpisodeID: expectedEpisodeID, expectedCanonRevisionID: expectedCanonRevisionID,
+                                          expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets)
+        } catch { throw error.error }
     }
 
-    public func validatePlan(expectedBrief: ProductBrief, approvedFacts: [ProductFact] = [], assets: [Asset]) throws {
+    package func validateProviderCandidate(expectedEpisodeID: UUID, expectedCanonRevisionID: UUID, expectedBrief: ProductBrief,
+                                           approvedFacts: [ProductFact], assets: [Asset]) throws(CutPlanViolation) {
+        guard id == expectedEpisodeID else { throw .init(.unexpectedIdentity, "$.id", "must match the requested episode") }
+        guard canonRevisionID == expectedCanonRevisionID else {
+            throw .init(.unexpectedIdentity, "$.canonRevisionID", "must match the pinned canon revision")
+        }
+        if let i = shots.firstIndex(where: { $0.renderAssetDigest != nil }) {
+            throw .init(.unexpectedOutput, "$.shots[\(i)].renderAssetDigest", "rendered outputs are not allowed in plans")
+        }
+        for (i, edition) in editions.enumerated() {
+            let path = "$.editions[\(i)]"
+            if edition.voice != nil { throw .init(.unexpectedOutput, path + ".voice", "voice bindings are not allowed in plans") }
+            if !edition.captions.isEmpty { throw .init(.unexpectedOutput, path + ".captions", "captions must be empty in plans") }
+            if edition.mixAssetDigest != nil { throw .init(.unexpectedOutput, path + ".mixAssetDigest", "mixes are not allowed in plans") }
+        }
         try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets, quality: .plan)
     }
 
+    public func validatePlan(expectedBrief: ProductBrief, approvedFacts: [ProductFact] = [], assets: [Asset]) throws {
+        do throws(CutPlanViolation) {
+            try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets, quality: .plan)
+        } catch { throw error.error }
+    }
+
     public func validateCompleted(expectedBrief: ProductBrief, approvedFacts: [ProductFact] = [], assets: [Asset]) throws {
-        try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets, quality: .completed)
+        do throws(CutPlanViolation) {
+            try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets, quality: .completed)
+        } catch { throw error.error }
     }
 
     /// Drafts may be empty or have one edition; every populated field is still validated.
     public func validateDraft(expectedBrief: ProductBrief, approvedFacts: [ProductFact] = [], assets: [Asset]) throws {
-        try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets, quality: .draft)
+        do throws(CutPlanViolation) {
+            try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets, quality: .draft)
+        } catch { throw error.error }
     }
 
     private enum Quality { case draft, plan, completed }
 
-    private func validate(expectedBrief: ProductBrief, approvedFacts: [ProductFact], assets: [Asset], quality: Quality) throws {
-        guard brief == expectedBrief, validCutText(brief.text, limit: 8192), validCutText(brief.productName, limit: 256)
-        else { throw CutPlanError.invalidBrief }
+    private func validate(expectedBrief: ProductBrief, approvedFacts: [ProductFact], assets: [Asset], quality: Quality)
+        throws(CutPlanViolation) {
+        guard brief == expectedBrief else { throw .init(.invalidBrief, "$.brief", "must match the approved brief") }
+        guard validCutText(brief.text, limit: 8192) else { throw .init(.invalidBrief, "$.brief.text", "invalid brief text") }
+        guard validCutText(brief.productName, limit: 256) else { throw .init(.invalidBrief, "$.brief.productName", "invalid product name") }
         var facts: [UUID: LocalizedText] = [:]
-        for fact in expectedBrief.facts + approvedFacts {
-            guard validCutText(fact.text.en), validCutText(fact.text.vi),
-                  facts[fact.id].map({ $0 == fact.text }) != false else { throw CutPlanError.invalidFacts }
+        for (i, fact) in (expectedBrief.facts + approvedFacts).enumerated() {
+            let path = i < expectedBrief.facts.count ? "$.brief.facts[\(i)]" : "$.approvedFacts[\(i - expectedBrief.facts.count)]"
+            guard validCutText(fact.text.en) else { throw .init(.invalidFacts, path + ".text.en", "invalid fact text") }
+            guard validCutText(fact.text.vi) else { throw .init(.invalidFacts, path + ".text.vi", "invalid fact text") }
+            guard facts[fact.id].map({ $0 == fact.text }) != false else { throw .init(.invalidFacts, path + ".id", "conflicting fact ID") }
             facts[fact.id] = fact.text
         }
         var assetsByDigest: [String: Asset] = [:]
-        for asset in assets {
-            guard assetsByDigest.updateValue(asset, forKey: asset.digest) == nil else { throw CutPlanError.duplicateAsset }
+        for (i, asset) in assets.enumerated() {
+            guard assetsByDigest.updateValue(asset, forKey: asset.digest) == nil else {
+                throw .init(.duplicateAsset, "$.selectedAssets[\(i)].digest", "duplicate asset digest")
+            }
         }
         if quality != .draft || !shots.isEmpty {
-            guard (3...5).contains(shots.count) else { throw CutPlanError.invalidTimeline }
-            guard Set(shots.map(\.id)).count == shots.count else { throw CutPlanError.duplicateShot }
+            guard (3...5).contains(shots.count) else { throw .init(.invalidTimeline, "$.shots", "expected 3–5 shots") }
+            var ids = Set<UUID>()
+            for (i, shot) in shots.enumerated() where !ids.insert(shot.id).inserted {
+                throw .init(.duplicateShot, "$.shots[\(i)].id", "duplicate shot ID")
+            }
             var end = 0
-            for shot in shots {
-                guard shot.range.start == end, shot.range.end > end, shot.range.end <= Self.frameCount
-                else { throw CutPlanError.invalidTimeline }
-                try shot.validateVisual(assets: assetsByDigest)
+            for (i, shot) in shots.enumerated() {
+                let path = "$.shots[\(i)]"
+                guard shot.range.start == end else { throw .init(.invalidTimeline, path + ".range.start", "expected the previous end frame (or zero)") }
+                guard shot.range.end > end, shot.range.end <= Self.frameCount else {
+                    throw .init(.invalidTimeline, path + ".range.end", "end must follow start and stay within the episode")
+                }
+                try shot.validateVisual(assets: assetsByDigest, path: path)
                 end = shot.range.end
             }
-            guard end == Self.frameCount else { throw CutPlanError.invalidTimeline }
+            guard end == Self.frameCount else {
+                throw .init(.invalidTimeline, "$.shots[\(shots.count - 1)].range.end", "final end must equal the episode frame count")
+            }
         }
-        let languages = Set(editions.map(\.language))
-        guard languages.count == editions.count, quality == .draft || languages == [.en, .vi] else {
-            throw CutPlanError.invalidEditions
+        var languages = Set<EditionLanguage>()
+        for (i, edition) in editions.enumerated() where !languages.insert(edition.language).inserted {
+            throw .init(.invalidEditions, "$.editions[\(i)].language", "duplicate edition language")
         }
-        for edition in editions {
+        guard quality == .draft || languages == [.en, .vi] else { throw .init(.invalidEditions, "$.editions", "expected EN and VI editions") }
+        for (i, edition) in editions.enumerated() {
             try edition.validate(productName: expectedBrief.productName, facts: facts, assets: assetsByDigest,
-                                 completed: quality == .completed)
+                                 completed: quality == .completed, path: "$.editions[\(i)]")
         }
     }
 }
 
 private extension Shot {
-    func validateVisual(assets: [String: Asset]) throws {
-        guard (1...3).contains(visual.layers.count), visual.keyframes.count <= 16 else { throw CutPlanError.invalidVisual }
+    func validateVisual(assets: [String: Asset], path: String) throws(CutPlanViolation) {
+        let visualPath = path + ".visual"
+        guard (1...3).contains(visual.layers.count) else { throw .init(.invalidVisual, visualPath + ".layers", "expected 1–3 layers") }
+        guard visual.keyframes.count <= 16 else { throw .init(.invalidVisual, visualPath + ".keyframes", "expected at most 16 keyframes") }
         var photoCount = 0, nameCount = 0, accentCount = 0
-        for layer in visual.layers {
+        for (i, layer) in visual.layers.enumerated() {
+            let layerPath = "\(visualPath).layers[\(i)]"
             switch layer {
             case let .photo(photo):
                 photoCount += 1
-                guard let asset = assets[photo.assetDigest], asset.kind == .photo, asset.isExportable
-                else { throw CutPlanError.invalidVisual }
-                if case .generated = asset.provenance.origin, !photo.illustrative { throw CutPlanError.invalidVisual }
+                guard let asset = assets[photo.assetDigest], asset.kind == .photo, asset.isExportable else {
+                    throw .init(.invalidVisual, layerPath + ".photo._0.assetDigest", "expected a selected exportable photo")
+                }
+                if case .generated = asset.provenance.origin, !photo.illustrative {
+                    throw .init(.invalidVisual, layerPath + ".photo._0.illustrative", "generated photo must be marked illustrative")
+                }
             case .productName: nameCount += 1
             case .accent: accentCount += 1
             }
         }
-        guard photoCount == (visual.template == .photoMotion ? 1 : 0), nameCount <= 1, accentCount <= 1
-        else { throw CutPlanError.invalidVisual }
+        guard photoCount == (visual.template == .photoMotion ? 1 : 0) else {
+            throw .init(.invalidVisual, visualPath + ".layers", "photoMotion requires one photo; productCard permits none")
+        }
+        guard nameCount <= 1, accentCount <= 1 else {
+            throw .init(.invalidVisual, visualPath + ".layers", "duplicate productName or accent layer")
+        }
         var previous = -1
-        for keyframe in visual.keyframes {
-            guard keyframe.frame > previous, keyframe.frame < range.end - range.start,
-                  (0.25...4).contains(keyframe.scale), (-1...1).contains(keyframe.x), (-1...1).contains(keyframe.y)
-            else { throw CutPlanError.invalidVisual }
+        for (i, keyframe) in visual.keyframes.enumerated() {
+            let keyframePath = "\(visualPath).keyframes[\(i)]"
+            guard keyframe.frame > previous, keyframe.frame < range.end - range.start else {
+                throw .init(.invalidVisual, keyframePath + ".frame", "keyframes must increase within the shot range")
+            }
+            guard (0.25...4).contains(keyframe.scale) else { throw .init(.invalidVisual, keyframePath + ".scale", "scale must be in 0.25...4") }
+            guard (-1...1).contains(keyframe.x) else { throw .init(.invalidVisual, keyframePath + ".x", "translation must be in -1...1") }
+            guard (-1...1).contains(keyframe.y) else { throw .init(.invalidVisual, keyframePath + ".y", "translation must be in -1...1") }
             previous = keyframe.frame
         }
-        if let digest = renderAssetDigest {
-            guard let asset = assets[digest], asset.kind == .shotRender, asset.isExportable else { throw CutPlanError.invalidVisual }
+        if let digest = renderAssetDigest, !(assets[digest].map { $0.kind == .shotRender && $0.isExportable } ?? false) {
+            throw .init(.invalidVisual, path + ".renderAssetDigest", "expected an exportable shot render")
         }
     }
 }
 
 private extension CutEdition {
-    func validate(productName: String, facts: [UUID: LocalizedText], assets: [String: Asset], completed: Bool) throws {
-        guard (1...64).contains(script.count), Set(script.map(\.id)).count == script.count else {
-            throw CutPlanError.invalidEditions
+    func validate(productName: String, facts: [UUID: LocalizedText], assets: [String: Asset], completed: Bool, path: String)
+        throws(CutPlanViolation) {
+        guard (1...64).contains(script.count) else { throw .init(.invalidEditions, path + ".script", "expected 1–64 script lines") }
+        var ids = Set<UUID>()
+        for (i, line) in script.enumerated() where !ids.insert(line.id).inserted {
+            throw .init(.invalidEditions, "\(path).script[\(i)].id", "duplicate script line ID")
         }
-        for line in script {
-            let trusted: String? = if let id = line.factID { facts[id]?[language] } else { productName }
-            guard let trusted, trusted.utf8.elementsEqual(line.text.utf8) else { throw CutPlanError.unverifiedClaim }
+        for (i, line) in script.enumerated() {
+            let linePath = "\(path).script[\(i)]"
+            let text: String
+            if let id = line.factID {
+                guard let fact = facts[id] else { throw .init(.unverifiedClaim, linePath + ".factID", "unknown reviewed fact ID") }
+                text = fact[language]
+            } else { text = productName }
+            guard text.utf8.elementsEqual(line.text.utf8) else {
+                throw .init(.unverifiedClaim, linePath + ".text", "must equal the reviewed text byte-for-byte")
+            }
         }
-        if completed && (voice == nil || mixAssetDigest == nil || captions.isEmpty) { throw CutPlanError.incompleteEditions }
-        if let voice { try voice.validate(asset: assets[voice.assetDigest]) }
+        if completed && (voice == nil || mixAssetDigest == nil || captions.isEmpty) {
+            throw .init(.incompleteEditions, path, "completed edition needs voice, mix and captions")
+        }
+        if let voice {
+            do { try voice.validate(asset: assets[voice.assetDigest]) }
+            catch { throw .init(.invalidVoice, path + ".voice", "invalid narration asset or provenance") }
+        }
         if let digest = mixAssetDigest {
-            guard let mix = assets[digest], mix.kind == .mix, mix.isExportable, voice != nil else { throw CutPlanError.invalidMix }
+            guard let mix = assets[digest], mix.kind == .mix, mix.isExportable, voice != nil else {
+                throw .init(.invalidMix, path + ".mixAssetDigest", "expected an exportable mix and a voice binding")
+            }
         }
         if !captions.isEmpty {
-            guard captions.count == script.count else { throw CutPlanError.invalidCaptions }
+            guard captions.count == script.count else { throw .init(.invalidCaptions, path + ".captions", "expected one cue per script line") }
             var end = 0
-            for (cue, line) in zip(captions, script) {
+            for (i, pair) in zip(captions, script).enumerated() {
+                let (cue, line) = pair
                 let range = cue.range
                 guard cue.lineID == line.id, cue.text.utf8.elementsEqual(line.text.utf8), range.start >= end,
                       range.endMilliseconds > range.startMilliseconds,
                       range.end <= Episode.durationSeconds * AudioSampleRange.sampleRate
-                else { throw CutPlanError.invalidCaptions }
+                else { throw .init(.invalidCaptions, "\(path).captions[\(i)]", "cue must match script and stay within the non-overlapping timeline") }
                 end = range.end
             }
         }

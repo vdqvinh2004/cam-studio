@@ -38,7 +38,22 @@ public enum ProviderAvailability: Equatable, Sendable {
 
 public enum ProviderFailure: Error, Equatable, Sendable {
     case missing, unsupported, signInNeeded, notCleared, denied, quotaBlocked, refused
-    case busy, providerUnavailable, invalidOutput, invalidShotRanges, wrongScriptLineCount, timeout, cancelled, unknownCompletion, ownershipUncertain
+    case busy, providerUnavailable, timeout, cancelled, unknownCompletion, ownershipUncertain
+    case invalidOutput(reason: ProviderOutputDiagnostic?)
+    case invalidShotRanges(ProviderOutputDiagnostic), wrongScriptLineCount(ProviderOutputDiagnostic)
+
+    public static var invalidOutput: Self { .invalidOutput(reason: nil) }
+
+    package static func invalidOutput(at path: String, rule: String) -> Self {
+        .invalidOutput(reason: .init(path: path, rule: rule))
+    }
+}
+
+/// Only schema-owned names, indexes and fixed rule text; never provider values or unknown keys.
+public struct ProviderOutputDiagnostic: Equatable, Sendable, CustomStringConvertible {
+    public let path: String
+    public let rule: String
+    public var description: String { "\(path): \(rule)" }
 }
 
 public enum ProviderPurpose: Sendable {

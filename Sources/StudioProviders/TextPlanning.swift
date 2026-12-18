@@ -36,15 +36,22 @@ public struct ProviderEditContext: Sendable {
 public struct TextPlanning: Sendable {
     private let process: ProviderProcess
     private let qualification: ProviderQualificationService
+    private let observe: (@Sendable (ProviderTranscript) -> Void)?
 
     public init(storage: URL) {
+        self.init(storage: storage, observeStdout: nil)
+    }
+
+    package init(storage: URL, observeStdout: (@Sendable (Data) -> Void)?) {
         process = ProviderProcess(storage: storage)
         qualification = ProviderQualificationService(storage: storage)
+        observe = observeStdout.map { observer in { @Sendable transcript in observer(transcript.stdout) } }
     }
 
     init(process: ProviderProcess, testExecutable: ExecutableIdentity, version: String) {
         self.process = process
         qualification = ProviderQualificationService(process: process, testExecutable: testExecutable, version: version)
+        observe = nil
     }
 
     public func plan(_ operation: ProviderOperation, consent: ProviderConsent, context: ProviderPlanContext,
@@ -77,7 +84,7 @@ public struct TextPlanning: Sendable {
         case .failure(let failure): return .failure(failure)
         case .success(let installed):
             return await TextCLICommand.run(process, installed: installed, operation: operation, consent: consent,
-                                            shape: shape, progress: progress, decode: decode)
+                                            shape: shape, progress: progress, observe: observe, decode: decode)
         }
     }
 
@@ -93,21 +100,23 @@ public struct TextPlanning: Sendable {
                              context: ProviderPlanContext) -> Result<Episode, ProviderFailure> {
         Result { () throws(ProviderFailure) -> Episode in
             let output: PlanOutput = try decode(payload)
-            guard output.version == 1, output.baseRevisionID == operation.baseRevisionID else { throw .invalidOutput }
-            // Half-open [start, end): contiguous from frame 0 to exactly the episode length.
-            var next = 0
-            for shot in output.shots {
-                guard shot.range.start == next, shot.range.end > next else { throw .invalidShotRanges }
-                next = shot.range.end
+            guard output.version == 1 else { throw .invalidOutput(at: "$.version", rule: "expected plan version 1") }
+            guard output.baseRevisionID == operation.baseRevisionID else {
+                throw .invalidOutput(at: "$.baseRevisionID", rule: "must match the approved base revision")
             }
-            guard (3...5).contains(output.shots.count), next == Episode.frameCount else { throw .invalidShotRanges }
-            guard output.editions.allSatisfy({ $0.script.count == context.scriptLineCount }) else { throw .wrongScriptLineCount }
             let episode = Episode(id: output.id, brief: context.brief, canonRevisionID: output.canonRevisionID,
                                   shots: output.shots, editions: output.editions)
-            do {
-                try episode.validateCandidate(expectedEpisodeID: context.episodeID, expectedCanonRevisionID: context.canonRevisionID,
-                                              expectedBrief: context.brief, approvedFacts: context.approvedFacts, assets: context.selectedAssets)
-            } catch { throw .invalidOutput }
+            do throws(CutPlanViolation) {
+                try episode.validateProviderCandidate(expectedEpisodeID: context.episodeID, expectedCanonRevisionID: context.canonRevisionID,
+                                                      expectedBrief: context.brief, approvedFacts: context.approvedFacts,
+                                                      assets: context.selectedAssets)
+            } catch {
+                let reason = ProviderOutputDiagnostic(path: error.path, rule: error.rule)
+                throw error.error == .invalidTimeline ? .invalidShotRanges(reason) : .invalidOutput(reason: reason)
+            }
+            if let i = output.editions.firstIndex(where: { $0.script.count != context.scriptLineCount }) {
+                throw .wrongScriptLineCount(.init(path: "$.editions[\(i)].script", rule: "expected exactly \(context.scriptLineCount) reviewed lines"))
+            }
             return episode
         }
     }
@@ -136,9 +145,25 @@ public struct TextPlanning: Sendable {
     }
 
     private static func decode<Output: Decodable>(_ object: [String: Any]) throws(ProviderFailure) -> Output {
-        guard let bytes = try? JSONSerialization.data(withJSONObject: object),
-              let output = try? JSONDecoder().decode(Output.self, from: bytes) else { throw .invalidOutput }
-        return output
+        do {
+            let bytes = try JSONSerialization.data(withJSONObject: object)
+            return try JSONDecoder().decode(Output.self, from: bytes)
+        } catch let error as DecodingError {
+            let context: DecodingError.Context
+            let rule: String
+            switch error {
+            case .typeMismatch(_, let details): (context, rule) = (details, "decoded type mismatch")
+            case .valueNotFound(_, let details): (context, rule) = (details, "required decoded value missing")
+            case .keyNotFound(_, let details): (context, rule) = (details, "required decoded key missing")
+            case .dataCorrupted(let details): (context, rule) = (details, "invalid decoded value")
+            @unknown default: throw .invalidOutput(at: "$", rule: "typed decoding failed")
+            }
+            // These keys were first checked by the closed schema, not copied from an unknown provider key.
+            let path = context.codingPath.reduce("$") { path, key in
+                key.intValue.map { "\(path)[\($0)]" } ?? "\(path).\(key.stringValue)"
+            }
+            throw .invalidOutput(at: path, rule: rule)
+        } catch { throw .invalidOutput(at: "$", rule: "typed decoding failed") }
     }
 
     private struct PlanOutput: Decodable {
@@ -173,13 +198,14 @@ public struct TextPlanning: Sendable {
         let range: ProviderShape = .described(
             "Half-open frame range [start, end): end is exclusive and equals the next shot's start. The first start is 0 and the last end is \(Episode.frameCount). Example: {\"start\":0,\"end\":300} then {\"start\":300,\"end\":600}.",
             .object(["start": .integer, "end": .integer]))
-        let shot: ProviderShape = .object(["id": .string, "range": range, "visual": visual])
-        let line: ProviderShape = .object(["id": .string, "text": .string, "factID": .anyOf([.string, .null])])
+        let newID: ProviderShape = .described("A fresh UUID (8-4-4-4-12 hexadecimal digits), not a numbered label.", .uuid)
+        let shot: ProviderShape = .object(["id": newID, "range": range, "visual": visual])
+        let line: ProviderShape = .object(["id": newID, "text": .string, "factID": .anyOf([.uuid, .null])])
         let script: ProviderShape = .described(
             "Exactly \(lines) lines: the exact product name, then each reviewed fact once, verbatim in this edition's language with its fact ID.",
-            .array(line)) // shortcut: no minItems/maxItems until a live Claude call proves the CLI accepts them; local validation is exact.
+            .array(line)) // Claude's schema does not support exact array lengths; validate locally.
         let edition: ProviderShape = .object(["language": language, "script": script, "captions": .array(.null)])
-        return .object(["version": .integer, "baseRevisionID": .string, "id": .string, "canonRevisionID": .string,
+        return .object(["version": .integer, "baseRevisionID": .uuid, "id": .uuid, "canonRevisionID": .uuid,
                         "shots": .described("3 to 5 shots covering frames 0 to \(Episode.frameCount) with no gaps.",
                                             .array(shot)),
                         "editions": .array(edition)])
