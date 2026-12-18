@@ -157,12 +157,57 @@ suites passed after the rebase, along with foreground `swift build` and the full
 - Quality risk: low. Validation must still run once per shot, before any draw; safety limits are unchanged.
 - Proof test: existing `SceneValidator` refusal tests still fail closed on a bad scene; frame hashes unchanged.
 
-### 5. Color conversion and an extra copy per frame (not measured separately)
+**Decision:** Validate once at shot preparation, using the exact scene, edition, assets, and canon. Cache the
+immutable sRGB color space. Don't cache `CGGradient`: sharing a gradient object between the background and a
+same-stops node changed all 150 raw frames per edition of both flat and motion (600 mismatches); restoring
+fresh objects made the bytes match. Keep the Quartz paint lock and fresh contexts for animated frames.
+For a scene without node tracks or camera keyframes, export renders the source once under the production
+R-03 cost gate and watchdog. The shot clock and cancellation checks still apply to reused frames.
+
+**Warm release repeat, Apple M5/macOS 27.0.1/SDK 27.2:** `d19db44` (includes the production
+watchdog) versus items 4/5, same test-only media package on each side. Each export encodes 150 frames
+at 1080×1920, with no audio. `timings` took 56 s before and 30 s after, including decoded hashing.
+The serial draw and four-lane columns call `Prepared.frame` directly and do not use the export still
+cache. They varied widely with shared host load; they do not establish a change in animated scaling.
+
+| Style | Serial draw ms/frame, before → after | Four-lane speedup vs. serial, before → after | 5 s export, before → after |
+|---|---:|---:|---:|
+| Pixel (still) | 35.99 → 50.02 | 1.78× → 1.49× | 5.39 s → 1.64 s |
+| Flat (still) | 63.05 → 77.60 | 1.22× → 1.26× | 9.63 s → 0.79 s |
+| Motion (animated) | 91.64 → 58.65 | 1.26× → 1.19× | 11.58 s → 10.73 s |
+| Review (still) | 92.59 → 87.67 | 1.50× → 2.06× | 11.45 s → 0.71 s |
+
+Peak test-process RSS: 564 → 533 MiB. In an earlier loaded pair, motion export was 14.15 → 13.77 s;
+the static exports improved in both pairs. The main gain comes from avoiding paint, not spreading
+more animated paints across cores.
+
+### 5. Color conversion and an extra copy per frame
 - Hot spot: scene frames render in sRGB, then `PortraitMovie.swift:96-100` / `ShotRenderer.swift:44-53` draw them
   into an ITU-R 709 context (a per-pixel color match every frame) and again for non-neutral grade.
 - Fix idea: draw the grade into the same context pass; keep the conversion (it defines output color).
 - Gain: small, unmeasured. Quality risk: byte-exact only if the same context settings are kept.
 - Proof test: decoded H.264 frame hashes equal; export color-property check (709 tags) unchanged.
+
+**Decision:** Export already applies grade into the Rec.709 writer buffer, not into a separate graded image
+(the separate grade context is for `Prepared.frame`). A static scene keeps that exact conversion and grade,
+but reuses the read-only writer buffer across timestamps when the rendered source is fully opaque. A
+translucent source or unknown pixel layout still uses a new writer buffer for each output, because the
+source can blend with destination pixels. Do not bypass or retag the conversion for animated frames.
+
+**Parallel headroom outside Quartz:** After the writer closes, run delivered AAC decode and EBU R128
+metering alongside independent video decode/timing checks. Both must succeed before publication.
+On the 900-frame audio/video fixture, `.checking` to `.publishing` took 1.50 → 0.95 s EN and
+1.43 → 0.90 s VI (one paired sample). This does not change encoder scheduling or overlap across
+user export editions; separate concurrent audio/video appends are item 7.
+
+**Byte guard:** 2,094 comparisons matched exactly: 1,200 EN/VI raw reference frames, 36 effect
+results, 600 decoded neutral frames, 256 decoded darker/brighter frames across all four styles and
+both editions, and the two decoded AAC PCM hashes. Graded manifest SHA-256:
+`4ef687b349634545603370956a3a0322f957afb0aafe77f4005688eb83ea62ef`; AAC manifest:
+`3d3d7a315b1144486d1928cd69fb0af941dc5292399b3b46077f7a3f434fb249`.
+Both owner-approved T021 golden tests and 20 release repetitions of the concurrent raster and GPU/software
+effect tests passed. Run `scripts/scene-perf-audit.sh` in each of `timings`, `hashes`, `effects`, `graded`,
+and `av` modes against both revisions and `cmp` the resulting manifests. Warm runs can pass `--skip-build`.
 
 ### 6. No `autoreleasepool` around per-frame render
 - Baseline: peak RSS 0.8-2.4 GB in the 150-frame loops (harness had none either, so this is unproven for the app).
