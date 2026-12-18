@@ -116,8 +116,10 @@ import StudioProviders
         let assets = package.graph.assets + additions.map(\.asset)
         let canon = try SeriesStore.pinnedCanon(in: document, for: episode)
         if let name = canon?.productName, !name.utf8.elementsEqual(brief.productName.utf8) { throw Issue.invalidBrief }
-        do { try episode.validateDraft(expectedBrief: brief, approvedFacts: canon?.productFacts ?? [], assets: assets) }
-        catch { throw Issue.invalidBrief }
+        do {
+            try episode.validateDraft(expectedBrief: brief, approvedFacts: canon?.productFacts ?? [], assets: assets,
+                                      characters: canon?.characters ?? [:])
+        } catch { throw Issue.invalidBrief }
         let selectedDigests = Set(base.snapshot.assetDigests + imported.map(\.asset.digest)).sorted()
         guard existing?.brief != brief || selectedDigests != base.snapshot.assetDigests else { return }
         let accepted = UUID()

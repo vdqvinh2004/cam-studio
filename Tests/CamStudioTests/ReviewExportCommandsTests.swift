@@ -132,7 +132,7 @@ import UniformTypeIdentifiers
         let root = try temporaryExportFolder()
         defer { try? FileManager.default.removeItem(at: root) }
         let activity = StudioActivity()
-        let exporter = ReviewExportController(exportOperation: { _, _, _, _, _, _, _, _ in
+        let exporter = ReviewExportController(exportOperation: { _, _, _, _, _, _, _, _, _ in
             try await Task.sleep(for: .seconds(30))
             throw CancellationError()
         }, activity: activity)

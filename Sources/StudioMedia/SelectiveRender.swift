@@ -17,13 +17,15 @@ public enum SelectiveRender {
                                         approvedFacts: [ProductFact] = [], mode: ShotRenderer.Mode,
                                         measuredRanges: [UUID: AudioSampleRange] = [:],
                                         acceptedMusic: MediaAdmission.Admitted? = nil,
-                                        acceptedEffects: [ReviewAudio.EffectCue] = []) async throws -> Candidate {
+                                        acceptedEffects: [ReviewAudio.EffectCue] = [],
+                                        characters: [String: CharacterDefinition] = [:]) async throws -> Candidate {
         try Task.checkCancellation()
         let records = assets.map(\.asset)
         let scope = try intent.scope(in: episode, acceptedHead: acceptedHead, assets: records,
                                      effectDigests: acceptedEffects.map { $0.asset.asset.digest })
         guard scope == approvedScope else { throw Issue.scopeChanged }
-        try episode.validatePlan(expectedBrief: episode.brief, approvedFacts: approvedFacts, assets: records)
+        try episode.validatePlan(expectedBrief: episode.brief, approvedFacts: approvedFacts, assets: records,
+                                 characters: characters)
         var shots = episode.shots
         var editions = episode.editions
         let sceneSlots = ReviewExport.sceneTextSlots(for: episode, approvedFacts: approvedFacts)
@@ -39,7 +41,8 @@ public enum SelectiveRender {
             let staged = Shot(id: shotID, range: original.range, visual: replacement)
             output = try await ReviewExport.renderShot(staged, productName: episode.brief.productName, assets: assets,
                                                        mode: mode, language: sceneLanguage,
-                                                       lines: sceneSlots.lines, facts: sceneSlots.facts)
+                                                       lines: sceneSlots.lines, facts: sceneSlots.facts,
+                                                       characters: characters)
             shots[i] = Shot(id: shotID, range: original.range, visual: replacement, renderAssetDigest: output.asset.digest)
         case let .changeNarrator(language, voice):
             guard scope.targetIDs == [.narration(language: language)],
@@ -62,7 +65,8 @@ public enum SelectiveRender {
             let staged = Shot(id: shotID, range: original.range, visual: replacement)
             output = try await ReviewExport.renderShot(staged, productName: episode.brief.productName, assets: assets,
                                                        mode: mode, language: sceneLanguage,
-                                                       lines: sceneSlots.lines, facts: sceneSlots.facts)
+                                                       lines: sceneSlots.lines, facts: sceneSlots.facts,
+                                                       characters: characters)
             shots[i] = Shot(id: shotID, range: original.range, visual: replacement, renderAssetDigest: output.asset.digest)
         }
         try Task.checkCancellation()
@@ -72,7 +76,8 @@ public enum SelectiveRender {
         let existing = assets.first(where: { $0.asset.digest == output.asset.digest })
         guard existing.map({ $0 == output }) != false else { throw Issue.scopeChanged }
         let created = existing == nil ? [output] : []
-        try candidate.validatePlan(expectedBrief: episode.brief, approvedFacts: approvedFacts, assets: records + created.map(\.asset))
+        try candidate.validatePlan(expectedBrief: episode.brief, approvedFacts: approvedFacts, assets: records + created.map(\.asset),
+                                   characters: characters)
         return Candidate(episode: candidate, createdAssets: created, scope: scope)
     }
 }

@@ -49,22 +49,22 @@ enum ExportFixtureSupport {
 
     /// Copies one shared rendered result into the parent/folder requested by `ReviewExportController`.
     static func operationCopying(_ source: ReviewExport.Result) -> ReviewExportOperation {
-        { _, _, _, _, parent, folderName, _, _ in
+        { _, _, _, _, parent, folderName, _, _, _ in
             try copy(source, to: parent, folderName: folderName)
         }
     }
 
     /// Real shortened export for preview wiring; full export folders still run the production path.
     static func shortPreviewOperation(frameCount: Int = shortFrameCount) -> ReviewExportOperation {
-        { episode, language, assets, facts, parent, folderName, mode, progress in
+        { episode, language, assets, facts, parent, folderName, mode, characters, progress in
             if folderName.hasPrefix("preview-") {
                 return try await ReviewExport.export(episode, language: language, assets: assets, approvedFacts: facts,
                                                      to: parent, folderName: folderName, mode: mode,
-                                                     frameCount: frameCount, progress: progress)
+                                                     characters: characters, frameCount: frameCount, progress: progress)
             }
             return try await ReviewExport.export(episode, language: language, assets: assets,
                                                  approvedFacts: facts, to: parent, folderName: folderName,
-                                                 mode: mode, progress: progress)
+                                                 mode: mode, characters: characters, progress: progress)
         }
     }
 

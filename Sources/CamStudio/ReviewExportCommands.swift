@@ -9,7 +9,7 @@ import SwiftUI
 
 typealias ReviewExportOperation = @Sendable (
     Episode, EditionLanguage, [MediaAdmission.Admitted], [ProductFact], URL, String, ShotRenderer.Mode,
-    @escaping @Sendable (ReviewExport.Progress) -> Void
+    [String: CharacterDefinition], @escaping @Sendable (ReviewExport.Progress) -> Void
 ) async throws -> ReviewExport.Result
 
 struct ReviewExportRequest: Equatable, Sendable {
@@ -170,9 +170,10 @@ struct ReviewExportRequest: Equatable, Sendable {
     }
 
     nonisolated static let defaultExport: ReviewExportOperation = {
-        episode, language, assets, facts, parent, folderName, mode, progress in
+        episode, language, assets, facts, parent, folderName, mode, characters, progress in
         try await ReviewExport.export(episode, language: language, assets: assets, approvedFacts: facts,
-                                      to: parent, folderName: folderName, mode: mode, progress: progress)
+                                      to: parent, folderName: folderName, mode: mode,
+                                      characters: characters, progress: progress)
     }
 
     var isExporting: Bool {
@@ -196,13 +197,15 @@ struct ReviewExportRequest: Equatable, Sendable {
     func readiness(in document: StudioDocument, workspace: ReviewWorkspace) -> Readiness {
         if workspace.previewVoice == .privateSystemVoice { return .blocked(.privatePreviewVoice) }
         guard let episode = document.activeEpisode, !episode.shots.isEmpty else { return .blocked(.noAcceptedCut) }
-        let facts = (try? SeriesStore.pinnedCanon(in: document, for: episode))?.productFacts ?? []
+        let canon = try? SeriesStore.pinnedCanon(in: document, for: episode)
         return Self.readiness(for: episode, language: workspace.language, assets: document.package.graph.assets,
-                              media: document.package.media, approvedFacts: facts)
+                              media: document.package.media, approvedFacts: canon?.productFacts ?? [],
+                              characters: canon?.characters ?? [:])
     }
 
     static func readiness(for episode: Episode, language: EditionLanguage, assets: [Asset],
-                          media: [String: Data], approvedFacts: [ProductFact]) -> Readiness {
+                          media: [String: Data], approvedFacts: [ProductFact],
+                          characters: [String: CharacterDefinition] = [:]) -> Readiness {
         guard let edition = episode.edition(language) else { return .blocked(.noEdition(language)) }
         guard let voice = edition.voice,
               let narration = assets.first(where: { $0.digest == voice.assetDigest && $0.kind == .narration }),
@@ -223,7 +226,8 @@ struct ReviewExportRequest: Equatable, Sendable {
         guard !edition.captions.isEmpty else { return .blocked(.missingCaptions(language)) }
         do { _ = try ReviewExport.srt(for: edition) } catch { return .blocked(.invalidCut) }
         do {
-            try episode.validatePlan(expectedBrief: episode.brief, approvedFacts: approvedFacts, assets: assets)
+            try episode.validatePlan(expectedBrief: episode.brief, approvedFacts: approvedFacts, assets: assets,
+                                     characters: characters)
         } catch { return .blocked(.invalidCut) }
         return .ready(ReviewExportRequest(episode: episode, edition: edition, language: language))
     }
@@ -288,7 +292,9 @@ struct ReviewExportRequest: Equatable, Sendable {
             return nil
         }
         let episode = request.episode
-        let facts = (try? SeriesStore.pinnedCanon(in: document, for: episode))?.productFacts ?? []
+        let canon = try? SeriesStore.pinnedCanon(in: document, for: episode)
+        let facts = canon?.productFacts ?? []
+        let characters = canon?.characters ?? [:]
         let digests = Set(episode.record(revisionID: UUID()).assetDigests)
         let graphAssets = document.package.graph.assets
         let media = document.package.media
@@ -315,7 +321,8 @@ struct ReviewExportRequest: Equatable, Sendable {
                 let progress: @Sendable (ReviewExport.Progress) -> Void = { [weak self] update in
                     Task { @MainActor [weak self] in self?.receiveExport(update, ticket: ticket) }
                 }
-                let result = try await operation(episode, language, admitted, facts, parent, requestedName, mode, progress)
+                let result = try await operation(episode, language, admitted, facts, parent, requestedName, mode,
+                                                  characters, progress)
                 try Task.checkCancellation()
                 guard let self, self.exportTicket == ticket else { return }
                 self.exportStatus = .finished(folder: result.directory, movie: result.movie,
@@ -403,7 +410,9 @@ struct ReviewExportRequest: Equatable, Sendable {
         let language = request.language
         let headID = document.head?.id
         let epoch = document.editEpoch
-        let facts = (try? SeriesStore.pinnedCanon(in: document, for: episode))?.productFacts ?? []
+        let canon = try? SeriesStore.pinnedCanon(in: document, for: episode)
+        let facts = canon?.productFacts ?? []
+        let characters = canon?.characters ?? [:]
         let digests = Set(episode.record(revisionID: UUID()).assetDigests)
         let graphAssets = document.package.graph.assets
         let media = document.package.media
@@ -432,7 +441,7 @@ struct ReviewExportRequest: Equatable, Sendable {
                     Task { @MainActor [weak self] in self?.receivePreview(update, ticket: ticket) }
                 }
                 let result = try await operation(episode, language, admitted, facts, root,
-                                                  "preview-\(language.rawValue)", mode, progress)
+                                                  "preview-\(language.rawValue)", mode, characters, progress)
                 try Task.checkCancellation()
                 guard let self, self.previewTicket == ticket else { return }
                 guard document.editEpoch == epoch, document.head?.id == headID, document.activeEpisode?.id == episode.id else {
