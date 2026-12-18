@@ -76,6 +76,33 @@ GPU use, EBU R128 pass time and AVAssetWriter throughput. For these the audit ha
 - Proof test: frame hashes equal to the serial baseline for all four styles; run the R-06 determinism test 20
   times with parallel rendering; export MP4 frame hashes (decoded) equal serial vs parallel.
 
+**Decision:** `4a6a118` serialized scene paints after overlapping Quartz draws produced rare
+antialiased edge differences on macOS 27.0.1. Explicit flatness did not cure them. This is not a
+shared `CGContext`, a CamStudio font cache, or a shared mutable `CIFilter`: raster contexts and
+text layout are local to each frame, and the SDK's `CIContext.h` explicitly permits concurrent
+renders on the same immutable `CIContext`. Keep the per-paint Quartz guard for scene nodes and
+backgrounds; Core Image and integer overlays no longer hold it. Export admits up to four scene
+frames (bounded by active cores and the writer pool), including across adjacent shots. The writer
+still appends in frame order, with unchanged timestamps, cancellation, and 180 s deadline.
+
+**Release measurements (macOS 27.0.1, SDK 27.2, Apple M5):** unmodified `4ad2198` vs. the
+items 2/3 candidate. Average of 25 warmed serial draws; speedup for the same draws on four
+lanes. Encode is 150 frames at 30 fps, EN, no audio, through `PortraitMovie.write`. RSS is the
+cumulative peak of the test process (including prior styles and decoding); it is not a per-style
+allocation measurement. Host load was shared, so the draw and speedup columns are noisy.
+
+| Style | Serial draw ms/frame, before → after | Four-lane draw speedup vs. serial, before → after | 5 s shot export, before → after |
+|---|---:|---:|---:|
+| Pixel | 27.71 → 31.31 | 1.43× → 2.06× | 8.21 s → 4.03 s |
+| Flat | 125.80 → 67.12 | 1.35× → 1.36× | 18.28 s → 8.05 s |
+| Motion | 96.42 → 63.89 | 1.10× → 1.22× | 18.82 s → 10.91 s |
+| Review | 80.54 → 66.62 | 0.86× → 1.62× | 15.58 s → 8.93 s |
+
+Peak RSS: 1,456 → 596 MiB. All 600 decoded BGRA frame hashes in the four exports match
+(`122f44393fa29225373bfe7fe4923178d3524c1a8f15aa91515491c662325355`, SHA-256 of manifest).
+The timing pass took 81 s before and 46 s after on warm builds, including decoding and hashing.
+Reproduce with `scripts/scene-perf-audit.sh timings /tmp/audit-dir [--skip-build]`.
+
 ### 3. Every effect allocates a new full-frame bitmap and CoreImage round trip
 - Baseline: effects are 88% of render time. A review frame runs vignette, bloom, grain: three full-frame passes,
   three new 1080x1920 bitmaps (8.3 MB each), two `createCGImage` calls. Pixel style also draws at 108x192,
@@ -90,6 +117,26 @@ GPU use, EBU R128 pass time and AVAssetWriter throughput. For these the audit ha
   bit. Chaining may change bytes.
 - Proof test: SSIM must be exactly 1.0 and max per-channel difference 0 on 150 frames per style; otherwise keep
   separate passes. Re-run R-06 GPU-versus-software comparison for the CI path.
+
+**Decision:** Do not ship one floating-point Core Image graph. A 1080×1920 opaque sRGB diagonal
+RGB gradient `(0.12, 0.57, 0.22)` to `(0.86, 0.23, 0.88)`, with bloom (radius 20, intensity 0.3)
+then vignette (radius 2, intensity 0.8), changed 129,950 pixels with a maximum channel delta of 1
+when the intermediate `.RGBA8` sRGB render was removed. Both Core Image context options gave the
+same counterexample. Global channel SSIM was 0.99999285 / 0.99998461 / 0.99999359, not 1.0.
+The clipping and quantization boundary is part of the rendered look, so each CI filter still creates
+its own image. Adjacent scanlines/grain draw in order on one reusable sRGB RGBA8 surface. Its image
+provider returns the bitmap to a four-surface idle pool only after the last consumer releases it.
+Video output buffers still come straight from the writer pool (allocation threshold 16).
+
+**Byte guard:** 1,200/1,200 raw frame hashes match (150 frames × four styles × EN/VI).
+Manifest SHA-256: `d5b528defa469c274ae6662466d57567731e791d0418550e0777b83d9526201c`.
+The 36/36 effect hashes match the same main revision and the two context options match each
+other. This corpus covers all five effects individually, forward/reverse mixed effects, a CI-only
+chain, and consecutive integer overlays on opaque and translucent inputs. Effect manifest SHA-256:
+`bfd07daa58241d0cdadcd7cfcaa9b74487387c36a4f44d638f3bce5219c0479b`.
+Reproduce with `scripts/scene-perf-audit.sh effects /tmp/audit-dir` and
+`CAMSTUDIO_SCENE_PERF_SERIAL=1 scripts/scene-perf-audit.sh hashes /tmp/audit-dir` on the baseline;
+run both without the environment override on the candidate and compare manifests with `cmp`.
 
 ### 4. Per-frame work that is the same every frame
 - Baseline: `SceneValidator.validate` 0.4-2.3 ms per frame (up to 6.6 ms debug); `SceneValidationContext`,
