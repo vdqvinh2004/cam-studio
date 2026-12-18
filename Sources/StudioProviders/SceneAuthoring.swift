@@ -1,5 +1,6 @@
 import Foundation
 import StudioCore
+import os
 
 /// Scene text operations over the qualified text runner (T030, T043).
 public struct SceneAuthoring: Sendable {
@@ -23,6 +24,77 @@ public struct SceneAuthoring: Sendable {
         guard operation.purpose == .sceneDraft else { return .failure(.denied) }
         return await run(operation, consent: consent, authorization: authorization,
                          explicitChoice: explicitChoice, progress: progress)
+    }
+
+    public func sceneRepair(_ operation: ProviderOperation, consent: ProviderConsent,
+                            authorization: ProviderAuthorization, explicitChoice: URL? = nil,
+                            progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in })
+        async -> Result<SceneV1, ProviderFailure> {
+        guard operation.purpose == .sceneRepair else { return .failure(.denied) }
+        return await run(operation, consent: consent, authorization: authorization,
+                         explicitChoice: explicitChoice, progress: progress)
+    }
+
+    public func sceneRevise(_ operation: ProviderOperation, consent: ProviderConsent,
+                            authorization: ProviderAuthorization, explicitChoice: URL? = nil,
+                            progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in })
+        async -> Result<SceneV1, ProviderFailure> {
+        guard operation.purpose == .sceneRevise else { return .failure(.denied) }
+        return await run(operation, consent: consent, authorization: authorization,
+                         explicitChoice: explicitChoice, progress: progress)
+    }
+
+    public func sceneDraft(_ operation: ProviderOperation, batch: ProviderBatchConsent,
+                           authorization: ProviderAuthorization, explicitChoice: URL? = nil,
+                           progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in })
+        async -> Result<SceneV1, ProviderFailure> {
+        await runInBatch(operation, expected: .sceneDraft, batch: batch, authorization: authorization,
+                         explicitChoice: explicitChoice, progress: progress)
+    }
+
+    public func sceneRepair(_ operation: ProviderOperation, batch: ProviderBatchConsent,
+                            authorization: ProviderAuthorization, explicitChoice: URL? = nil,
+                            progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in })
+        async -> Result<SceneV1, ProviderFailure> {
+        await runInBatch(operation, expected: .sceneRepair, batch: batch, authorization: authorization,
+                         explicitChoice: explicitChoice, progress: progress)
+    }
+
+    public func sceneRevise(_ operation: ProviderOperation, batch: ProviderBatchConsent,
+                            authorization: ProviderAuthorization, explicitChoice: URL? = nil,
+                            progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in })
+        async -> Result<SceneV1, ProviderFailure> {
+        await runInBatch(operation, expected: .sceneRevise, batch: batch, authorization: authorization,
+                         explicitChoice: explicitChoice, progress: progress)
+    }
+
+    private func runInBatch(_ operation: ProviderOperation, expected: ProviderPurpose,
+                            batch: ProviderBatchConsent, authorization: ProviderAuthorization,
+                            explicitChoice: URL?, progress: @escaping @Sendable (ProviderProgress) -> Void)
+        async -> Result<SceneV1, ProviderFailure> {
+        let consent: ProviderConsent
+        switch batch.admit(operation, purpose: expected, authorization: authorization) {
+        case .failure(let failure):
+            return .failure(failure)
+        case .success(let admitted):
+            consent = admitted
+        }
+        let result: Result<SceneV1, ProviderFailure>
+        switch expected {
+        case .sceneDraft:
+            result = await sceneDraft(operation, consent: consent, authorization: authorization,
+                                      explicitChoice: explicitChoice, progress: progress)
+        case .sceneRepair:
+            result = await sceneRepair(operation, consent: consent, authorization: authorization,
+                                       explicitChoice: explicitChoice, progress: progress)
+        case .sceneRevise:
+            result = await sceneRevise(operation, consent: consent, authorization: authorization,
+                                       explicitChoice: explicitChoice, progress: progress)
+        default:
+            result = .failure(.denied)
+        }
+        batch.settle(operation.id, result: result)
+        return result
     }
 
     private func run(_ operation: ProviderOperation, consent: ProviderConsent,
@@ -267,5 +339,135 @@ public struct SceneAuthoring: Sendable {
             }
         }
         return false
+    }
+}
+
+/// The one shown, capped scene batch approval. Freezes its draft operation, route, base revision
+/// and CLI identity, and derives one-use `ProviderConsent` tokens only through its own admission.
+public struct SceneBatchDescriptor: Sendable {
+    public let batchID: UUID
+    public let baseRevisionID: UUID
+    public let route: ProviderRoute
+    public let identity: ProviderCLIIdentity
+    public let draftOperation: ProviderOperation
+    public let callCap: Int
+    public let validFor: Duration
+
+    public init?(batchID: UUID = UUID(), draftOperation: ProviderOperation, identity: ProviderCLIIdentity,
+                 callCap: Int = 3, validFor: Duration = .seconds(900)) {
+        guard (1...3).contains(callCap), validFor > .zero,
+              draftOperation.purpose == .sceneDraft,
+              draftOperation.route.capability == .scene,
+              draftOperation.attachmentDigests.isEmpty,
+              (1...65_536).contains(draftOperation.prompt.utf8.count) else { return nil }
+        self.batchID = batchID
+        baseRevisionID = draftOperation.baseRevisionID
+        route = draftOperation.route
+        self.identity = identity
+        self.draftOperation = draftOperation
+        self.callCap = callCap
+        self.validFor = min(validFor, .seconds(900))
+    }
+}
+
+/// Shared three-call budget for one approved scene batch: one draft and at most two follow-ups.
+public final class ProviderBatchConsent: Sendable {
+    private struct State: Sendable {
+        let expires: ContinuousClock.Instant
+        var callsUsed = 0
+        var pending: UUID?
+        var active: UUID?
+        var seen: Set<UUID> = []
+        var draftAdmitted = false
+        var closed = false
+    }
+
+    public let descriptor: SceneBatchDescriptor
+    private let owner: OSAllocatedUnfairLock<State>
+
+    public init(approving descriptor: SceneBatchDescriptor) {
+        self.descriptor = descriptor
+        owner = OSAllocatedUnfairLock(initialState: State(expires: ContinuousClock.now.advanced(by: descriptor.validFor)))
+    }
+
+    public var callCap: Int { descriptor.callCap }
+    public var callsUsed: Int { owner.withLock { $0.callsUsed } }
+    public var callsRemaining: Int {
+        owner.withLock { state in
+            guard !state.closed, ContinuousClock.now < state.expires else { return 0 }
+            return max(0, descriptor.callCap - state.callsUsed)
+        }
+    }
+    public var isClosed: Bool { owner.withLock { $0.closed || ContinuousClock.now >= $0.expires } }
+
+    public func cancel() {
+        owner.withLock { $0.closed = true }
+    }
+
+    fileprivate func admit(_ operation: ProviderOperation, purpose: ProviderPurpose,
+                           authorization: ProviderAuthorization) -> Result<ProviderConsent, ProviderFailure> {
+        owner.withLock { state in
+            let now = ContinuousClock.now
+            guard !state.closed, now < state.expires else { return .failure(.denied) }
+            guard state.pending == nil, state.active == nil else { return .failure(.denied) }
+            guard state.callsUsed < descriptor.callCap else { return .failure(.denied) }
+            guard operation.route == descriptor.route,
+                  operation.baseRevisionID == descriptor.baseRevisionID,
+                  operation.attachmentDigests.isEmpty,
+                  (1...65_536).contains(operation.prompt.utf8.count) else {
+                state.closed = true
+                return .failure(.denied)
+            }
+            if let failure = authorization.failure(for: descriptor.route) {
+                state.closed = true
+                return .failure(failure)
+            }
+            guard authorization.cliIdentity == descriptor.identity else {
+                state.closed = true
+                return .failure(.denied)
+            }
+            switch purpose {
+            case .sceneDraft:
+                guard operation.purpose == .sceneDraft, state.callsUsed == 0,
+                      operation == descriptor.draftOperation, state.seen.insert(operation.id).inserted else {
+                    return .failure(.denied)
+                }
+            case .sceneRepair, .sceneRevise:
+                guard operation.purpose == purpose, state.draftAdmitted,
+                      !state.seen.contains(operation.id), operation.id != descriptor.draftOperation.id else {
+                    return .failure(.denied)
+                }
+                state.seen.insert(operation.id)
+            default:
+                return .failure(.denied)
+            }
+            let id = operation.id
+            let isDraft = purpose == .sceneDraft
+            let cap = descriptor.callCap
+            let identity = descriptor.identity
+            state.pending = id
+            let consent = ProviderConsent(approvingScene: operation, identity: identity) { [owner] in
+                owner.withLock { state in
+                    guard !state.closed, ContinuousClock.now < state.expires,
+                          state.pending == id, state.active == nil, state.callsUsed < cap else { return false }
+                    state.pending = nil
+                    state.active = id
+                    state.callsUsed += 1
+                    if isDraft { state.draftAdmitted = true }
+                    return true
+                }
+            }
+            return .success(consent)
+        }
+    }
+
+    fileprivate func settle(_ operationID: UUID, result: Result<SceneV1, ProviderFailure>) {
+        owner.withLock { state in
+            if state.pending == operationID { state.pending = nil }
+            if state.active == operationID { state.active = nil }
+            guard case .failure(let failure) = result else { return }
+            if case .invalidOutput = failure { return }
+            state.closed = true
+        }
     }
 }
