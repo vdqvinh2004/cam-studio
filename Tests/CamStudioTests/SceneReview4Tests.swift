@@ -613,45 +613,59 @@ private final class HeldCommitCoordinator: NSFileCoordinator, @unchecked Sendabl
         #expect(ReviewWorkspace().exportRequest(in: document) == nil)
     }
 
-    /// Finding 3: an unknown stored report reason opens the package, marks only that shot, and is preserved on re-save.
-    @Test func unknownStoredValidationReasonOpensAndPreservesPayloadOnSave() throws {
-        let factID = UUID()
-        let (package, episode) = try Review4Fixture.scenePackage(scene: Review4Fixture.scene(factID: factID),
-                                                                sceneValidation: ValidationReport(), factID: factID)
-        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let url = root.appending(path: "UnknownReason.camstudio", directoryHint: .isDirectory)
-        _ = try ProjectPackageIO.save(package, to: url, expecting: nil)
-        let ref = try #require(package.graph.revisions.first { $0.id == package.graph.project.headRevisionID }?.snapshot.episodes.first)
-        let episodeURL = url.appending(path: "episodes/\(ref.episodeID.uuidString.lowercased())/\(ref.revisionID.uuidString.lowercased()).json")
-        func shotsJSON() throws -> [[String: Any]] {
-            let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: episodeURL)) as? [String: Any])
-            return try #require(object["shots"] as? [[String: Any]])
+    @Test(arguments: [
+        #"{"issues":[{"reason":"obsoleteReason","path":"nodes"}]}"#,
+        #"{"issues":[{"reason":"obsoleteReason","path":"nodes","details":{"scene":{"_0":{"version":2}}}}]}"#,
+        #"{"issues": [ {"reason":"obsoleteReason","path":"nodes","limit":18446744073709551617} ] }"#,
+        #"{"issues":[{"reason":"obsoleteReason","path":"nodes","limit":1e400}]}"#,
+    ]) func unreadableReportOpensAndResavesExactBytes(report: String) throws {
+        try withUnreadableValidation(report) { url, episodeURL, ref in
+            let reopened = try ProjectPackageIO.read(from: url)
+            let episode = try #require(reopened.episodes[ref])
+            let shot = try #require(episode.shots.first)
+            #expect(shot.sceneValidation == nil)
+            #expect(StudioDocument(package: reopened).sceneShotIssues == [shot.id: .storedValidationMismatch])
+            _ = try ProjectPackageIO.save(reopened, to: url, expecting: reopened.graph.project.saveToken)
+            #expect(try String(contentsOf: episodeURL, encoding: .utf8).contains("\"sceneValidation\":\(report)"))
+            let readAgain = try ProjectPackageIO.read(from: url)
+            #expect(readAgain.episodes[ref] == episode)
+            #expect(StudioDocument(package: readAgain).sceneShotIssues == [shot.id: .storedValidationMismatch])
         }
-        let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: episodeURL)) as? [String: Any])
-        var shots = try #require(object["shots"] as? [[String: Any]])
-        shots[0]["sceneValidation"] = ["issues": [["path": "nodes", "reason": "obsoleteReason"]]]
-        var tampered = object
-        tampered["shots"] = shots
-        try JSONSerialization.data(withJSONObject: tampered, options: [.sortedKeys]).write(to: episodeURL, options: .atomic)
+    }
 
-        let reopened = try ProjectPackageIO.read(from: url)
-        let document = StudioDocument(package: reopened)
-        let invalidShot = try #require(episode.shots.first)
-        let reopenedShot = try #require(reopened.episodes.values.first { $0.id == episode.id }?.shots.first)
-        #expect(reopenedShot.sceneValidation == nil)
-        #expect(document.sceneShotIssues[invalidShot.id] == .storedValidationMismatch)
-        #expect(document.sceneShotIssues.count == 1)
-        for shot in episode.shots.dropFirst() { #expect(document.sceneShotIssues[shot.id] == nil) }
-        _ = try ProjectPackageIO.save(reopened, to: url, expecting: reopened.graph.project.saveToken)
-        let savedValidation = try #require(try shotsJSON().first?["sceneValidation"] as? [String: Any])
-        let savedIssues = try #require(savedValidation["issues"] as? [[String: Any]])
-        #expect(savedIssues.count == 1)
-        #expect(savedIssues.first?["reason"] as? String == "obsoleteReason")
-        #expect(savedIssues.first?["path"] as? String == "nodes")
-        let readAgain = try ProjectPackageIO.read(from: url)
-        #expect(StudioDocument(package: readAgain).sceneShotIssues[invalidShot.id] == .storedValidationMismatch)
+    @Test func changingOnlyWideIntegerInUnreadableReportRejectsSave() throws {
+        let limit = "18446744073709551617"
+        let report = #"{"issues":[{"reason":"obsoleteReason","path":"nodes","limit":\#(limit)}]}"#
+        try withUnreadableValidation(report) { url, episodeURL, _ in
+            let reopened = try ProjectPackageIO.read(from: url)
+            let bytes = try String(contentsOf: episodeURL, encoding: .utf8)
+            let changed = bytes.replacingOccurrences(of: limit, with: "18446744073709551618")
+            try #require(changed != bytes)
+            try Data(changed.utf8).write(to: episodeURL, options: .atomic)
+            #expect(throws: ProjectValidationError.acceptedHistoryChanged) {
+                try ProjectPackageIO.save(reopened, to: url, expecting: reopened.graph.project.saveToken)
+            }
+            #expect(try ProjectPackageIO.manifestCoordinated(at: url) == reopened.graph.project)
+            #expect(try Data(contentsOf: episodeURL) == Data(changed.utf8))
+        }
+    }
+
+    private func withUnreadableValidation(_ report: String, _ check: (URL, URL, EpisodeReference) throws -> Void) throws {
+        try withPackageDirectory { root in
+            let factID = UUID()
+            let (package, _) = try Review4Fixture.scenePackage(scene: Review4Fixture.scene(factID: factID),
+                                                               sceneValidation: ValidationReport(), factID: factID)
+            let url = root.appending(path: "UnknownReason.camstudio", directoryHint: .isDirectory)
+            _ = try ProjectPackageIO.save(package, to: url, expecting: nil)
+            let ref = try #require(package.episodes.keys.first)
+            let episodeURL = url.appending(path: "episodes/\(ref.episodeID.uuidString.lowercased())/\(ref.revisionID.uuidString.lowercased()).json")
+            let bytes = try String(contentsOf: episodeURL, encoding: .utf8)
+            let field = #""sceneValidation":{"issues":[]}"#
+            try #require(bytes.contains(field))
+            try Data(bytes.replacingOccurrences(of: field, with: "\"sceneValidation\":\(report)").utf8)
+                .write(to: episodeURL, options: .atomic)
+            try check(url, episodeURL, ref)
+        }
     }
 
     /// Finding 4: repairing the active head clears the older revision's issue; undo restores it and redo clears it again.

@@ -357,8 +357,7 @@ public struct SceneV1: Equatable, Sendable {
 
     /// Strict decode with a refusal reason and field path for non-finite JSON numbers.
     public static func decode(_ data: Data) throws -> SceneV1 {
-        let value = try SceneJSONParser.parse(data)
-        let scene = try build(from: value)
+        let scene = try build(from: SceneJSONParser.parse(data).value)
         guard scene.canonicalBytes.count <= SceneLimits.maxCanonicalBytes else {
             throw SceneDecodeError(reason: .sceneTooLarge, path: "nodes")
         }
@@ -369,9 +368,10 @@ public struct SceneV1: Equatable, Sendable {
         self = try Self.decode(data)
     }
 
-    /// Run before decoding an untrusted package episode: Codable's keyed containers have already lost duplicate members.
-    package static func scanEpisodeJSON(_ data: Data, maxBytes: Int) throws {
-        _ = try SceneJSONParser.parse(data, maxBytes: maxBytes, scanEpisodeScenes: true)
+    /// Preflight the package before Codable loses duplicate keys and report number spellings.
+    @discardableResult
+    package static func scanEpisodeJSON(_ data: Data, maxBytes: Int) throws -> [Int: Range<Int>] {
+        try SceneJSONParser.parse(data, maxBytes: maxBytes, scanEpisode: true).reportRanges
     }
 }
 
@@ -650,26 +650,62 @@ extension SceneJSONValue: Codable {
 }
 
 private struct SceneJSONParser {
+    // Keys and array elements are distinct; the dotted diagnostic path is for display only.
+    private enum EpisodeLocation {
+        case root, shots, shot(Int), visual, layers, layer, scene, sceneValue, report(Int), reportChild
+
+        func member(_ key: String) -> Self? {
+            switch (self, key) {
+            case (.root, "shots"): .shots
+            case (.shot, "visual"): .visual
+            case let (.shot(index), "sceneValidation"): .report(index)
+            case (.visual, "layers"): .layers
+            case (.layer, "scene"): .scene
+            case (.scene, "_0"): .sceneValue
+            case (.report, _), (.reportChild, _): .reportChild
+            default: nil
+            }
+        }
+
+        func element(_ index: Int) -> Self? {
+            switch self {
+            case .shots: .shot(index)
+            case .layers: .layer
+            case .report, .reportChild: .reportChild
+            default: nil
+            }
+        }
+
+        var isReport: Bool {
+            switch self {
+            case .report, .reportChild: true
+            default: false
+            }
+        }
+    }
+
     private let bytes: [UInt8]
-    private let scanEpisodeScenes: Bool
     private var index = 0
+    private var reportRanges: [Int: Range<Int>] = [:]
 
     static func parse(_ data: Data, maxBytes: Int = SceneLimits.maxInputBytes,
-                      scanEpisodeScenes: Bool = false) throws -> SceneJSONValue {
+                      scanEpisode: Bool = false) throws -> (value: SceneJSONValue, reportRanges: [Int: Range<Int>]) {
         guard data.count <= maxBytes else {
             throw SceneDecodeError(reason: .sceneTooLarge, path: "nodes")
         }
         guard let text = String(data: data, encoding: .utf8) else {
             throw SceneDecodeError(reason: .unknownKey, path: "", detail: "JSON is not UTF-8")
         }
-        var parser = SceneJSONParser(bytes: Array(text.utf8), scanEpisodeScenes: scanEpisodeScenes)
+        var parser = SceneJSONParser(bytes: Array(text.utf8))
         parser.skipWhitespace()
-        let value = try parser.parseValue(path: "", depth: 0)
+        let value = try parser.parseValue(path: "", depth: 0, location: scanEpisode ? .root : nil)
         parser.skipWhitespace()
         guard parser.index == parser.bytes.count else {
             throw SceneDecodeError(reason: .unknownKey, path: "", detail: "trailing JSON content")
         }
-        return value
+        // Map ranges back to the original input if UTF-8 decoding skipped a BOM.
+        let prefix = data.count - parser.bytes.count
+        return (value, parser.reportRanges.mapValues { ($0.lowerBound + prefix)..<($0.upperBound + prefix) })
     }
 
     private mutating func skipWhitespace() {
@@ -678,7 +714,7 @@ private struct SceneJSONParser {
         }
     }
 
-    private mutating func parseValue(path: String, depth: Int) throws -> SceneJSONValue {
+    private mutating func parseValue(path: String, depth: Int, location: EpisodeLocation?) throws -> SceneJSONValue {
         guard depth <= SceneLimits.maxJSONDepth else {
             throw SceneDecodeError(reason: .sceneTooLarge, path: path, detail: "JSON nesting limit exceeded")
         }
@@ -689,17 +725,18 @@ private struct SceneJSONParser {
         let start = index
         let value: SceneJSONValue
         switch bytes[index] {
-        case 0x7B: value = try parseObject(path: path, depth: depth)
-        case 0x5B: value = try parseArray(path: path, depth: depth)
+        case 0x7B: value = try parseObject(path: path, depth: depth, location: location)
+        case 0x5B: value = try parseArray(path: path, depth: depth, location: location)
         case 0x22: value = .string(try parseString(path: path))
         case 0x74: try expectLiteral("true", path: path); value = .bool(true)
         case 0x66: try expectLiteral("false", path: path); value = .bool(false)
         case 0x6E: try expectLiteral("null", path: path); value = .null
-        default: value = try parseNumber(path: path)
+        default: value = try parseNumber(path: path, opaque: location?.isReport == true)
         }
-        // Synthesized Codable spelling of ShotLayer.scene(SceneV1) in an episode.
-        if scanEpisodeScenes, path.hasPrefix("shots["), path.hasSuffix(".scene._0") {
-            _ = try SceneV1.decode(Data(bytes[start..<index]))
+        switch location {
+        case .sceneValue: _ = try SceneV1.decode(Data(bytes[start..<index]))
+        case let .report(shot): reportRanges[shot] = start..<index
+        default: break
         }
         return value
     }
@@ -713,7 +750,7 @@ private struct SceneJSONParser {
         index += expected.count
     }
 
-    private mutating func parseObject(path: String, depth: Int) throws -> SceneJSONValue {
+    private mutating func parseObject(path: String, depth: Int, location: EpisodeLocation?) throws -> SceneJSONValue {
         index += 1
         var result: [String: SceneJSONValue] = [:]
         skipWhitespace()
@@ -736,7 +773,7 @@ private struct SceneJSONParser {
             guard result[key] == nil else {
                 throw SceneDecodeError(reason: .unknownKey, path: childPath, detail: "duplicate object member")
             }
-            result[key] = try parseValue(path: childPath, depth: depth + 1)
+            result[key] = try parseValue(path: childPath, depth: depth + 1, location: location?.member(key))
             skipWhitespace()
             guard index < bytes.count else {
                 throw SceneDecodeError(reason: .unknownKey, path: path, detail: "unterminated object")
@@ -753,7 +790,7 @@ private struct SceneJSONParser {
         }
     }
 
-    private mutating func parseArray(path: String, depth: Int) throws -> SceneJSONValue {
+    private mutating func parseArray(path: String, depth: Int, location: EpisodeLocation?) throws -> SceneJSONValue {
         index += 1
         var result: [SceneJSONValue] = []
         skipWhitespace()
@@ -763,7 +800,7 @@ private struct SceneJSONParser {
         }
         while true {
             let childPath = "\(path)[\(result.count)]"
-            result.append(try parseValue(path: childPath, depth: depth + 1))
+            result.append(try parseValue(path: childPath, depth: depth + 1, location: location?.element(result.count)))
             skipWhitespace()
             guard index < bytes.count else {
                 throw SceneDecodeError(reason: .unknownKey, path: path, detail: "unterminated array")
@@ -866,7 +903,7 @@ private struct SceneJSONParser {
         return value
     }
 
-    private mutating func parseNumber(path: String) throws -> SceneJSONValue {
+    private mutating func parseNumber(path: String, opaque: Bool) throws -> SceneJSONValue {
         let start = index
         if index < bytes.count, bytes[index] == 0x2D { index += 1 }
         guard index < bytes.count, (0x30...0x39).contains(bytes[index]) else {
@@ -895,6 +932,8 @@ private struct SceneJSONParser {
             }
             while index < bytes.count, (0x30...0x39).contains(bytes[index]) { index += 1 }
         }
+        // Report bytes are preserved separately; only their JSON number syntax matters here.
+        if opaque { return .null }
         let text = String(decoding: bytes[start..<index], as: UTF8.self)
         if let integer = Int(text) { return .integer(integer) }
         guard let value = Double(text), value.isFinite else {

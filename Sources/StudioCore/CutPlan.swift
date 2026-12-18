@@ -101,40 +101,8 @@ public struct ShotVisual: Codable, Equatable, Sendable {
     }
 }
 
-/// Any JSON value preserved when a stored scene validation report cannot be decoded as ValidationReport.
-package enum StoredSceneValidationJSON: Codable, Equatable, Sendable {
-    case null
-    case bool(Bool)
-    case integer(Int)
-    case number(Double)
-    case string(String)
-    case array([Self])
-    case object([String: Self])
-
-    package init(from decoder: any Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if container.decodeNil() { self = .null }
-        else if let value = try? container.decode(Bool.self) { self = .bool(value) }
-        else if let value = try? container.decode(Int.self) { self = .integer(value) }
-        else if let value = try? container.decode(Double.self) { self = .number(value) }
-        else if let value = try? container.decode(String.self) { self = .string(value) }
-        else if let value = try? container.decode([Self].self) { self = .array(value) }
-        else { self = .object(try container.decode([String: Self].self)) }
-    }
-
-    package func encode(to encoder: any Encoder) throws {
-        var container = encoder.singleValueContainer()
-        switch self {
-        case .null: try container.encodeNil()
-        case let .bool(value): try container.encode(value)
-        case let .integer(value): try container.encode(value)
-        case let .number(value): try container.encode(value)
-        case let .string(value): try container.encode(value)
-        case let .array(value): try container.encode(value)
-        case let .object(value): try container.encode(value)
-        }
-    }
-}
+private let storedReportKey = CodingUserInfoKey(rawValue: "CamStudio.storedSceneReports")!
+private typealias StoredReportSource = (bytes: Data, ranges: [Int: Range<Int>])
 
 public struct Shot: Codable, Equatable, Sendable {
     public let id: UUID
@@ -142,7 +110,7 @@ public struct Shot: Codable, Equatable, Sendable {
     public let visual: ShotVisual
     public let renderAssetDigest: String?
     public let sceneValidation: ValidationReport?
-    package let unreadableSceneValidation: StoredSceneValidationJSON?
+    fileprivate let unreadableSceneValidation: Data?
 
     enum CodingKeys: String, CodingKey {
         case id, range, visual, renderAssetDigest, sceneValidation
@@ -165,13 +133,16 @@ public struct Shot: Codable, Equatable, Sendable {
         visual = try container.decode(ShotVisual.self, forKey: .visual)
         renderAssetDigest = try container.decodeIfPresent(String.self, forKey: .renderAssetDigest)
         var report: ValidationReport?
-        var unreadable: StoredSceneValidationJSON?
-        if container.contains(.sceneValidation), try container.decodeNil(forKey: .sceneValidation) == false {
-            do {
-                report = try container.decode(ValidationReport.self, forKey: .sceneValidation)
-            } catch {
-                unreadable = try container.decode(StoredSceneValidationJSON.self, forKey: .sceneValidation)
-            }
+        var unreadable: Data?
+        do {
+            report = try container.decodeIfPresent(ValidationReport.self, forKey: .sceneValidation)
+        } catch {
+            let path = decoder.codingPath
+            guard path.count == 2, path[0].stringValue == "shots", let index = path[1].intValue,
+                  let source = decoder.userInfo[storedReportKey] as? StoredReportSource,
+                  let range = source.ranges[index] else { throw error }
+            let start = source.bytes.startIndex
+            unreadable = source.bytes.subdata(in: (start + range.lowerBound)..<(start + range.upperBound))
         }
         sceneValidation = report
         unreadableSceneValidation = unreadable
@@ -184,7 +155,11 @@ public struct Shot: Codable, Equatable, Sendable {
         try container.encode(visual, forKey: .visual)
         try container.encodeIfPresent(renderAssetDigest, forKey: .renderAssetDigest)
         if let unreadableSceneValidation {
-            try container.encode(unreadableSceneValidation, forKey: .sceneValidation)
+            guard encoder.userInfo[storedReportKey] as? Bool == true else {
+                throw EncodingError.invalidValue(unreadableSceneValidation, .init(codingPath: encoder.codingPath,
+                    debugDescription: "Unreadable scene reports require the package JSON writer"))
+            }
+            try container.encodeNil(forKey: .sceneValidation)
         } else {
             try container.encodeIfPresent(sceneValidation, forKey: .sceneValidation)
         }
@@ -320,6 +295,30 @@ public struct Episode: Codable, Equatable, Sendable {
         self.canonRevisionID = canonRevisionID
         self.shots = shots
         self.editions = editions
+    }
+
+    package static func decodePackageJSON(_ data: Data, maxBytes: Int) throws -> Self {
+        let ranges = try SceneV1.scanEpisodeJSON(data, maxBytes: maxBytes)
+        let decoder = JSONDecoder()
+        decoder.userInfo[storedReportKey] = (bytes: data, ranges: ranges)
+        return try decoder.decode(Self.self, from: data)
+    }
+
+    package func encodePackageJSON(using encoder: JSONEncoder, maxBytes: Int) throws -> Data {
+        guard shots.contains(where: \.hasUnreadableSceneValidation) else { return try encoder.encode(self) }
+        encoder.userInfo[storedReportKey] = true
+        defer { encoder.userInfo[storedReportKey] = nil }
+        var bytes = try encoder.encode(self)
+        let ranges = try SceneV1.scanEpisodeJSON(bytes, maxBytes: maxBytes)
+        // Codable cannot emit literal JSON. Replace only the generated report placeholders, back to front.
+        for index in shots.indices.reversed() {
+            guard let report = shots[index].unreadableSceneValidation else { continue }
+            guard let range = ranges[index] else {
+                throw EncodingError.invalidValue(report, .init(codingPath: [], debugDescription: "Missing scene report placeholder"))
+            }
+            bytes.replaceSubrange(range, with: report)
+        }
+        return bytes
     }
 
     public func edition(_ language: EditionLanguage) -> CutEdition? { editions.first { $0.language == language } }

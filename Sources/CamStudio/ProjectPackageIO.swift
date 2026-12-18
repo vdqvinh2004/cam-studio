@@ -228,8 +228,7 @@ enum ProjectPackageIO {
                     let data = try contents(at: path, in: root, sizes: files)
                     let episode: Episode
                     do {
-                        try SceneV1.scanEpisodeJSON(data, maxBytes: jsonLimit)
-                        episode = try decoder.decode(Episode.self, from: data)
+                        episode = try Episode.decodePackageJSON(data, maxBytes: jsonLimit)
                     } catch let error as SceneDecodeError where error.reason == .unsupportedVersion {
                         throw Issue.unsupportedVersion
                     }
@@ -362,7 +361,7 @@ enum ProjectPackageIO {
             try put(revisionPath(revision.id), encoder.encode(revision))
         }
         for (reference, episode) in snapshot.episodes {
-            try put(episodePath(reference), encoder.encode(episode))
+            try put(episodePath(reference), episode.encodePackageJSON(using: encoder, maxBytes: jsonLimit))
         }
         let previousAssets = previous.map { package in
             Dictionary(uniqueKeysWithValues: package.graph.assets.map { ($0.digest, $0) })

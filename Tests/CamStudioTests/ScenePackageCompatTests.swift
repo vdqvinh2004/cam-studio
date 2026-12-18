@@ -139,6 +139,12 @@ import Testing
             #expect(failure?.reason == reason && failure?.path.hasSuffix(".scene._0.version") == true)
             #expect(try Data(contentsOf: file) == Data(changed.utf8))
         }
+        let future = original.replacingOccurrences(of: #""version":1"#, with: #""version":2"#)
+        try #require(future != original)
+        let file = movedURL.appending(path: path)
+        try Data(future.utf8).write(to: file)
+        #expect(throws: ProjectPackageIO.Issue.unsupportedVersion) { try ProjectPackageIO.read(from: movedURL) }
+        #expect(try Data(contentsOf: file) == Data(future.utf8))
     }
 
     /// Finding 1: a real format-1 scene package saved before 4dbf6e0 can have a scene shot and
