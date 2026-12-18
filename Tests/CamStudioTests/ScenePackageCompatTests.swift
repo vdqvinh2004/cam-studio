@@ -141,7 +141,134 @@ import Testing
         }
     }
 
+    /// Finding 1: a real format-1 scene package saved before 4dbf6e0 can have a scene shot and
+    /// different claim line UUIDs per edition with no stored sceneValidation. It opens, restores
+    /// the passing report for the fact scene without rewriting history, and re-saves.
+    @Test func prePairingScenePackageWithFactSlotOpensAndResaves() throws {
+        let fixture = try prePairingSceneFixture { fact, _ in
+            [try SceneV1.decode(try sceneData(factID: fact.id))]
+        }
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let before = try packageFiles(at: fixture.url)
+
+        let reopened = try ProjectPackageIO.read(from: fixture.url)
+        #expect(try packageFiles(at: fixture.url) == before)
+        let episode = try #require(reopened.episodes[fixture.reference])
+        let enClaimID = try #require(episode.edition(.en)?.script.last?.id)
+        let viClaimID = try #require(episode.edition(.vi)?.script.last?.id)
+        #expect(enClaimID != viClaimID)
+        #expect(episode.shots[0].sceneValidation == ValidationReport())
+        let document = StudioDocument(package: reopened)
+        #expect(document.sceneShotIssues.isEmpty)
+        let workspace = ReviewWorkspace()
+        workspace.language = .en
+        if case .ready = ReviewExportController().readiness(in: document, workspace: workspace) {
+            // Legacy scene that does not address line slots remains exportable.
+        } else {
+            Issue.record("legacy fact scene should be ready")
+        }
+
+        _ = try ProjectPackageIO.save(reopened, to: fixture.url, expecting: reopened.graph.project.saveToken)
+        let saved = try ProjectPackageIO.read(from: fixture.url)
+        let savedEpisode = try #require(saved.episodes[fixture.reference])
+        #expect(savedEpisode.edition(.en)?.script.last?.id == enClaimID)
+        #expect(savedEpisode.edition(.vi)?.script.last?.id == viClaimID)
+        #expect(savedEpisode.shots[0].sceneValidation == ValidationReport())
+    }
+
+    /// Finding 1: on a legacy package, an unresolved `.line` slot fails only its own shot; scripts
+    /// validate individually and no aliases are invented for the remaining scene.
+    @Test func prePairingUnresolvedLineSlotFailsOnlyItsShot() throws {
+        let fixture = try prePairingSceneFixture { fact, lineID in
+            [
+                try SceneV1.decode(try sceneData(slot: ["slot": "line", "id": lineID.uuidString])),
+                try SceneV1.decode(try sceneData(factID: fact.id)),
+            ]
+        }
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+
+        let reopened = try ProjectPackageIO.read(from: fixture.url)
+        let episode = try #require(reopened.episodes[fixture.reference])
+        let enClaimID = try #require(episode.edition(.en)?.script.last?.id)
+        let viClaimID = try #require(episode.edition(.vi)?.script.last?.id)
+        #expect(enClaimID != viClaimID)
+        #expect(episode.sceneLineTexts[enClaimID.uuidString] == nil)
+        #expect(episode.sceneLineTexts[viClaimID.uuidString] == nil)
+        #expect(episode.sceneLineIDs(for: .en).contains(enClaimID.uuidString) == false)
+        #expect(episode.sceneLineIDs(for: .vi).contains(viClaimID.uuidString) == false)
+        #expect(episode.shots[0].sceneValidation == nil)
+        #expect(episode.shots[1].sceneValidation == ValidationReport())
+
+        let document = StudioDocument(package: reopened)
+        let lineShot = episode.shots[0], factShot = episode.shots[1]
+        let issue = try #require(document.sceneShotIssues[lineShot.id])
+        guard case let .invalid(report) = issue else {
+            return #expect(Bool(false), "expected invalid scene issue for the unresolved line shot")
+        }
+        #expect(report.issues.contains { $0.reason == .badReference })
+        #expect(document.sceneShotIssues[factShot.id] == nil)
+        #expect(Set(document.sceneShotIssues.keys) == [lineShot.id])
+
+        _ = try ProjectPackageIO.save(reopened, to: fixture.url, expecting: reopened.graph.project.saveToken)
+        let saved = try ProjectPackageIO.read(from: fixture.url)
+        let savedEpisode = try #require(saved.episodes[fixture.reference])
+        #expect(savedEpisode.shots[0].sceneValidation == nil)
+        #expect(savedEpisode.shots[1].sceneValidation == ValidationReport())
+        #expect(savedEpisode.edition(.en)?.script.last?.id == enClaimID)
+        #expect(savedEpisode.edition(.vi)?.script.last?.id == viClaimID)
+        #expect(Set(StudioDocument(package: saved).sceneShotIssues.keys) == [lineShot.id])
+    }
+
+    /// Saves a paired scene package, then writes the on-disk pre-pairing shape by giving the VI claim
+    /// line its own UUID. The scene shots carry no stored validation when saved.
+    private func prePairingSceneFixture(_ makeScenes: (ProductFact, UUID) throws -> [SceneV1])
+        throws -> (root: URL, url: URL, reference: EpisodeReference) {
+        let root = FileManager.default.temporaryDirectory.appending(path: "SceneCompat-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let base = try exportFixturePackage()
+        let reference = try #require(base.episodes.keys.first)
+        let episode = try #require(base.episodes[reference])
+        let fact = try #require(episode.brief.facts.first)
+        let claimLineID = try #require(episode.edition(.en)?.script.last?.id)
+        var shots = episode.shots
+        for (index, scene) in try makeScenes(fact, claimLineID).enumerated() {
+            let original = shots[index]
+            shots[index] = Shot(id: original.id, range: original.range,
+                                visual: .init(template: .scene, palette: .neutral, layers: [.scene(scene)],
+                                              keyframes: scene.cameraKeyframes(frameCount: original.range.end - original.range.start)),
+                                renderAssetDigest: original.renderAssetDigest)
+        }
+        let updated = Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID,
+                              shots: shots, editions: episode.editions)
+        var episodes = base.episodes
+        episodes[reference] = updated
+        let package = ProjectPackage(graph: base.graph, media: base.media, episodes: episodes, canon: base.canon)
+        let url = root.appending(path: "PrePairing.camstudio", directoryHint: .isDirectory)
+        _ = try ProjectPackageIO.save(package, to: url, expecting: nil)
+
+        let episodeURL = url.appending(path: "episodes/\(reference.episodeID.uuidString.lowercased())/\(reference.revisionID.uuidString.lowercased()).json")
+        var object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: episodeURL)) as? [String: Any])
+        var editions = try #require(object["editions"] as? [[String: Any]])
+        var viScript = try #require(editions[1]["script"] as? [[String: Any]])
+        let oldClaimID = try #require(viScript[1]["id"] as? String)
+        let newClaimID = UUID().uuidString
+        viScript[1]["id"] = newClaimID
+        editions[1]["script"] = viScript
+        var viCaptions = try #require(editions[1]["captions"] as? [[String: Any]])
+        for index in viCaptions.indices where viCaptions[index]["lineID"] as? String == oldClaimID {
+            viCaptions[index]["lineID"] = newClaimID
+        }
+        editions[1]["captions"] = viCaptions
+        object["editions"] = editions
+        try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]).write(to: episodeURL, options: .atomic)
+        return (root, url, reference)
+    }
+
     private func sceneData(factID: UUID) throws -> Data {
+        try sceneData(slot: ["slot": "fact", "id": factID.uuidString])
+    }
+
+    private func sceneData(slot: [String: Any]) throws -> Data {
         let node: (String, [String: Any], Double) -> [String: Any] = { id, slot, y in
             ["id": id, "kind": "text", "slot": slot, "x": 0.5, "y": y, "size": 0.08,
              "color": "p1", "align": "center", "weight": "bold"]
@@ -152,7 +279,7 @@ import Testing
             "palette": ["#0B0D14", "#F2F2F5"],
             "nodes": [
                 node("product", ["slot": "productName"], 0.2),
-                node("fact", ["slot": "fact", "id": factID.uuidString], 0.4),
+                node("fact", slot, 0.4),
                 node("price", ["slot": "label", "name": "price"], 0.6),
             ],
             "camera": [

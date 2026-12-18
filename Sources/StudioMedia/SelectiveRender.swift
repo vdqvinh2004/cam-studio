@@ -26,7 +26,7 @@ public enum SelectiveRender {
                                      effectDigests: acceptedEffects.map { $0.asset.asset.digest })
         guard scope == approvedScope else { throw Issue.scopeChanged }
         try episode.validatePlan(expectedBrief: episode.brief, approvedFacts: approvedFacts, assets: records,
-                                 characters: characters, requirePairedScriptLines: episode.hasSceneShot,
+                                 characters: characters, requirePairedScriptLines: false,
                                  validateScenes: false)
         var shots = episode.shots
         var editions = episode.editions
@@ -87,7 +87,7 @@ public enum SelectiveRender {
         guard existing.map({ $0 == output }) != false else { throw Issue.scopeChanged }
         let created = existing == nil ? [output] : []
         try candidate.validatePlan(expectedBrief: episode.brief, approvedFacts: approvedFacts, assets: records + created.map(\.asset),
-                                   characters: characters, requirePairedScriptLines: candidate.hasSceneShot,
+                                   characters: characters, requirePairedScriptLines: false,
                                    validateScenes: false)
         return Candidate(episode: candidate, createdAssets: created, scope: scope)
     }
