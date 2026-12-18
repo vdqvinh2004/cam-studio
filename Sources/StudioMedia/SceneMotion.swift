@@ -65,6 +65,53 @@ public enum SceneMotion {
         return result
     }
 
+    /// Resolves the animated node geometry and colour tracks once so the export renderer and pane
+    /// preview agree on fallbacks such as `size` driving `w`/`h`, ellipse radii and grid width.
+    public static func resolved(_ node: SceneNode, values: [String: SceneAnimationValue]) -> SceneNode {
+        if values.isEmpty { return node }
+        func number(_ prop: String) -> Double? {
+            if case let .number(value)? = values[prop], value.isFinite { return value }
+            return nil
+        }
+        func override(_ prop: String, _ fallback: Double?) -> Double? {
+            number(prop) ?? fallback
+        }
+        let x = override("x", node.x)
+        let y = override("y", node.y)
+        var w = override("w", node.w)
+        var h = override("h", node.h)
+        let cx = override("cx", node.cx)
+        let cy = override("cy", node.cy)
+        var rx = override("rx", node.rx)
+        var ry = override("ry", node.ry)
+        let size = override("size", node.size)
+        if let sizeValue = number("size") {
+            switch node.kind {
+            case .rect, .gradient, .image:
+                if number("w") == nil { w = sizeValue }
+                if number("h") == nil { h = sizeValue }
+            case .ellipse:
+                if number("rx") == nil { rx = sizeValue }
+                if number("ry") == nil { ry = sizeValue }
+            case .pixelGrid:
+                if number("w") == nil { w = sizeValue }
+            case .text, .particles, .character, .poly, .path:
+                break
+            }
+        }
+        var fill = node.fill
+        if case let .color(hex)? = values["fill"] { fill = hex }
+        return SceneNode(id: node.id, kind: node.kind, depth: node.depth, anim: node.anim,
+                         x: x, y: y, w: w, h: h, cx: cx, cy: cy, rx: rx, ry: ry,
+                         radius: node.radius, strokeW: node.strokeW, pts: node.pts, d: node.d,
+                         slot: node.slot, size: size, color: node.color, align: node.align,
+                         weight: node.weight, rows: node.rows, colors: node.colors,
+                         preset: node.preset, seed: node.seed, count: node.count,
+                         fill: fill, stroke: node.stroke, top: node.top, bottom: node.bottom,
+                         assetDigest: node.assetDigest, fit: node.fit, ref: node.ref,
+                         pose: node.pose, expression: node.expression)
+    }
+
     /// Camera state at shot-relative time; `depth` (Node.depth, 0...1) scales the camera shift only.
     public static func camera(in scene: SceneV1, at time: Double, depth: Double = 1) -> Camera {
         let parallax = min(max(depth, 0), 1)

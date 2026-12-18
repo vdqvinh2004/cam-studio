@@ -756,6 +756,7 @@ struct SceneShotView: View {
 struct ScenePreviewNodeMotion: Equatable, Sendable {
     let camera: SceneMotion.Camera
     let values: [String: SceneAnimationValue]
+    let node: SceneNode
 
     func number(_ prop: String, fallback: Double) -> Double {
         if case let .number(value) = values[prop] { return value }
@@ -770,8 +771,10 @@ struct ScenePreviewNodeMotion: Equatable, Sendable {
 
 enum ScenePreviewMotion {
     static func state(for node: SceneNode, in scene: SceneV1, at time: Double) -> ScenePreviewNodeMotion {
-        ScenePreviewNodeMotion(camera: SceneMotion.camera(in: scene, at: time, depth: node.depth),
-                               values: SceneMotion.values(for: node, at: time, palette: scene.palette))
+        let values = SceneMotion.values(for: node, at: time, palette: scene.palette)
+        return ScenePreviewNodeMotion(camera: SceneMotion.camera(in: scene, at: time, depth: node.depth),
+                                      values: values,
+                                      node: SceneMotion.resolved(node, values: values))
     }
 }
 
@@ -825,8 +828,9 @@ private struct SceneMotionPreview: View {
         }
     }
 
-    private func draw(node: SceneNode, state: ScenePreviewNodeMotion, time: Double, scene: SceneV1,
+    private func draw(node original: SceneNode, state: ScenePreviewNodeMotion, time: Double, scene: SceneV1,
                       language: EditionLanguage, in context: inout GraphicsContext, size: CGSize) {
+        let node = state.node
         let opacity = state.number("opacity", fallback: 1)
         guard opacity > 0.001 else { return }
         let rotation = state.number("rotation", fallback: 0)
@@ -891,26 +895,31 @@ private struct SceneMotionPreview: View {
             }
             nodeContext.draw(text, at: CGPoint(x: x, y: y), anchor: anchor)
         case .pixelGrid:
-            let rect = animatedRect(node, size: size, state: state)
+            let originX = state.number("x", fallback: node.x ?? 0) * size.width
+            let originY = state.number("y", fallback: node.y ?? 0) * size.height
+            let gridWidth = state.number("w", fallback: node.w ?? 0.1) * size.width
             let rows = node.rows ?? []
+            let columns = rows.map(\.count).max() ?? 0
             let colors = node.colors ?? [:]
-            let cells = rows.count * (rows.map(\.count).max() ?? 0)
-            if cells <= 2_048, !rows.isEmpty {
-                let cellW = rect.width / CGFloat(rows.map(\.count).max() ?? 1)
-                let cellH = rect.height / CGFloat(rows.count)
+            let cells = rows.count * columns
+            if cells <= 2_048, !rows.isEmpty, columns > 0 {
+                let cellSize = gridWidth / CGFloat(columns)
                 for (rowIndex, row) in rows.enumerated() {
                     for (columnIndex, character) in row.enumerated() {
                         let color = ScenePreviewColor.resolve(colors[String(character)], palette: scene.palette)
                         guard let color else { continue }
-                        let cell = CGRect(x: rect.minX + CGFloat(columnIndex) * cellW,
-                                          y: rect.minY + CGFloat(rowIndex) * cellH, width: cellW, height: cellH)
+                        let cell = CGRect(x: originX + CGFloat(columnIndex) * cellSize,
+                                          y: originY + CGFloat(rowIndex) * cellSize,
+                                          width: cellSize, height: cellSize)
                         nodeContext.fill(Path(cell), with: .color(color))
                     }
                 }
             } else {
                 // shortcut: dense pixel grids draw one colour in the pane preview; the export renderer draws every cell.
                 if let color = ScenePreviewColor.resolve(colors.values.sorted().first, palette: scene.palette) {
-                    nodeContext.fill(Path(rect), with: .color(color))
+                    nodeContext.fill(Path(CGRect(x: originX, y: originY,
+                                                 width: gridWidth, height: gridWidth * CGFloat(rows.count) / CGFloat(max(1, columns)))),
+                                     with: .color(color))
                 }
             }
         case .particles:

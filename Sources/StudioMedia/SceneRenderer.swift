@@ -210,7 +210,7 @@ enum SceneRenderer {
             context.saveGState()
             defer { context.restoreGState() }
             let values = SceneMotion.values(for: original, at: time, palette: palette)
-            let node = animated(original, values: values)
+            let node = SceneMotion.resolved(original, values: values)
             let camera = SceneMotion.camera(in: scene, at: time, depth: original.depth)
             if camera.scale != 1 || camera.x != 0 || camera.y != 0 {
                 context.translateBy(x: width / 2 + CGFloat(camera.x) * width,
@@ -332,47 +332,6 @@ enum SceneRenderer {
         private func number(_ values: [String: SceneAnimationValue], _ prop: String) -> Double? {
             guard case let .number(value)? = values[prop], value.isFinite else { return nil }
             return value
-        }
-
-        private func animated(_ node: SceneNode, values: [String: SceneAnimationValue]) -> SceneNode {
-            if values.isEmpty { return node }
-            func override(_ prop: String, _ fallback: Double?) -> Double? {
-                number(values, prop) ?? fallback
-            }
-            let x = override("x", node.x)
-            let y = override("y", node.y)
-            var w = override("w", node.w)
-            var h = override("h", node.h)
-            let cx = override("cx", node.cx)
-            let cy = override("cy", node.cy)
-            var rx = override("rx", node.rx)
-            var ry = override("ry", node.ry)
-            let size = override("size", node.size)
-            if let sizeValue = number(values, "size") {
-                switch node.kind {
-                case .rect, .gradient, .image:
-                    if number(values, "w") == nil { w = sizeValue }
-                    if number(values, "h") == nil { h = sizeValue }
-                case .ellipse:
-                    if number(values, "rx") == nil { rx = sizeValue }
-                    if number(values, "ry") == nil { ry = sizeValue }
-                case .pixelGrid:
-                    if number(values, "w") == nil { w = sizeValue }
-                case .text, .particles, .character, .poly, .path:
-                    break
-                }
-            }
-            var fill = node.fill
-            if case let .color(hex)? = values["fill"] { fill = hex }
-            return SceneNode(id: node.id, kind: node.kind, depth: node.depth, anim: node.anim,
-                             x: x, y: y, w: w, h: h, cx: cx, cy: cy, rx: rx, ry: ry,
-                             radius: node.radius, strokeW: node.strokeW, pts: node.pts, d: node.d,
-                             slot: node.slot, size: size, color: node.color, align: node.align,
-                             weight: node.weight, rows: node.rows, colors: node.colors,
-                             preset: node.preset, seed: node.seed, count: node.count,
-                             fill: fill, stroke: node.stroke, top: node.top, bottom: node.bottom,
-                             assetDigest: node.assetDigest, fit: node.fit, ref: node.ref,
-                             pose: node.pose, expression: node.expression)
         }
 
         private func center(of node: SceneNode) -> CGPoint {

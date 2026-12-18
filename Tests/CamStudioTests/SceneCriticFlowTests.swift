@@ -397,6 +397,40 @@ private actor CallCounter {
         #expect(movingState.values == SceneMotion.values(for: moving, at: 0.5, palette: scene.palette))
     }
 
+    /// Review 4 finding 15: the pane applies size-only tracks exactly like the renderer.
+    @Test func previewResolvesSizeTracksLikeRenderer() throws {
+        let rect = SceneNode(id: "rect", kind: .rect, anim: [
+            SceneAnimationTrack(prop: "size", keys: [
+                SceneAnimationKey(t: 0, value: .number(0.2)),
+                SceneAnimationKey(t: 1, value: .number(0.6)),
+            ], ease: .linear),
+        ], x: 0.1, y: 0.1, w: 0.2, h: 0.2, fill: "#FFFFFF")
+        let ellipse = SceneNode(id: "ellipse", kind: .ellipse, anim: [
+            SceneAnimationTrack(prop: "size", keys: [
+                SceneAnimationKey(t: 0, value: .number(0.04)),
+                SceneAnimationKey(t: 1, value: .number(0.12)),
+            ], ease: .linear),
+        ], cx: 0.5, cy: 0.5, rx: 0.1, ry: 0.1, fill: "#FFFFFF")
+        let grid = SceneNode(id: "grid", kind: .pixelGrid, anim: [
+            SceneAnimationTrack(prop: "size", keys: [
+                SceneAnimationKey(t: 0, value: .number(0.1)),
+                SceneAnimationKey(t: 1, value: .number(0.3)),
+            ], ease: .linear),
+        ], x: 0.1, y: 0.7, w: 0.1, rows: ["ab", "cd"], colors: ["a": "#FFFFFF", "b": "#000000", "c": "#000000", "d": "#FFFFFF"])
+        let scene = SceneV1(style: .motion, nodes: [rect, ellipse, grid])
+
+        for (time, expectedRect, expectedRadius, expectedGrid) in [(0.0, 0.2, 0.04, 0.1), (1.0, 0.6, 0.12, 0.3)] {
+            let rectState = ScenePreviewMotion.state(for: rect, in: scene, at: time)
+            #expect(abs(try #require(rectState.node.w) - expectedRect) < 1e-9)
+            #expect(abs(try #require(rectState.node.h) - expectedRect) < 1e-9)
+            let ellipseState = ScenePreviewMotion.state(for: ellipse, in: scene, at: time)
+            #expect(abs(try #require(ellipseState.node.rx) - expectedRadius) < 1e-9)
+            #expect(abs(try #require(ellipseState.node.ry) - expectedRadius) < 1e-9)
+            let gridState = ScenePreviewMotion.state(for: grid, in: scene, at: time)
+            #expect(abs(try #require(gridState.node.w) - expectedGrid) < 1e-9)
+        }
+    }
+
     /// Review-2 finding 12: a denied/busy spawn burns the one-use consent but does not add a provider call to the pane.
     @Test func deniedOrBusySpawnLeavesCallCountUnchanged() async throws {
         let (approval, authorization, executable) = try CriticFlowFixture.approval()
