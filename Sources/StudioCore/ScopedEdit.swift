@@ -21,7 +21,21 @@ public struct EditIntent: Codable, Equatable, Sendable {
 
     public func scope(in episode: Episode, acceptedHead: UUID, assets: [Asset], effectDigests: [String] = []) throws -> EditScope {
         let target = try target(in: episode, acceptedHead: acceptedHead, assets: assets)
-        return try ArtifactGraph.review(episode, effectDigests: effectDigests).scope(target: target)
+        var dependencies = try ArtifactGraph.review(episode, effectDigests: effectDigests).dependencies
+        if case let .replaceScene(shotID, scene) = operation {
+            let photos = Set(scene.nodes.compactMap { $0.kind == .image ? $0.assetDigest : nil }.map(ArtifactID.photo))
+            for photo in photos { dependencies[photo] = dependencies[photo] ?? [] }
+            dependencies[.shotRender(shotID: shotID)] = photos
+        }
+        return try ArtifactGraph(dependencies: dependencies).scope(target: target)
+    }
+
+    /// New asset inputs introduced by an edit that the accepted episode's record cannot list yet.
+    public var prospectiveInputAssetDigests: Set<String> {
+        if case let .replaceScene(_, scene) = operation {
+            return Set(scene.nodes.compactMap { $0.kind == .image ? $0.assetDigest : nil })
+        }
+        return []
     }
 
     /// Validates the requested change and preserved values. The app also checks the attempt epoch and disk save token,

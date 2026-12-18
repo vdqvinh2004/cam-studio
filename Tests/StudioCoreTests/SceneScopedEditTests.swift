@@ -224,4 +224,38 @@ struct SceneScopedEditTests {
         #expect(scope.preservedIDs.contains(.shotRender(shotID: shots[2].id)))
         #expect(scope.preservedIDs.contains(.shotRender(shotID: shots[3].id)))
     }
+
+    @Test("a replacement scene's unreferenced photo is admitted and linked without dirtying it")
+    func replacementScenePhotoDependencyIsProspectiveScopeInput() throws {
+        let fixture = try SceneEditFixture()
+        let photoDigest = Asset.sha256(of: Data("unreferenced cleared project photo".utf8))
+        let scene = SceneV1(style: .review, palette: ["#0B0D14"], nodes: [
+            SceneNode(id: "photo", kind: .image, x: 0, y: 0, w: 1, h: 1,
+                      assetDigest: photoDigest, fit: .cover),
+        ])
+        let target = fixture.episode.shots[1].id
+        let intent = EditIntent(baseRevisionID: fixture.base, episodeID: fixture.episode.id,
+                                operation: .replaceScene(shotID: target, scene: scene))
+        #expect(!fixture.episode.record(revisionID: UUID()).assetDigests.contains(photoDigest))
+        #expect(intent.prospectiveInputAssetDigests == [photoDigest])
+
+        let scope = try intent.scope(in: fixture.episode, acceptedHead: fixture.base, assets: [])
+        #expect(scope.targetIDs == [.shotRender(shotID: target)])
+        #expect(scope.preservedIDs.contains(.photo(digest: photoDigest)))
+        #expect(!scope.affectedIDs.contains(.photo(digest: photoDigest)))
+        for shot in fixture.episode.shots where shot.id != target {
+            #expect(scope.preservedIDs.contains(.shotRender(shotID: shot.id)))
+        }
+
+        var shots = fixture.episode.shots
+        let first = shots[0]
+        shots[0] = Shot(id: first.id, range: first.range,
+                        visual: .init(template: .scene, palette: .neutral, layers: [.scene(scene)],
+                                      keyframes: scene.cameraKeyframes(frameCount: first.range.end - first.range.start)),
+                        renderAssetDigest: first.renderAssetDigest)
+        let episode = Episode(id: fixture.episode.id, brief: fixture.episode.brief,
+                              canonRevisionID: fixture.episode.canonRevisionID, shots: shots,
+                              editions: fixture.episode.editions)
+        #expect(episode.record(revisionID: UUID()).assetDigests.contains(photoDigest))
+    }
 }

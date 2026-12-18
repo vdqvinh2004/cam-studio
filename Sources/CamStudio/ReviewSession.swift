@@ -235,8 +235,9 @@ struct ReviewProviderClient: Sendable {
             defer { activity.end(.rendering, lease); editTask = nil }
             do {
                 let witness = try await document.captureDiskBase()
-                let admitted = try await ReviewExportController.admittedAssets(digests: digests.union(proposal.intent.voiceDigest),
-                                                                               assets: graph, media: media)
+                let admitted = try await ReviewExportController.admittedAssets(
+                    digests: digests.union(proposal.intent.voiceDigest).union(proposal.intent.prospectiveInputAssetDigests),
+                    assets: graph, media: media)
                 try checkEdit(proposal, in: document)
                 let candidate = try await SelectiveRender.apply(proposal.intent, to: proposal.episode,
                                                                 acceptedHead: proposal.intent.baseRevisionID,

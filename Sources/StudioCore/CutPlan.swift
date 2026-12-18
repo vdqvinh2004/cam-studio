@@ -248,9 +248,12 @@ public struct Episode: Codable, Equatable, Sendable {
 
     public func record(revisionID: UUID) -> EpisodeRecord {
         let visuals = shots.flatMap { shot in
-            shot.visual.layers.compactMap { layer -> String? in
-                if case let .photo(photo) = layer { return photo.assetDigest }
-                return nil
+            shot.visual.layers.flatMap { layer -> [String] in
+                switch layer {
+                case let .photo(photo): return [photo.assetDigest]
+                case let .scene(scene): return scene.nodes.compactMap { $0.kind == .image ? $0.assetDigest : nil }
+                case .productName, .accent: return []
+                }
             } + [shot.renderAssetDigest].compactMap { $0 }
         }
         let audio = editions.flatMap { [$0.voice?.assetDigest, $0.mixAssetDigest].compactMap { $0 } }
