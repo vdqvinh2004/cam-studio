@@ -1,0 +1,60 @@
+{
+ "version": 1,
+ "style": "flat",
+ "palette": [
+  "#112233",
+  "#445566"
+ ],
+ "background": {
+  "top": "p0",
+  "bottom": "p1"
+ },
+ "nodes": [
+  {
+   "id": "bg",
+   "kind": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "p0"
+  },
+  {
+   "id": "title",
+   "kind": "text",
+   "slot": {
+    "slot": "productName"
+   },
+   "x": 0.5,
+   "y": 0.5,
+   "size": 0.08,
+   "color": "p1",
+   "align": "center",
+   "weight": "bold"
+  },
+  {
+   "id": "pt1",
+   "kind": "particles",
+   "seed": 1,
+   "count": 5000000000000000000,
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "size": 0.01,
+   "color": "p0"
+  },
+  {
+   "id": "pt2",
+   "kind": "particles",
+   "seed": 2,
+   "count": 5000000000000000000,
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "size": 0.01,
+   "color": "p0"
+  }
+ ]
+}

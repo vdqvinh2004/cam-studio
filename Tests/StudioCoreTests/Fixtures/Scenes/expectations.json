@@ -156,6 +156,30 @@
   "path": "nodes[0].strokeW"
  },
  {
+  "file": "corpus/26-particle-count-overflow.json",
+  "mode": "draft",
+  "reason": "tooManyParticles",
+  "path": "nodes[2].count"
+ },
+ {
+  "file": "corpus/27-numeric-fill-animation.json",
+  "mode": "draft",
+  "reason": "badKeyframe",
+  "path": "nodes[0].anim[0].keys[0]"
+ },
+ {
+  "file": "corpus/28-out-of-range-animated-size.json",
+  "mode": "draft",
+  "reason": "outOfRange",
+  "path": "nodes[0].anim[0].keys[1]"
+ },
+ {
+  "file": "corpus/29-animation-prop-wrong-kind.json",
+  "mode": "draft",
+  "reason": "badKeyframe",
+  "path": "nodes[1].anim[0].prop"
+ },
+ {
   "file": "export/image-cleared.json",
   "mode": "export",
   "reason": null,

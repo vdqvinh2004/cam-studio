@@ -292,10 +292,11 @@ private struct Checker {
         if node.anim.count > SceneLimits.maxAnimTracks {
             add(.badKeyframe, "\(path).anim", limit: SceneLimits.maxAnimTracks)
         }
-        let allowedProps: Set<String> = ["opacity", "rotation", "position", "size", "x", "y", "w", "h", "scale", "fill"]
+        let allowedProps = Self.animatableProps(for: node.kind)
         for (trackIndex, track) in node.anim.enumerated() {
             let trackPath = "\(path).anim[\(trackIndex)]"
-            if !allowedProps.contains(track.prop) {
+            let propAllowed = allowedProps.contains(track.prop)
+            if !propAllowed {
                 add(.badKeyframe, "\(trackPath).prop")
             }
             if track.keys.count < SceneLimits.minAnimKeys || track.keys.count > SceneLimits.maxAnimKeys {
@@ -308,13 +309,77 @@ private struct Checker {
                     add(.badKeyframe, "\(keyPath).t")
                 }
                 previous = key.t
-                switch key.value {
-                case let .number(value):
-                    if !value.isFinite { add(.badNumber, keyPath) }
-                case let .color(color):
-                    checkColor(color, path: keyPath)
+                if propAllowed {
+                    validateAnimationValue(node: node, prop: track.prop, value: key.value, path: keyPath)
+                } else {
+                    switch key.value {
+                    case let .number(value):
+                        if !value.isFinite { add(.badNumber, keyPath) }
+                    case let .color(color):
+                        checkColor(color, path: keyPath)
+                    }
                 }
             }
+        }
+    }
+
+    static func animatableProps(for kind: SceneNode.Kind) -> Set<String> {
+        let common: Set<String> = ["opacity", "rotation", "position", "size", "scale"]
+        switch kind {
+        case .rect: return common.union(["x", "y", "w", "h", "fill"])
+        case .gradient: return common.union(["x", "y", "w", "h"])
+        case .ellipse: return common.union(["cx", "cy", "rx", "ry", "fill"])
+        case .poly: return common.union(["fill"])
+        case .path: return common.union(["fill"])
+        case .text: return common.union(["x", "y"])
+        case .pixelGrid: return common.union(["x", "y", "w"])
+        case .particles: return common.union(["x", "y", "w", "h"])
+        case .image: return common.union(["x", "y", "w", "h"])
+        case .character: return common.union(["x", "y"])
+        }
+    }
+
+    mutating func validateAnimationValue(node: SceneNode, prop: String, value: SceneAnimationValue, path: String) {
+        if prop == "fill" {
+            guard case let .color(color) = value else {
+                add(.badKeyframe, path)
+                return
+            }
+            checkColor(color, path: path)
+            return
+        }
+        guard case let .number(number) = value else {
+            add(.badKeyframe, path)
+            return
+        }
+        guard number.isFinite else {
+            add(.badNumber, path)
+            return
+        }
+        switch prop {
+        case "opacity":
+            if number < 0 || number > 1 { add(.outOfRange, path) }
+        case "x", "y", "cx", "cy", "position":
+            if number < SceneLimits.minCoordinate || number > SceneLimits.maxCoordinate {
+                add(.outOfRange, path)
+            }
+        case "size":
+            switch node.kind {
+            case .text:
+                if number < SceneLimits.minTextSize || number > SceneLimits.maxTextSize {
+                    add(.outOfRange, path)
+                }
+            case .particles:
+                if number <= 0 || number > SceneLimits.maxParticleSize { add(.outOfRange, path) }
+            default:
+                if number <= 0 || number > SceneLimits.maxSize { add(.outOfRange, path) }
+            }
+        case "w", "h", "rx", "ry", "scale":
+            if number <= 0 || number > SceneLimits.maxSize { add(.outOfRange, path) }
+        case "rotation":
+            break
+        default:
+            add(.badKeyframe, path)
         }
     }
 
@@ -469,11 +534,10 @@ private struct Checker {
         if let count = node.count {
             if count < 0 {
                 add(.outOfRange, "\(path).count")
+            } else if count > SceneLimits.maxParticlesPerScene - particleTotal {
+                add(.tooManyParticles, "\(path).count", limit: SceneLimits.maxParticlesPerScene)
             } else {
                 particleTotal += count
-                if particleTotal > SceneLimits.maxParticlesPerScene {
-                    add(.tooManyParticles, "\(path).count", limit: SceneLimits.maxParticlesPerScene)
-                }
             }
         }
         checkColor(node.color, path: "\(path).color")
