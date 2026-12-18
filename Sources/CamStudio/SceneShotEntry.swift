@@ -29,6 +29,10 @@ import StudioProviders
     @ObservationIgnored private var lintInput = SceneLint.Input(productName: LocalizedText(en: "", vi: ""))
     @ObservationIgnored private(set) var draftTask: Task<Void, Never>?
 
+    init(model: SceneShotModel? = nil) {
+        self.model = model
+    }
+
     /// The Add Scene Shot command is offered only when a cut with at least one shot is open.
     static func canAddShot(in document: StudioDocument) -> Bool {
         document.activeEpisode?.shots.isEmpty == false
@@ -115,16 +119,54 @@ import StudioProviders
     }
 
     /// Bound to `SceneShotView`'s Accept action; renders and commits one revision only against the live head.
+    /// The pane stays on the prior accepted picture until the session reports committed, stale, failed or cancelled.
     @discardableResult
     func acceptScene(_ scene: SceneV1, in document: StudioDocument, undo: UndoManager?,
                      session: ReviewSession) -> Task<Void, Never>? {
-        guard let undo else { issue = .unavailable; return nil }
         guard let model else { return nil }
+        if !model.isAccepting {
+            do {
+                _ = try model.beginAcceptance(acceptedHead: document.head?.id ?? model.acceptedHead)
+            } catch {
+                return nil
+            }
+        }
+        guard let ticket = model.acceptanceTicket else { return nil }
+        guard let undo else {
+            model.finishAcceptance(.failed, ticket: ticket)
+            issue = .unavailable
+            return nil
+        }
         issue = nil
+        model.bindAcceptanceCancellation(for: ticket) { [weak model] in
+            guard let model else { return }
+            if session.isSceneRunning {
+                session.cancelSceneGeneration()
+            }
+            model.finishAcceptance(Self.acceptanceOutcome(for: session.sceneStatus, scene: scene), ticket: ticket)
+        }
         let job = session.acceptSceneShot(scene, shotID: model.shotID, baseRevisionID: model.baseRevisionID,
                                           in: document, undo: undo)
-        if job == nil { issue = .commitFailed }
-        return job
+        guard let job else {
+            issue = .commitFailed
+            model.finishAcceptance(Self.acceptanceOutcome(for: session.sceneStatus, scene: scene), ticket: ticket)
+            return nil
+        }
+        return Task { [weak model] in
+            await job.value
+            guard let model else { return }
+            model.finishAcceptance(Self.acceptanceOutcome(for: session.sceneStatus, scene: scene), ticket: ticket)
+        }
+    }
+
+    private static func acceptanceOutcome(for status: ReviewSession.SceneStatus,
+                                          scene: SceneV1) -> SceneShotModel.AcceptanceOutcome {
+        switch status {
+        case .accepted: .committed(scene)
+        case .stale: .stale
+        case .failure(.cancelled): .cancelled
+        default: .failed
+        }
     }
 
     /// The current accepted scene layer for a shot, used as the pane's preserved picture before a new draft.

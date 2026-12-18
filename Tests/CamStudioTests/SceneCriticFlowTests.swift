@@ -333,6 +333,10 @@ private actor CallCounter {
                                         onAccept: { currentAccepted.append($0) })
         currentView.acceptScene()
         #expect(currentAccepted == [scene])
+        #expect(currentModel.isAccepting)
+        #expect(currentModel.acceptedScene == nil)
+        #expect(currentModel.candidate != nil)
+        currentModel.finishAcceptance(.committed(scene))
         #expect(currentModel.acceptedScene == scene)
         #expect(currentModel.candidate == nil)
     }

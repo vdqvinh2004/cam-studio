@@ -41,13 +41,13 @@ private enum Review4Fixture {
         return (try packageWithEpisode(episode, extending: base), episode)
     }
 
-    static func scene(lineID: UUID? = nil, factID: UUID? = nil) -> SceneV1 {
+    static func scene(lineID: UUID? = nil, factID: UUID? = nil, y: Double = 0.5) -> SceneV1 {
         let slot: SceneTextSlot = lineID.map { .line($0.uuidString) } ?? .fact(factID!.uuidString)
         return SceneV1(style: .review, palette: ["#101010", "#F5F5F5"],
                        background: .init(top: "p0", bottom: "p0"),
                        nodes: [
                            .init(id: "bg", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "p0"),
-                           .init(id: "claim", kind: .text, x: 0.5, y: 0.5, slot: slot, size: 0.03,
+                           .init(id: "claim", kind: .text, x: 0.5, y: y, slot: slot, size: 0.03,
                                  color: "p1", align: .center, weight: .regular),
                        ])
     }
@@ -322,6 +322,143 @@ private final class HeldCommitCoordinator: NSFileCoordinator, @unchecked Sendabl
             #expect(try ProjectPackageIO.read(from: url).graph.project.headRevisionID == oldHead.id)
             #expect(!renderingActivity.isActive(.rendering))
             #expect(!providerActivity.busy)
+        }
+    }
+
+    private func savedHeldBase() throws -> (url: URL, reopened: ProjectPackage, oldScene: SceneV1,
+                                           replacement: SceneV1) {
+        let factID = UUID()
+        let oldScene = Review4Fixture.scene(factID: factID)
+        let replacement = Review4Fixture.scene(factID: factID, y: 0.35)
+        let (base, _) = try Review4Fixture.scenePackage(scene: oldScene,
+                                                        sceneValidation: ValidationReport(),
+                                                        factID: factID)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let url = root.appending(path: "HeldPane.camstudio", directoryHint: .isDirectory)
+        _ = try ProjectPackageIO.save(base, to: url, expecting: nil)
+        return (url, try ProjectPackageIO.read(from: url), oldScene, replacement)
+    }
+
+    /// Review-6 finding 5: while coordination is held, the pane keeps the old accepted picture, exposes Cancel,
+    /// and changes only when the session reports cancellation.
+    @Test func paneCancelDuringHeldCommitKeepsOldPictureUntilCancelledOutcome() async throws {
+        try await StyleRelease.$override.withValue([.review: true]) {
+            let base = try savedHeldBase()
+            defer { try? FileManager.default.removeItem(at: base.url.deletingLastPathComponent()) }
+            let held = HeldCommitCoordinator()
+            let token = base.reopened.graph.project.saveToken
+            let document = StudioDocument(package: base.reopened, documentURL: base.url, coordinator: { held })
+            try await document.apply(snapshot: .init(package: base.reopened, publicationToken: token,
+                                                     openedToken: token, documentURL: base.url), previous: nil)
+            let oldHead = try #require(document.head)
+            let shot = try #require(document.activeEpisode?.shots.first)
+            let session = ReviewSession()
+            let model = SceneShotModel(shotID: shot.id, baseRevisionID: oldHead.id,
+                                       style: .review, acceptedScene: base.oldScene)
+            _ = try model.present(.init(scene: base.replacement, validation: .init()))
+            let entry = SceneShotEntry(model: model)
+            let undo = UndoManager()
+            var acceptTask: Task<Void, Never>?
+            let view = SceneShotView(model: model, language: .en,
+                                     acceptedHead: { document.head?.id },
+                                     onAccept: { scene in
+                                         acceptTask = entry.acceptScene(scene, in: document, undo: undo,
+                                                                        session: session)
+                                     })
+            view.acceptScene()
+            let accept = try #require(acceptTask)
+            await held.waitForEntry()
+            #expect(session.sceneStatus == .accepting)
+            #expect(model.isAccepting)
+            #expect(model.acceptedScene == base.oldScene)
+            #expect(model.previewScene == base.oldScene)
+            #expect(model.candidate != nil)
+            #expect(view.cancelAction?.identifier == "camstudio.sceneShot.cancel")
+            #expect(view.acceptAction == nil)
+            #expect(view.discardAction == nil)
+            #expect(view.previewDescription == SceneDescription.describe(base.oldScene)[.en])
+            #expect(document.head?.id == oldHead.id)
+
+            view.cancelSceneRequest()
+            #expect(session.sceneStatus == .failure(.cancelled))
+            #expect(!model.isAccepting)
+            #expect(model.acceptedScene == base.oldScene)
+            #expect(model.previewScene == base.oldScene)
+            #expect(model.failure == .cancelled)
+            #expect(view.cancelAction == nil)
+            #expect(view.previewDescription == SceneDescription.describe(base.oldScene)[.en])
+            held.release()
+            await accept.value
+            #expect(model.acceptedScene == base.oldScene)
+            #expect(model.previewScene == base.oldScene)
+            #expect(model.failure == .cancelled)
+            #expect(document.head?.id == oldHead.id)
+            let reopened = try ProjectPackageIO.read(from: base.url)
+            #expect(reopened.graph.project.headRevisionID == oldHead.id)
+            #expect(reopened.episodes.values.first?.shots.first?.visual.layers.contains {
+                if case let .scene(value) = $0 { value == base.oldScene } else { false }
+            } == true)
+        }
+    }
+
+    /// Review-6 finding 5: a newer save token from another window makes the held acceptance end stale.
+    /// The pane keeps the old accepted picture while pending and shows the session's stale outcome.
+    @Test func paneHeldCommitKeepsOldPictureUntilStaleOutcome() async throws {
+        try await StyleRelease.$override.withValue([.review: true]) {
+            let base = try savedHeldBase()
+            defer { try? FileManager.default.removeItem(at: base.url.deletingLastPathComponent()) }
+            let held = HeldCommitCoordinator()
+            let token = base.reopened.graph.project.saveToken
+            let document = StudioDocument(package: base.reopened, documentURL: base.url, coordinator: { held })
+            try await document.apply(snapshot: .init(package: base.reopened, publicationToken: token,
+                                                     openedToken: token, documentURL: base.url), previous: nil)
+            let oldHead = try #require(document.head)
+            let shot = try #require(document.activeEpisode?.shots.first)
+            let session = ReviewSession()
+            let model = SceneShotModel(shotID: shot.id, baseRevisionID: oldHead.id,
+                                       style: .review, acceptedScene: base.oldScene)
+            _ = try model.present(.init(scene: base.replacement, validation: .init()))
+            let entry = SceneShotEntry(model: model)
+            let undo = UndoManager()
+            var acceptTask: Task<Void, Never>?
+            let view = SceneShotView(model: model, language: .en,
+                                     acceptedHead: { document.head?.id },
+                                     onAccept: { scene in
+                                         acceptTask = entry.acceptScene(scene, in: document, undo: undo,
+                                                                        session: session)
+                                     })
+            view.acceptScene()
+            let accept = try #require(acceptTask)
+            await held.waitForEntry()
+            #expect(session.sceneStatus == .accepting)
+            #expect(model.isAccepting)
+            #expect(model.acceptedScene == base.oldScene)
+            #expect(model.previewScene == base.oldScene)
+            #expect(model.candidate != nil)
+            #expect(view.cancelAction?.identifier == "camstudio.sceneShot.cancel")
+            #expect(view.previewDescription == SceneDescription.describe(base.oldScene)[.en])
+
+            // Another window saves a new token before the held accessor checks the manifest.
+            let current = try ProjectPackageIO.read(from: base.url)
+            _ = try ProjectPackageIO.save(current, to: base.url, expecting: token)
+            held.release()
+            await accept.value
+            #expect(session.sceneStatus == .stale)
+            #expect(!model.isAccepting)
+            #expect(model.acceptedScene == base.oldScene)
+            #expect(model.previewScene == base.oldScene)
+            #expect(model.candidate == nil)
+            #expect(model.failure == .staleHead)
+            #expect(view.cancelAction == nil)
+            #expect(view.previewDescription == SceneDescription.describe(base.oldScene)[.en])
+            #expect(view.failureCard?.accessibilityLabel.contains(SceneFailure.staleHead.reasonText.en) == true)
+            #expect(document.head?.id == oldHead.id)
+            let reopened = try ProjectPackageIO.read(from: base.url)
+            #expect(reopened.graph.project.headRevisionID == oldHead.id)
+            #expect(reopened.episodes.values.first?.shots.first?.visual.layers.contains {
+                if case let .scene(value) = $0 { value == base.oldScene } else { false }
+            } == true)
         }
     }
 

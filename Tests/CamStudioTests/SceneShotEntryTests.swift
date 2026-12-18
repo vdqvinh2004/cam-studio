@@ -234,6 +234,11 @@ private enum EntryFixture {
             let commit = try #require(acceptTask)
             await commit.value
             #expect(session.sceneStatus == .accepted)
+            #expect(model.acceptedScene == pair.revised)
+            #expect(model.previewScene == pair.revised)
+            #expect(model.candidate == nil)
+            #expect(model.failure == nil)
+            #expect(!model.isAccepting)
             #expect(batch.isClosed)
             #expect(batch.callsUsed == 2)
             #expect(await runner.purposes() == [.sceneDraft, .sceneRevise])

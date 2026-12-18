@@ -159,6 +159,13 @@ private enum SceneLocalization {
         case noCandidate, replyMismatch
     }
 
+    enum AcceptanceOutcome: Equatable, Sendable {
+        case committed(SceneV1)
+        case stale
+        case failed
+        case cancelled
+    }
+
     struct Draft: Equatable, Sendable {
         let scene: SceneV1
         let findings: [Finding]
@@ -191,6 +198,9 @@ private enum SceneLocalization {
     private(set) var findings: [Finding] = []
     private(set) var candidate: Candidate?
     private(set) var failure: SceneFailure?
+    private(set) var isAccepting = false
+    @ObservationIgnored private(set) var acceptanceTicket: UUID?
+    @ObservationIgnored private var acceptanceCanceller: (() -> Void)?
     @ObservationIgnored private var runTask: Task<Void, Never>?
     @ObservationIgnored private var activeTicket: UUID?
     @ObservationIgnored private var activeSnapshot: Snapshot?
@@ -228,7 +238,7 @@ private enum SceneLocalization {
     var suggestedFollowUp: SceneFollowUpKind? { approval?.nextFollowUp }
     /// An optional repair (after a refused draft) or revise (after lint findings) stays inside the approved batch.
     var canRunFollowUp: Bool {
-        guard phase != .loading, !attempt.isTerminal, callsRemaining > 0,
+        guard phase != .loading, !isAccepting, !attempt.isTerminal, callsRemaining > 0,
               let approval, !approval.isClosed, approval.nextFollowUp != nil else { return false }
         return candidate != nil || failure?.isRefused == true
     }
@@ -278,8 +288,10 @@ private enum SceneLocalization {
         return discarded
     }
 
-    func accept(acceptedHead: UUID) throws -> SceneV1 {
-        guard let candidate else { throw Issue.noCandidate }
+    /// Validates the candidate against the live head and enters a pending acceptance without replacing the
+    /// accepted picture; the pane changes only when the render and document commit report their outcome.
+    func beginAcceptance(acceptedHead: UUID) throws -> SceneV1 {
+        guard let candidate, !isAccepting else { throw Issue.noCandidate }
         guard acceptedHead == baseRevisionID, acceptedHead == self.acceptedHead else {
             if acceptedHead != baseRevisionID { self.acceptedHead = acceptedHead }
             self.candidate = nil
@@ -291,33 +303,72 @@ private enum SceneLocalization {
             if !attempt.isTerminal { try? attempt.finish(.cancelled) }
             throw Candidate.Failure.staleBase
         }
-        do {
-            let scene = try candidate.accept(acceptedHead: acceptedHead)
+        let scene = try candidate.accept(acceptedHead: acceptedHead)
+        let ticket = UUID()
+        acceptanceTicket = ticket
+        isAccepting = true
+        previewScene = acceptedScene
+        failure = nil
+        return scene
+    }
+
+    func bindAcceptanceCancellation(for ticket: UUID, _ cancel: @escaping () -> Void) {
+        guard acceptanceTicket == ticket else { return }
+        acceptanceCanceller = cancel
+    }
+
+    func finishAcceptance(_ outcome: AcceptanceOutcome, ticket: UUID? = nil) {
+        guard isAccepting, ticket == nil || acceptanceTicket == ticket else { return }
+        acceptanceTicket = nil
+        acceptanceCanceller = nil
+        isAccepting = false
+        switch outcome {
+        case let .committed(scene):
             approval?.cancel()
-            self.candidate = nil
+            candidate = nil
             acceptedScene = scene
             previewScene = scene
+            findings = []
             phase = .ready
             failure = nil
             if !attempt.isTerminal { try? attempt.finish(.candidate) }
-            return scene
-        } catch Candidate.Failure.staleBase {
-            self.candidate = nil
+        case .stale:
+            candidate = nil
             previewScene = acceptedScene
             findings = []
             phase = acceptedScene == nil ? .empty : .ready
             failure = .staleHead
             approval?.cancel()
             if !attempt.isTerminal { try? attempt.finish(.cancelled) }
-            throw Candidate.Failure.staleBase
-        } catch {
-            self.candidate = nil
+        case .failed:
+            candidate = nil
             previewScene = acceptedScene
             findings = []
             phase = acceptedScene == nil ? .empty : .ready
             failure = .failed
-            throw error
+        case .cancelled:
+            previewScene = acceptedScene
+            phase = acceptedScene == nil ? .empty : .ready
+            failure = .cancelled
+            approval?.cancel()
+            if !attempt.isTerminal { try? attempt.finish(.cancelled) }
         }
+    }
+
+    /// Cancels an in-flight acceptance through the owner that started it before restoring the accepted picture.
+    func cancelAcceptance() {
+        guard isAccepting, let ticket = acceptanceTicket else { return }
+        if let cancel = acceptanceCanceller {
+            cancel()
+        } else {
+            finishAcceptance(.cancelled, ticket: ticket)
+        }
+    }
+
+    func accept(acceptedHead: UUID) throws -> SceneV1 {
+        let scene = try beginAcceptance(acceptedHead: acceptedHead)
+        finishAcceptance(.committed(scene))
+        return scene
     }
 
     /// A head change revokes the active candidate and any in-flight claim; a late reply cannot be published.
@@ -531,28 +582,28 @@ struct SceneShotView: View {
     }
 
     var cancelAction: ActionItem? {
-        guard model.phase == .loading else { return nil }
+        guard model.phase == .loading || model.isAccepting else { return nil }
         return ActionItem(identifier: Self.cancelIdentifier,
                           title: studioText("Cancel Scene Request"),
                           accessibilityLabel: studioText("Cancel scene request"))
     }
 
     var discardAction: ActionItem? {
-        guard model.phase != .loading, model.candidate != nil else { return nil }
+        guard model.phase != .loading, !model.isAccepting, model.candidate != nil else { return nil }
         return ActionItem(identifier: Self.discardIdentifier,
                           title: studioText("Discard"),
                           accessibilityLabel: studioText("Discard scene candidate"))
     }
 
     var followUpAction: ActionItem? {
-        guard model.phase != .loading, model.canRunFollowUp else { return nil }
+        guard model.phase != .loading, !model.isAccepting, model.canRunFollowUp else { return nil }
         return ActionItem(identifier: Self.followUpIdentifier,
                           title: followUpTitle,
                           accessibilityLabel: followUpAccessibilityLabel)
     }
 
     var acceptAction: ActionItem? {
-        guard model.phase != .loading, model.candidate != nil else { return nil }
+        guard model.phase != .loading, !model.isAccepting, model.candidate != nil else { return nil }
         return ActionItem(identifier: Self.acceptIdentifier,
                           title: studioText("Accept Scene"),
                           accessibilityLabel: studioText("Accept scene candidate"))
@@ -747,7 +798,7 @@ struct SceneShotView: View {
 
     func acceptScene() {
         do {
-            let scene = try model.accept(acceptedHead: acceptedHead?() ?? model.acceptedHead)
+            let scene = try model.beginAcceptance(acceptedHead: acceptedHead?() ?? model.acceptedHead)
             onAccept(scene)
         } catch {
             // The model keeps the accepted picture and exposes the distinct failure state.
@@ -764,7 +815,11 @@ struct SceneShotView: View {
     }
 
     func cancelSceneRequest() {
-        model.cancel()
+        if model.isAccepting {
+            model.cancelAcceptance()
+        } else {
+            model.cancel()
+        }
     }
 
     private func findingAccessibilityLabel(_ finding: Finding) -> String {
