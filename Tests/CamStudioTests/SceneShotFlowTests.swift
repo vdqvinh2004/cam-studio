@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import StudioCore
 import StudioMedia
@@ -164,13 +165,65 @@ private enum SceneFlowFixture {
         #expect(report.isPass, "\(String(describing: style)): \(report.issues)")
     }
 
-    @Test(.disabled("T029 pending (also needs T017): ShotRenderer scene dispatch and SceneRenderer are not implemented; styled frames cannot be exported yet"))
-    func exportedSceneContainsStyledFramesInBothEditions() {
-        Issue.record("Enable when T029 routes scene shots through the renderer and export.")
+    @Test func exportedSceneContainsStyledFramesInBothEditions() async throws {
+        let package = try exportFixturePackage()
+        var episode = try #require(package.episodes.values.first)
+        let fact = try #require(episode.brief.facts.first)
+        let scene = SceneV1(style: .review, palette: ["#101010", "#F0F0F0"], nodes: [
+            .init(id: "bg", kind: .gradient, x: 0, y: 0, w: 1, h: 1, top: "p0", bottom: "p1"),
+            .init(id: "title", kind: .text, x: 0.5, y: 0.2, slot: .productName,
+                  size: 0.08, color: "#FFFFFF", align: .center, weight: .bold),
+            .init(id: "fact", kind: .text, x: 0.5, y: 0.4, slot: .fact(fact.id.uuidString),
+                  size: 0.05, color: "#FFFFFF", align: .center),
+            .init(id: "motion", kind: .rect, anim: [.init(prop: "x", keys: [
+                .init(t: 0, value: .number(0.1)), .init(t: 1, value: .number(0.6)),
+            ], ease: .inOut)], x: 0.1, y: 0.6, w: 0.2, h: 0.1, fill: "#E08020"),
+        ], camera: [
+            .init(t: 0, scale: 1, x: 0, y: 0, ease: .inOut),
+            .init(t: 1, scale: 1.05, x: 0.02, y: -0.01, ease: .inOut),
+        ])
+        let first = try #require(episode.shots.first)
+        let visual = ShotVisual(template: .scene, palette: .neutral, layers: [.scene(scene)],
+                                keyframes: scene.cameraKeyframes(frameCount: first.range.end - first.range.start))
+        var shots = episode.shots
+        shots[0] = Shot(id: first.id, range: first.range, visual: visual)
+        episode = Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID,
+                          shots: shots, editions: episode.editions)
+        let assets = try package.graph.assets.map { asset in
+            try MediaAdmission.admit(asset, bytes: try #require(package.media[asset.digest]))
+        }
+        let facts = [fact.id.uuidString: fact.text]
+        let english = try ShotRenderer.prepare(shots[0], productName: episode.brief.productName,
+                                               assets: assets, mode: .photoAndNative,
+                                               language: .en, facts: facts)
+        let vietnamese = try ShotRenderer.prepare(shots[0], productName: episode.brief.productName,
+                                                  assets: assets, mode: .photoAndNative,
+                                                  language: .vi, facts: facts)
+        let enStart = try sceneFlowPixels(english.frame(at: shots[0].range.start))
+        let enEnd = try sceneFlowPixels(english.frame(at: shots[0].range.end - 1))
+        let viStart = try sceneFlowPixels(vietnamese.frame(at: shots[0].range.start))
+        #expect(enStart != enEnd)
+        #expect(enStart != viStart)
+
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for language in [EditionLanguage.en, .vi] {
+            let result = try await ReviewExport.export(episode, language: language, assets: assets,
+                                                       approvedFacts: episode.brief.facts,
+                                                       to: root, folderName: "Scene-\(language.rawValue)",
+                                                       mode: .photoAndNative)
+            #expect(result.frameCount == Episode.frameCount)
+            #expect(try !Data(contentsOf: result.movie).isEmpty)
+        }
     }
 
     @Test(.disabled("T035 pending (also needs T017): ReviewSession/ReviewWorkspace scene generation, candidate acceptance and document commit are not wired yet"))
     func fixtureProviderFlowCommitsOnlyAfterAccept() {
         Issue.record("Enable when T035 wires the fixture-provider scene flow into the document.")
     }
+}
+
+private func sceneFlowPixels(_ image: CGImage) throws -> Data {
+    try #require(image.dataProvider?.data as Data?)
 }

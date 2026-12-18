@@ -69,8 +69,10 @@ public enum ReviewExport {
         try sidecar.write(to: captions, options: .withoutOverwriting)
         let visualScratch = stage.appending(path: "visuals", directoryHint: .isDirectory)
         try fm.createDirectory(at: visualScratch, withIntermediateDirectories: false)
+        let sceneSlots = sceneTextSlots(for: episode, edition: edition, approvedFacts: approvedFacts)
         let frameSource = try PortraitMovie.FrameSource(episode.shots, productName: episode.brief.productName,
-                                                       assets: assets, mode: mode, in: visualScratch)
+                                                       assets: assets, mode: mode, in: visualScratch,
+                                                       language: language, lines: sceneSlots.lines, facts: sceneSlots.facts)
         try await PortraitMovie.write(to: movie, frameCount: Episode.frameCount, audio: pcm, source: frameSource) { i in
             progress(.rendering(frame: i))
         }
@@ -90,15 +92,31 @@ public enum ReviewExport {
                       captions: final.appending(path: captions.lastPathComponent), loudness: loudness, frameCount: Episode.frameCount)
     }
 
+    private static func sceneTextSlots(for episode: Episode, edition: CutEdition,
+                                       approvedFacts: [ProductFact]) -> (lines: [String: LocalizedText], facts: [String: LocalizedText]) {
+        var lines: [String: LocalizedText] = [:]
+        for line in edition.script {
+            lines[line.id.uuidString] = LocalizedText(en: line.text, vi: line.text)
+        }
+        var facts: [String: LocalizedText] = [:]
+        for fact in episode.brief.facts + approvedFacts {
+            facts[fact.id.uuidString] = fact.text
+        }
+        return (lines, facts)
+    }
+
     /// Produce an independently reusable, video-only shot. Uses the same renderer and format as final export.
     @concurrent public static func renderShot(_ shot: Shot, productName: String, assets: [MediaAdmission.Admitted],
-                                             mode: ShotRenderer.Mode) async throws -> MediaAdmission.Admitted {
+                                             mode: ShotRenderer.Mode, language: EditionLanguage = .en,
+                                             lines: [String: LocalizedText] = [:],
+                                             facts: [String: LocalizedText] = [:]) async throws -> MediaAdmission.Admitted {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
         let movie = root.appending(path: "shot.mp4")
         let fresh = Shot(id: shot.id, range: shot.range, visual: shot.visual)
-        let frames = try PortraitMovie.FrameSource([fresh], productName: productName, assets: assets, mode: mode, in: root)
+        let frames = try PortraitMovie.FrameSource([fresh], productName: productName, assets: assets, mode: mode, in: root,
+                                                   language: language, lines: lines, facts: facts)
         let count = shot.range.end - shot.range.start
         try await PortraitMovie.write(to: movie, frameCount: count, audio: nil, source: frames)
         try await PortraitMovie.check(movie, frameCount: count, hasAudio: false)

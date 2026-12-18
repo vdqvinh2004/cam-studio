@@ -31,6 +31,7 @@ enum SceneRenderer {
 
     static func render(_ scene: SceneV1, input: SceneText.Input? = nil,
                        language: EditionLanguage = .en,
+                       time: Double = 0,
                        assets: [MediaAdmission.Admitted] = [],
                        characters: [String: CharacterDefinition] = [:],
                        beforeNode: (String) throws -> Void = { _ in }) throws -> CGImage {
@@ -38,14 +39,12 @@ enum SceneRenderer {
         guard scene.nodes.count <= SceneLimits.maxNodes else {
             throw SceneDecodeError(reason: .tooManyNodes, path: "nodes")
         }
-        guard scene.camera.isEmpty else { throw Issue.motionUnavailable }
         for node in scene.nodes {
             switch node.kind {
             case .rect, .gradient, .ellipse, .poly, .path, .pixelGrid, .particles, .image, .character: break
             case .text:
                 guard input != nil else { throw Issue.unsupportedNode(.text) }
             }
-            guard node.anim.isEmpty else { throw Issue.motionUnavailable }
         }
         var assetInfo: [String: SceneValidationContext.AssetInfo] = [:]
         for admitted in assets {
@@ -80,7 +79,7 @@ enum SceneRenderer {
         let photos = Dictionary(assets.map { ($0.asset.digest, $0) }, uniquingKeysWith: { _, latest in latest })
         let raster = Raster(context: context, space: space, width: CGFloat(w), height: CGFloat(h),
                             palette: scene.palette, input: input, language: language, assets: photos,
-                            characters: characters)
+                            characters: characters, scene: scene, time: time)
         try paintLock.withLock {
             try Task.checkCancellation()
             try raster.gradient(in: raster.bounds, top: scene.background.top, bottom: scene.background.bottom)
@@ -131,11 +130,34 @@ enum SceneRenderer {
         let language: EditionLanguage
         let assets: [String: MediaAdmission.Admitted]
         let characters: [String: CharacterDefinition]
+        let scene: SceneV1
+        let time: Double
         var bounds: CGRect { CGRect(x: 0, y: 0, width: width, height: height) }
 
-        func draw(_ node: SceneNode, at field: String) throws {
+        func draw(_ original: SceneNode, at field: String) throws {
             context.saveGState()
             defer { context.restoreGState() }
+            let values = SceneMotion.values(for: original, at: time)
+            let node = animated(original, values: values)
+            let camera = SceneMotion.camera(in: scene, at: time, depth: original.depth)
+            if camera.scale != 1 || camera.x != 0 || camera.y != 0 {
+                context.translateBy(x: width / 2 + CGFloat(camera.x) * width,
+                                    y: height / 2 + CGFloat(camera.y) * height)
+                context.scaleBy(x: CGFloat(camera.scale), y: CGFloat(camera.scale))
+                context.translateBy(x: -width / 2, y: -height / 2)
+            }
+            let opacity = number(values, "opacity") ?? 1
+            if opacity <= 0 { return }
+            if opacity != 1 { context.setAlpha(CGFloat(min(max(opacity, 0), 1))) }
+            let rotation = number(values, "rotation") ?? 0
+            let scale = number(values, "scale") ?? 1
+            if rotation != 0 || scale != 1 {
+                let center = center(of: node)
+                context.translateBy(x: center.x, y: center.y)
+                context.rotate(by: CGFloat(rotation))
+                context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+                context.translateBy(x: -center.x, y: -center.y)
+            }
             let path: CGPath
             switch node.kind {
             case .rect:
@@ -233,6 +255,93 @@ enum SceneRenderer {
             let box = CGRect(x: CGFloat(x) * width, y: CGFloat(y) * height,
                              width: boxWidth, height: boxWidth * 320 / 240)
             geometry.draw(in: context, bounds: box)
+        }
+
+        private func number(_ values: [String: SceneAnimationValue], _ prop: String) -> Double? {
+            guard case let .number(value)? = values[prop], value.isFinite else { return nil }
+            return value
+        }
+
+        private func animated(_ node: SceneNode, values: [String: SceneAnimationValue]) -> SceneNode {
+            if values.isEmpty { return node }
+            func override(_ prop: String, _ fallback: Double?) -> Double? {
+                number(values, prop) ?? fallback
+            }
+            let x = override("x", node.x)
+            let y = override("y", node.y)
+            var w = override("w", node.w)
+            var h = override("h", node.h)
+            let cx = override("cx", node.cx)
+            let cy = override("cy", node.cy)
+            var rx = override("rx", node.rx)
+            var ry = override("ry", node.ry)
+            let size = override("size", node.size)
+            if let sizeValue = number(values, "size") {
+                switch node.kind {
+                case .rect, .gradient, .image:
+                    if number(values, "w") == nil { w = sizeValue }
+                    if number(values, "h") == nil { h = sizeValue }
+                case .ellipse:
+                    if number(values, "rx") == nil { rx = sizeValue }
+                    if number(values, "ry") == nil { ry = sizeValue }
+                case .pixelGrid:
+                    if number(values, "w") == nil { w = sizeValue }
+                case .text, .particles, .character, .poly, .path:
+                    break
+                }
+            }
+            var fill = node.fill
+            if case let .color(hex)? = values["fill"] { fill = hex }
+            return SceneNode(id: node.id, kind: node.kind, depth: node.depth, anim: node.anim,
+                             x: x, y: y, w: w, h: h, cx: cx, cy: cy, rx: rx, ry: ry,
+                             radius: node.radius, strokeW: node.strokeW, pts: node.pts, d: node.d,
+                             slot: node.slot, size: size, color: node.color, align: node.align,
+                             weight: node.weight, rows: node.rows, colors: node.colors,
+                             preset: node.preset, seed: node.seed, count: node.count,
+                             fill: fill, stroke: node.stroke, top: node.top, bottom: node.bottom,
+                             assetDigest: node.assetDigest, fit: node.fit, ref: node.ref,
+                             pose: node.pose, expression: node.expression)
+        }
+
+        private func center(of node: SceneNode) -> CGPoint {
+            switch node.kind {
+            case .ellipse:
+                return CGPoint(x: (node.cx ?? 0) * width, y: (node.cy ?? 0) * height)
+            case .text, .character:
+                return CGPoint(x: (node.x ?? 0) * width, y: (node.y ?? 0) * height)
+            case .poly:
+                let points = node.pts ?? []
+                guard let minX = points.map(\.x).min(), let maxX = points.map(\.x).max(),
+                      let minY = points.map(\.y).min(), let maxY = points.map(\.y).max() else {
+                    return CGPoint(x: width / 2, y: height / 2)
+                }
+                return CGPoint(x: CGFloat((minX + maxX) / 2) * width, y: CGFloat((minY + maxY) / 2) * height)
+            case .path:
+                var xs: [Double] = [], ys: [Double] = []
+                for command in node.d ?? [] {
+                    switch command {
+                    case let .move(p), let .line(p):
+                        xs.append(p.x); ys.append(p.y)
+                    case let .quad(control, p):
+                        xs.append(control.x); xs.append(p.x); ys.append(control.y); ys.append(p.y)
+                    case let .curve(c1, c2, p):
+                        xs.append(c1.x); xs.append(c2.x); xs.append(p.x)
+                        ys.append(c1.y); ys.append(c2.y); ys.append(p.y)
+                    case .close:
+                        break
+                    }
+                }
+                guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else {
+                    return CGPoint(x: width / 2, y: height / 2)
+                }
+                return CGPoint(x: CGFloat((minX + maxX) / 2) * width, y: CGFloat((minY + maxY) / 2) * height)
+            case .particles:
+                let x = node.x ?? 0, y = node.y ?? 0, w = node.w ?? 1, h = node.h ?? 1
+                return CGPoint(x: CGFloat(x + w / 2) * width, y: CGFloat(y + h / 2) * height)
+            default:
+                let x = node.x ?? 0, y = node.y ?? 0, w = node.w ?? 1, h = node.h ?? 1
+                return CGPoint(x: CGFloat(x + w / 2) * width, y: CGFloat(y + h / 2) * height)
+            }
         }
 
         func point(_ p: ScenePoint) -> CGPoint { CGPoint(x: p.x * width, y: p.y * height) }

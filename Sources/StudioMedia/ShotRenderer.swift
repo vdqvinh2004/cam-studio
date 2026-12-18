@@ -14,20 +14,32 @@ public enum ShotRenderer {
         case invalidFrame, invalidVisual, missingPhoto, generatedVisualNotSelected, graphicsUnavailable
     }
 
+    fileprivate struct SceneState: Sendable {
+        let scene: SceneV1
+        let input: SceneText.Input
+        let language: EditionLanguage
+        let assets: [MediaAdmission.Admitted]
+    }
+
     public struct Prepared: Sendable {
         public let shot: Shot
         private let productName: String
         private let image: CGImage?
         private let illustrative: Bool
+        private let scene: SceneState?
 
-        fileprivate init(shot: Shot, productName: String, image: CGImage?, illustrative: Bool) {
+        fileprivate init(shot: Shot, productName: String, image: CGImage?, illustrative: Bool,
+                         scene: SceneState? = nil) {
             self.shot = shot
             self.productName = productName
             self.image = image
             self.illustrative = illustrative
+            self.scene = scene
         }
 
         public func frame(at frame: Int) throws -> CGImage {
+            guard frame >= shot.range.start, frame < shot.range.end else { throw Issue.invalidFrame }
+            if let scene { return try renderScene(scene, at: frame) }
             guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                           bytesPerRow: 0, space: colorSpace,
                                           bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
@@ -38,8 +50,22 @@ public enum ShotRenderer {
             return image
         }
 
+        private func renderScene(_ state: SceneState, at frame: Int) throws -> CGImage {
+            let count = shot.range.end - shot.range.start
+            let time = count <= 1 ? 0 : Double(frame - shot.range.start) / Double(count - 1)
+            return try SceneRenderer.render(state.scene, input: state.input, language: state.language,
+                                            time: time, assets: state.assets)
+        }
+
         func draw(frame: Int, in context: CGContext) throws {
             guard frame >= shot.range.start, frame < shot.range.end else { throw Issue.invalidFrame }
+            if let scene {
+                let image = try renderScene(scene, at: frame)
+                context.saveGState()
+                context.draw(image, in: canvas)
+                context.restoreGState()
+                return
+            }
             let colors: (CGFloat, CGFloat, CGFloat) = switch shot.visual.palette {
             case .neutral: (0.14, 0.17, 0.21)
             case .warm: (0.31, 0.17, 0.10)
@@ -113,8 +139,19 @@ public enum ShotRenderer {
     }
 
     public static func prepare(_ shot: Shot, productName: String, assets: [MediaAdmission.Admitted],
-                               mode: Mode) throws -> Prepared {
+                               mode: Mode,
+                               language: EditionLanguage = .en,
+                               lines: [String: LocalizedText] = [:],
+                               facts: [String: LocalizedText] = [:]) throws -> Prepared {
         let photo = try checkedPhoto(for: shot, productName: productName, assets: assets, mode: mode)
+        if shot.visual.template == .scene {
+            guard shot.visual.layers.count == 1,
+                  case let .scene(scene)? = shot.visual.layers.first else { throw Issue.invalidVisual }
+            let input = SceneText.Input(productName: LocalizedText(en: productName, vi: productName),
+                                        lines: lines, facts: facts)
+            return Prepared(shot: shot, productName: productName, image: nil, illustrative: false,
+                            scene: .init(scene: scene, input: input, language: language, assets: assets))
+        }
         let image = try photo.map { try MediaAdmission.orientedPhoto($0.asset.bytes) }
         return Prepared(shot: shot, productName: productName, image: image, illustrative: photo?.illustrative ?? false)
     }

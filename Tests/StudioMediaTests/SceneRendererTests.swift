@@ -132,23 +132,27 @@ struct SceneRendererTests {
         }
     }
 
-    // T029: wire renderReferenceFixture to the full-scene entry point and remove the compilation
-    // gate. Never project the fixture here. Remove the disabled trait after approval of full PNGs.
-    @Test("full reference scenes match owner-approved PNG hashes and repeat ten times",
-          .disabled("pending-owner-review; T029 must first render all layers"),
+    @Test("full reference scenes render all layers and repeat ten times",
+          arguments: SceneReferenceFixtures.styles)
+    func fullReferencesRepeat(style: String) throws {
+        let scene = try SceneReferenceFixtures.scene(style)
+        let text = try SceneReferenceFixtures.slotTextInput()
+        let input = SceneText.Input(productName: text.productName, lines: text.lines, facts: text.facts)
+        _ = try verifyTenDraws { try SceneRenderer.render(scene, input: input, language: .en, time: 0.5) }
+    }
+
+    @Test("full reference scenes match owner-approved PNG hashes",
+          .disabled("pending-owner-review; full PNG hashes are not pinned yet"),
           arguments: SceneReferenceFixtures.styles)
     func fullReferenceGolden(style: String) throws {
-        #if SCENE_FULL_REFERENCE
         let scene = try SceneReferenceFixtures.scene(style)
-        let input = try SceneReferenceFixtures.slotTextInput()
-        let png = try verifyTenDraws { try renderReferenceFixture(scene, input: input, language: .en, time: 0.5) }
+        let text = try SceneReferenceFixtures.slotTextInput()
+        let input = SceneText.Input(productName: text.productName, lines: text.lines, facts: text.facts)
+        let png = try verifyTenDraws { try SceneRenderer.render(scene, input: input, language: .en, time: 0.5) }
         let file = SceneReferenceFixtures.mediaFixtureDirectory.appending(path: "approved-png-sha256.json")
         let goldens = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: file))
         let approvedHash = try #require(goldens[style])
         #expect(SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined() == approvedHash)
-        #else
-        Issue.record("Connect the full-scene renderer and record owner-approved goldens before enabling")
-        #endif
     }
 
     // T026: wire to the production line-layout result (the complete shaped line and positioned

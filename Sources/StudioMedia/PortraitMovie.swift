@@ -33,15 +33,22 @@ enum PortraitMovie {
         private let productName: String
         private let assets: [MediaAdmission.Admitted]
         private let mode: ShotRenderer.Mode
+        private let language: EditionLanguage
+        private let lines: [String: LocalizedText]
+        private let facts: [String: LocalizedText]
         private var prepared: ShotRenderer.Prepared?
         private var reader: FrameReader?
         private var frameInShot = 0
 
         init(_ shots: [Shot], productName: String, assets: [MediaAdmission.Admitted], mode: ShotRenderer.Mode,
-             in scratch: URL) throws {
+             in scratch: URL, language: EditionLanguage = .en,
+             lines: [String: LocalizedText] = [:], facts: [String: LocalizedText] = [:]) throws {
             self.productName = productName
             self.assets = assets
             self.mode = mode
+            self.language = language
+            self.lines = lines
+            self.facts = facts
             for shot in shots {
                 try Task.checkCancellation()
                 _ = try ShotRenderer.checkedPhoto(for: shot, productName: productName, assets: assets, mode: mode)
@@ -72,7 +79,8 @@ enum PortraitMovie {
             } else if let still = retainedStill {
                 output = still
             } else {
-                let renderer = try prepared ?? ShotRenderer.prepare(item.shot, productName: productName, assets: assets, mode: mode)
+                let renderer = try prepared ?? ShotRenderer.prepare(item.shot, productName: productName, assets: assets, mode: mode,
+                                                                       language: language, lines: lines, facts: facts)
                 prepared = renderer
                 var pixel = try pool.makeMutablePixelBuffer(.init(allocationThreshold: 16))
                 try pixel.accessUnsafeMutableRawPlaneBytes { planes in
@@ -85,7 +93,10 @@ enum PortraitMovie {
                     try renderer.draw(frame: item.shot.range.start + frameInShot, in: context)
                 }
                 output = CVReadOnlyPixelBuffer(pixel)
-                if item.shot.visual.template == .productCard || item.shot.visual.keyframes.count <= 1 { retainedStill = output }
+                if item.shot.visual.template == .productCard
+                    || (item.shot.visual.template != .scene && item.shot.visual.keyframes.count <= 1) {
+                    retainedStill = output
+                }
             }
             frameInShot += 1
             if frameInShot == item.shot.range.end - item.shot.range.start {
