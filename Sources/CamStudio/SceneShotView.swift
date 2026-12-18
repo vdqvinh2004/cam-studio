@@ -25,7 +25,7 @@ import SwiftUI
         }
     }
 
-    private struct Snapshot {
+    private struct Snapshot: Sendable {
         let previewScene: SceneV1?
         let acceptedScene: SceneV1?
         let findings: [Finding]
@@ -145,40 +145,34 @@ import SwiftUI
         activeTicket = ticket
         activeSnapshot = snapshot
         phase = .loading
-        let task = Task { [weak self] in
-            do {
-                let (draft, reply) = try await operation(claim)
-                try Task.checkCancellation()
-                guard let self, self.activeTicket == ticket else { return }
-                guard (!draft.validation.isPass || (try? SceneV1.decode(reply.payload)) == draft.scene),
-                      approval.recordReply(reply, lint: draft.findings) else { throw Issue.replyMismatch }
-                self.syncCallCount()
-                self.activeTicket = nil
-                self.activeSnapshot = nil
-                self.runTask = nil
-                _ = try? self.present(draft)
-            } catch is CancellationError {
-                guard let self, self.activeTicket == ticket else { return }
-                self.activeTicket = nil
-                self.activeSnapshot = nil
-                self.runTask = nil
-                approval.cancel()
-                self.syncCallCount()
-                self.restore(snapshot)
-                if !self.attempt.isTerminal { try? self.attempt.finish(.cancelled) }
-            } catch {
-                guard let self, self.activeTicket == ticket else { return }
-                self.activeTicket = nil
-                self.activeSnapshot = nil
-                self.runTask = nil
-                approval.cancel()
-                self.syncCallCount()
-                self.restore(snapshot)
-                if !self.attempt.isTerminal { try? self.attempt.finish(.failed) }
-            }
+        // Start off the main actor so busy UI work cannot hold an unused, expiring claim.
+        let task = Task.detached { [weak self] in
+            let result: Result<(Draft, ProviderSceneReply), any Error>
+            do { result = .success(try await operation(claim)) }
+            catch { result = .failure(error) }
+            await self?.completeCall(ticket: ticket, snapshot: snapshot, result: result)
         }
         runTask = task
         return task
+    }
+
+    private func completeCall(ticket: UUID, snapshot: Snapshot, result: Result<(Draft, ProviderSceneReply), any Error>) {
+        guard activeTicket == ticket, let approval else { return }
+        activeTicket = nil
+        activeSnapshot = nil
+        runTask = nil
+        syncCallCount()
+        do {
+            try Task.checkCancellation()
+            let (draft, reply) = try result.get()
+            guard (!draft.validation.isPass || (try? SceneV1.decode(reply.payload)) == draft.scene),
+                  approval.recordReply(reply, lint: draft.findings) else { throw Issue.replyMismatch }
+            _ = try present(draft)
+        } catch {
+            approval.cancel()
+            restore(snapshot)
+            if !attempt.isTerminal { try? attempt.finish(error is CancellationError ? .cancelled : .failed) }
+        }
     }
 
     func cancel() {
