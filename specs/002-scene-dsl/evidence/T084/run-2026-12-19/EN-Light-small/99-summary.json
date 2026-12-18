@@ -1,0 +1,33 @@
+{
+  "cell": "EN-Light-small",
+  "steps": {
+    "0": "PASS",
+    "1a": "PASS",
+    "1b": "PASS",
+    "2": "PASS",
+    "4c": "PASS",
+    "3": "PASS",
+    "4a": "PASS",
+    "4b": "PASS",
+    "5a": "PASS",
+    "5b": "PASS",
+    "5c": "PASS",
+    "6a": "PASS",
+    "6b": "PASS",
+    "7": "PASS"
+  },
+  "notes": [
+    "Geometry: requested (500, 480), got (500.0, 532.0) (outer window)",
+    "Scene approval data rows are AXUnknown in Cua rendering; labels present, values not shown by Cua.",
+    "Accepted head=CEFDFE76-EF0D-4DFA-B7F1-3C7B036777E6 render digest=5ed9796d38e2ace5591dab8f98d5910165fddc2bdd7b5f9f681570e2c42acc92",
+    "Package diff accept->apply: {\"added\": [], \"removed\": [], \"changed\": []}"
+  ],
+  "receipt": [
+    "scene sceneDraft refusal=false",
+    "scene sceneRevise refusal=false",
+    "accepted head=CEFDFE76-EF0D-4DFA-B7F1-3C7B036777E6 assets=2dc85dece6ac103972edd3a547eaedd2edfbb96a7089d0f71bdf89f91d1f6716,5b9fecf5b38d8f70caaa80d8132e2bb5496c98105aa36d95c0f9a69f7183af9c,5ed9796d38e2ace5591dab8f98d5910165fddc2bdd7b5f9f681570e2c42acc92,ac529916f36e8b19e8330e55d5125aec340022c2f9556a14198fbd6892fa1986,f3d73291796ea43e46e8d0429ccfa89dfade7bf730aaac0f54cf55993e8a30db",
+    "character",
+    "scene sceneDraft refusal=true"
+  ],
+  "pid": 54815
+}

@@ -774,11 +774,10 @@ struct SceneShotView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(Array(failure.issues.enumerated()), id: \.offset) { index, issue in
                             if !issueDetail(issue).isEmpty {
-                                Text(issueDetail(issue))
+                                Text(issueDescription(issue))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .textSelection(.enabled)
-                                    .accessibilityLabel(issueAccessibilityLabel(issue))
                                     .accessibilityIdentifier("camstudio.sceneShot.failure.issue.\(index)")
                             }
                         }
@@ -804,7 +803,7 @@ struct SceneShotView: View {
         return parts.joined(separator: " · ")
     }
 
-    private func issueAccessibilityLabel(_ issue: ValidationReport.Issue) -> String {
+    private func issueDescription(_ issue: ValidationReport.Issue) -> String {
         let detail = issueDetail(issue)
         let reason = issue.reason.reasonText[language]
         return detail.isEmpty ? reason : String(format: studioText("%@: %@"), reason, detail)

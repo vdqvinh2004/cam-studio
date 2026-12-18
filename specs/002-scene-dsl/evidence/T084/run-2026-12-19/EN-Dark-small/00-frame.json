@@ -1,0 +1,24 @@
+{
+  "delivery": {
+    "mode": "not_applicable"
+  },
+  "effect": "unverifiable",
+  "evidence": [
+    {
+      "detail": "WindowServer returned a frame that did not match the request",
+      "kind": "value_readback"
+    }
+  ],
+  "hint": "The action was sent but not confirmed. Read what changed, or check a postcondition with verify_state, before repeating it.",
+  "next_call": {
+    "arguments": {
+      "pid": 57552,
+      "session": "t084-en-dark-small-54811",
+      "since": "latest",
+      "window_id": 17957
+    },
+    "tool": "get_window_state"
+  },
+  "route": "accessibility",
+  "summary": "The window frame did not settle at the requested geometry."
+}

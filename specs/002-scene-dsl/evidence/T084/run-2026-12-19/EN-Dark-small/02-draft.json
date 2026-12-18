@@ -1,0 +1,31 @@
+{
+  "app_name": "CamStudio",
+  "capture_id": "capture_d67ba426cd36452fb175088ebc46fb06_000000000000040f",
+  "element_count": 36,
+  "elements_complete": false,
+  "invalidated_snapshot_ids": [
+    "s0000125e"
+  ],
+  "pid": 57552,
+  "returned_element_count": 36,
+  "screenshot_file_path": "/private/tmp/cs-t084-matrix/EN-Dark-small/02-draft.png",
+  "screenshot_frame_valid": true,
+  "screenshot_height": 1064,
+  "screenshot_mime_type": "image/png",
+  "screenshot_scale": 2.0,
+  "screenshot_width": 1000,
+  "snapshot_id": "s0000125f",
+  "timeout_ms": 30000,
+  "total_element_count": 36,
+  "tree_format": "markdown",
+  "tree_markdown": "- [0] AXWindow \"T084Fixture.camstudio\" [actions=[raise]]\n  - AXHeading (Product brief)\n  - AXStaticText = \"Product name\"\n  - AXTextField = \"Đèn Mini\" (Product name)\n  - AXStaticText = \"What should the review cover?\"\n  - AXTextField = \"Explain the controls and the brightness levels in two languages.\" (What should the review cover?)\n  - AXHeading (Visuals & planning)\n  - AXStaticText = \"Visual source\"\n  - [1] AXPopUpButton = \"Not selected\" [actions=[press]]\n  - AXStaticText = \"Planning sends text only. A Codex illustration requires a separate request. Local visuals never send photos.\"\n  - AXHeading (Review cut)\n  - AXStaticText = \"Narration and captions\"\n  - [2] AXPopUpButton = \"English\" [actions=[press]]\n  - AXStaticText = \"Preview voice\"\n  - [3] AXPopUpButton = \"Cleared narration\" [actions=[press]]\n  - AXStaticText = \"Shots\"\n  - AXStaticText = \"3\"\n  - AXStaticText = \"Đèn Mini\"\n  - AXStaticText = \"Warm light.\"\n  - AXStaticText = \"Three brightness levels.\"\n  - AXHeading (Scene shot)\n  - AXImage (Product review scene with 2 elements: 1 rectangle, 1 text element. Text shows: product name. Motion: camera with 2 keyframes.)\n  - AXStaticText = \"Product review scene with 2 elements: 1 rectangle, 1 text element. Text shows: product name. Motion: camera with 2 keyframes.\"\n  - AXHeading (Findings)\n  - AXOutline (Scene findings)\n    - [4] AXRow [actions=[showdefaultui,showalternateui]]\n        - AXStaticText = \"Lint finding on title: The text on title has contrast 1.00:1, below the 4.5:1 minimum.\"\n  - AXStaticText = \"Provider calls\"\n  - AXStaticText = \"Provider calls used: 1 of 3\"\n    - AXStaticText = \"1 of 3 used\"\n  - [5] AXButton (Discard scene candidate) [id=camstudio.sceneShot.discard actions=[press]]\n  - [6] AXButton (Revise scene from lint findings) [id=camstudio.sceneShot.followUp actions=[press]]\n  - [7] AXButton (Accept scene candidate) [id=camstudio.sceneShot.accept actions=[press]]\n  - AXHeading (Scene edit)\n  - AXStaticText = \"Scene\"\n  - [8] AXPopUpButton = \"Scene 1\" [actions=[press]]\n  - AXStaticText = \"Grade\"\n  - [9] AXPopUpButton = \"Neutral\" [actions=[press]]\n  - AXButton (Preview Change…)\n  - AXButton (Change Narrator…)\n  - AXStaticText = \"Voice pack is not qualified for this build.\"\n  - AXHeading (Preview & export)\n  - AXStaticText = \"Selected edition\"\n  - AXStaticText = \"English\"\n  - AXStaticText = \"This edition is ready for local preview and export. System Voice preview never enters the project.\"\n  - [10] AXButton (Preview Edition) [id=camstudio.export.preview actions=[press]]\n  - [11] AXButton (Export Edition…) [id=camstudio.export.export actions=[press]]\n  - AXHeading (Narration & music packs)\n  - AXStaticText = \"Music pack\"\n  - AXStaticText = \"FluidR3 GM 3.1\"\n  - AXStaticText = \"FluidR3_GM.sf2\"\n  - AXStaticText = \"Pack size: 148,4 MB\"\n  - [12] AXLink (Pack terms and license) [id=camstudio.packs.music.terms.0 actions=[press]]\n  - [13] AXButton (Install Music Pack…) [id=camstudio.packs.music.install actions=[press]]\n  - AXStaticText = \"Preset voice pack\"\n  - AXStaticText = \"VieNeu-TTS v3 Turbo\"\n  - AXStaticText = \"Revision b5daee790bf7 · Presets: Adam, Xuân Vĩnh\"\n  - AXStaticText = \"Pack size: 520,3 MB\"\n  - [14] AXLink (Pack terms and license) [id=camstudio.packs.voice.terms.0 actions=[press]]\n  - [15] AXLink (Pack terms and license) [id=camstudio.packs.voice.terms.1 actions=[press]]\n  - AXStaticText = \"Voice pack is not qualified for this build.\"\n  - AXButton (Install Voice Pack…)\n  - AXHeading (Series canon)\n  - AXStaticText = \"No canon has been approved. Saving an episode does not approve its facts.\"\n  - [16] AXButton (Review Canon from This Episode…) [actions=[press]]\n  - AXHeading (Characters)\n  - AXStaticText = \"Character provider\"\n  - [17] AXPopUpButton = \"Not selected\" [actions=[press]]\n  - AXButton (Propose Character…)\n  - AXStaticText = \"A character proposal makes one call to a text provider. Values come only from the shipped base character. Nothing is added to canon until you approve the proposal.\"\n    - [18] AXButton [actions=[press]]\n    - [19] AXButton [actions=[press]]\n    - [20] AXButton [actions=[press]]\n    - [21] AXButton [actions=[press]]\n  - [22] AXToolbar\n    - [23] AXButton (Add Scene Shot) [id=camstudio.sceneShot.add help=\"Generate a scene for the first shot in the open cut.\" actions=[increment,decrement,delete,cancel,press,name:remove from toolbar\ntarget:0x0\nselector:(null)]]\n  - [24] AXButton [actions=[press]]\n  - [25] AXButton [help=\"this button also has an action to zoom the window\" actions=[press,zoomwindow]]\n  - [26] AXButton [actions=[press]]\n  - [27] AXStaticText = \"T084Fixture.camstudio\" [actions=[press]]\n- [28] AXMenuBar [actions=[cancel]] (menus collapsed: run an item with invoke_menu path, or pass query to search menu items)\n  - [29] AXMenuBarItem \"Apple\" [actions=[cancel,press,pick]]\n  - [30] AXMenuBarItem \"CamStudio\" [actions=[cancel,press,pick]]\n  - [31] AXMenuBarItem \"File\" [actions=[cancel,press,pick]]\n  - [32] AXMenuBarItem \"Edit\" [actions=[cancel,press,pick]]\n  - [33] AXMenuBarItem \"View\" [actions=[cancel,press,pick]]\n  - [34] AXMenuBarItem \"Window\" [actions=[cancel,press,pick]]\n  - [35] AXMenuBarItem \"Help\" [actions=[cancel,press,pick]]\n",
+  "truncated": false,
+  "window_bounds": {
+    "height": 532.0,
+    "width": 500.0,
+    "x": 80.0,
+    "y": 80.0
+  },
+  "window_id": 17957,
+  "window_title": "T084Fixture.camstudio"
+}

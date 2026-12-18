@@ -1,0 +1,98 @@
+{
+  "camstudio.brief.productName": {
+    "enabled": false,
+    "role": "AXTextField",
+    "text": "Product name Đèn Mini",
+    "value": "Đèn Mini"
+  },
+  "camstudio.brief.prompt": {
+    "enabled": false,
+    "role": "AXTextField",
+    "text": "What should the review cover? Explain the controls and the brightness levels in two languages.",
+    "value": "Explain the controls and the brightness levels in two languages."
+  },
+  "camstudio.character.propose": {
+    "enabled": false,
+    "role": "AXButton",
+    "text": "Propose Character…",
+    "value": ""
+  },
+  "camstudio.export.export": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Export Edition…",
+    "value": ""
+  },
+  "camstudio.export.preview": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Preview Edition",
+    "value": ""
+  },
+  "camstudio.packs.music.install": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Install Music Pack…",
+    "value": ""
+  },
+  "camstudio.packs.music.terms.0": {
+    "enabled": true,
+    "role": "AXLink",
+    "text": "Pack terms and license",
+    "value": ""
+  },
+  "camstudio.packs.unavailable": {
+    "enabled": true,
+    "role": "AXStaticText",
+    "text": "Voice pack is not qualified for this build.",
+    "value": "Voice pack is not qualified for this build."
+  },
+  "camstudio.packs.voice.install": {
+    "enabled": false,
+    "role": "AXButton",
+    "text": "Install Voice Pack…",
+    "value": ""
+  },
+  "camstudio.packs.voice.terms.0": {
+    "enabled": true,
+    "role": "AXLink",
+    "text": "Pack terms and license",
+    "value": ""
+  },
+  "camstudio.packs.voice.terms.1": {
+    "enabled": true,
+    "role": "AXLink",
+    "text": "Pack terms and license",
+    "value": ""
+  },
+  "camstudio.sceneApproval.approve": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Approve Up to 3 Calls",
+    "value": ""
+  },
+  "camstudio.sceneApproval.cap": {
+    "enabled": true,
+    "role": "AXStaticText",
+    "text": "Up to 3 calls per shot",
+    "value": "Up to 3 calls per shot"
+  },
+  "camstudio.sceneApproval.decline": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Decline",
+    "value": ""
+  },
+  "camstudio.sceneApproval.route": {
+    "enabled": true,
+    "role": "AXStaticText",
+    "text": "Claude Code — Scene",
+    "value": "Claude Code — Scene"
+  },
+  "camstudio.sceneShot.add": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Add Scene Shot",
+    "value": ""
+  }
+}

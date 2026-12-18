@@ -1,0 +1,25 @@
+{
+  "current_space_id": 5,
+  "windows": [
+    {
+      "app_name": "CamStudio",
+      "bounds": {
+        "height": 532.0,
+        "width": 500.0,
+        "x": 80.0,
+        "y": 80.0
+      },
+      "current_space_id": 5,
+      "is_on_screen": true,
+      "layer": 0,
+      "on_current_space": true,
+      "pid": 57552,
+      "space_ids": [
+        5
+      ],
+      "title": "T084Fixture.camstudio",
+      "window_id": 17957,
+      "z_index": 28
+    }
+  ]
+}

@@ -1,0 +1,638 @@
+{
+  "__NSTextViewContextSubmenuIdentifierWritingTools": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Writing Tools",
+    "value": ""
+  },
+  "_aboutThisMacRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "About This Mac",
+    "value": ""
+  },
+  "_appStoreRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "App Store…, 3 updates",
+    "value": ""
+  },
+  "_clearRecentItemsRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Clear Menu",
+    "value": ""
+  },
+  "_configureServicesMenu:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Services Settings…",
+    "value": ""
+  },
+  "_forceQuitPanelRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Force Quit…",
+    "value": ""
+  },
+  "_forceQuitRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Force Quit CamStudio",
+    "value": ""
+  },
+  "_handleInsertFromContactsCommand:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Contact…",
+    "value": ""
+  },
+  "_handleInsertFromCreditCardsCommand:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Credit Card…",
+    "value": ""
+  },
+  "_handleInsertFromPasswordsCommand:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Passwords…",
+    "value": ""
+  },
+  "_lockScreenRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Lock Screen",
+    "value": ""
+  },
+  "_logOutNowRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Log Out Vinh Vũ",
+    "value": ""
+  },
+  "_logOutRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Log Out Vinh Vũ…",
+    "value": ""
+  },
+  "_NSMenuItemAutoFillIdentifier": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "AutoFill",
+    "value": ""
+  },
+  "_NSMenuItemLegacyWritingToolsSeparatorIdentifier": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "",
+    "value": ""
+  },
+  "_openRecentDocument:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "T084Fixture.camstudio —  focus-probe6",
+    "value": ""
+  },
+  "_processRequest:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Toggle Instruments Recording",
+    "value": ""
+  },
+  "_recentItemRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "vinhvu",
+    "value": ""
+  },
+  "_recentsRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Recent Items",
+    "value": ""
+  },
+  "_removeWindowFromStageManagerSet:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Remove Window from Set",
+    "value": ""
+  },
+  "_restartNowRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Restart",
+    "value": ""
+  },
+  "_restartRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Restart…",
+    "value": ""
+  },
+  "_shareFromInterposedItem:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "More…",
+    "value": ""
+  },
+  "_shutDownNowRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Shut Down",
+    "value": ""
+  },
+  "_shutDownRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Shut Down…",
+    "value": ""
+  },
+  "_sleepRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Sleep",
+    "value": ""
+  },
+  "_systemInformationRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "System Information",
+    "value": ""
+  },
+  "_systemSettingsRequested:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "System Settings…",
+    "value": ""
+  },
+  "_zoomBottom:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Bottom",
+    "value": ""
+  },
+  "_zoomBottomAndTop:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Bottom & Top",
+    "value": ""
+  },
+  "_zoomBottomLeft:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Bottom Left",
+    "value": ""
+  },
+  "_zoomBottomRight:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Bottom Right",
+    "value": ""
+  },
+  "_zoomBottomThreeUp:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Bottom & Quarters",
+    "value": ""
+  },
+  "_zoomCenter:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Center",
+    "value": ""
+  },
+  "_zoomFill:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Fill",
+    "value": ""
+  },
+  "_zoomLeft:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Left",
+    "value": ""
+  },
+  "_zoomLeftAndRight:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Left & Right",
+    "value": ""
+  },
+  "_zoomLeftThreeUp:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Left & Quarters",
+    "value": ""
+  },
+  "_zoomQuarters:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Quarters",
+    "value": ""
+  },
+  "_zoomRight:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Right",
+    "value": ""
+  },
+  "_zoomRightAndLeft:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Right & Left",
+    "value": ""
+  },
+  "_zoomRightThreeUp:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Right & Quarters",
+    "value": ""
+  },
+  "_zoomTop:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Top",
+    "value": ""
+  },
+  "_zoomTopAndBottom:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Top & Bottom",
+    "value": ""
+  },
+  "_zoomTopLeft:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Top Left",
+    "value": ""
+  },
+  "_zoomTopRight:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Top Right",
+    "value": ""
+  },
+  "_zoomTopThreeUp:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Top & Quarters",
+    "value": ""
+  },
+  "_zoomUntile:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Return to Previous Size",
+    "value": ""
+  },
+  "alternateArrangeInFront:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Arrange in Front",
+    "value": ""
+  },
+  "arrangeInFront:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Bring All to Front",
+    "value": ""
+  },
+  "browseDocumentVersions:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Browse All Versions…",
+    "value": ""
+  },
+  "camstudio.brief.productName": {
+    "enabled": false,
+    "role": "AXTextField",
+    "text": "Tên sản phẩm Đèn Mini",
+    "value": "Đèn Mini"
+  },
+  "camstudio.brief.prompt": {
+    "enabled": false,
+    "role": "AXTextField",
+    "text": "Bạn muốn video đánh giá đề cập đến điều gì? Explain the controls and the brightness levels in two languages.",
+    "value": "Explain the controls and the brightness levels in two languages."
+  },
+  "camstudio.character.propose": {
+    "enabled": false,
+    "role": "AXButton",
+    "text": "Đề xuất nhân vật…",
+    "value": ""
+  },
+  "camstudio.export.export": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Xuất bản ngôn ngữ…",
+    "value": ""
+  },
+  "camstudio.export.preview": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Xem trước bản ngôn ngữ",
+    "value": ""
+  },
+  "camstudio.packs.music.install": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Cài gói nhạc…",
+    "value": ""
+  },
+  "camstudio.packs.music.terms.0": {
+    "enabled": true,
+    "role": "AXLink",
+    "text": "Điều khoản và giấy phép của gói",
+    "value": ""
+  },
+  "camstudio.packs.unavailable": {
+    "enabled": true,
+    "role": "AXStaticText",
+    "text": "Gói giọng đọc chưa được thẩm định cho bản dựng này.",
+    "value": "Gói giọng đọc chưa được thẩm định cho bản dựng này."
+  },
+  "camstudio.packs.voice.install": {
+    "enabled": false,
+    "role": "AXButton",
+    "text": "Cài gói giọng đọc…",
+    "value": ""
+  },
+  "camstudio.packs.voice.terms.0": {
+    "enabled": true,
+    "role": "AXLink",
+    "text": "Điều khoản và giấy phép của gói",
+    "value": ""
+  },
+  "camstudio.packs.voice.terms.1": {
+    "enabled": true,
+    "role": "AXLink",
+    "text": "Điều khoản và giấy phép của gói",
+    "value": ""
+  },
+  "camstudio.sceneApproval.approve": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Duyệt tối đa 3 lượt gọi",
+    "value": ""
+  },
+  "camstudio.sceneApproval.cap": {
+    "enabled": true,
+    "role": "AXStaticText",
+    "text": "Tối đa 3 lượt gọi cho mỗi đoạn quay",
+    "value": "Tối đa 3 lượt gọi cho mỗi đoạn quay"
+  },
+  "camstudio.sceneApproval.decline": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Từ chối",
+    "value": ""
+  },
+  "camstudio.sceneApproval.route": {
+    "enabled": true,
+    "role": "AXStaticText",
+    "text": "Claude Code — Cảnh",
+    "value": "Claude Code — Cảnh"
+  },
+  "camstudio.sceneShot.add": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Thêm cảnh quay",
+    "value": ""
+  },
+  "clearRecentDocuments:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Clear Menu",
+    "value": ""
+  },
+  "closeAll:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Close All",
+    "value": ""
+  },
+  "copy:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Copy",
+    "value": ""
+  },
+  "cut:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Cut",
+    "value": ""
+  },
+  "delete:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Delete",
+    "value": ""
+  },
+  "duplicateDocument:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Duplicate",
+    "value": ""
+  },
+  "hide:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Hide CamStudio",
+    "value": ""
+  },
+  "hideOtherApplications:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Hide Others",
+    "value": ""
+  },
+  "makeKeyAndOrderFront:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "T084Fixture.camstudio",
+    "value": ""
+  },
+  "menuAction:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Xuất bản ngôn ngữ…",
+    "value": ""
+  },
+  "mergeAllWindows:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Merge All Windows",
+    "value": ""
+  },
+  "miniaturizeAll:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Minimize All",
+    "value": ""
+  },
+  "moveDocument:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Move To…",
+    "value": ""
+  },
+  "moveTabToNewWindow:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Move Tab to New Window",
+    "value": ""
+  },
+  "newDocument:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "New",
+    "value": ""
+  },
+  "NSAlternateQuitMenuItem": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Quit and Keep Windows",
+    "value": ""
+  },
+  "openDocument:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Open…",
+    "value": ""
+  },
+  "orderFrontCharacterPalette:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Emoji & Symbols",
+    "value": ""
+  },
+  "paste:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Paste",
+    "value": ""
+  },
+  "performClose:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Close",
+    "value": ""
+  },
+  "performMiniaturize:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Minimize",
+    "value": ""
+  },
+  "performZoom:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Zoom",
+    "value": ""
+  },
+  "redo:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Redo",
+    "value": ""
+  },
+  "renameDocument:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Rename…",
+    "value": ""
+  },
+  "saveDocument:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Save",
+    "value": ""
+  },
+  "saveDocumentAs:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Save As…",
+    "value": ""
+  },
+  "selectAll:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Select All",
+    "value": ""
+  },
+  "selectNextTab:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Show Next Tab",
+    "value": ""
+  },
+  "selectPreviousTab:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Show Previous Tab",
+    "value": ""
+  },
+  "showHelp:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "CamStudio Help",
+    "value": ""
+  },
+  "showWritingTools:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Compose…",
+    "value": ""
+  },
+  "startDictation:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Start Dictation",
+    "value": ""
+  },
+  "terminate:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Quit CamStudio",
+    "value": ""
+  },
+  "toggleFullScreen:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Enter Full Screen",
+    "value": ""
+  },
+  "toggleTabBar:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Show Tab Bar",
+    "value": ""
+  },
+  "toggleTabOverview:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Show All Tabs",
+    "value": ""
+  },
+  "undo:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Undo",
+    "value": ""
+  },
+  "unhideAllApplications:": {
+    "enabled": false,
+    "role": "AXMenuItem",
+    "text": "Show All",
+    "value": ""
+  },
+  "zoomAll:": {
+    "enabled": true,
+    "role": "AXMenuItem",
+    "text": "Zoom All",
+    "value": ""
+  }
+}

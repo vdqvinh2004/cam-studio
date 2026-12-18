@@ -1,0 +1,547 @@
+{
+  "steps": {
+    "0": "PASS",
+    "1a-focus": "PASS",
+    "1a-escape": "PASS",
+    "2a": "PASS",
+    "2b": "PASS",
+    "3a": "PASS",
+    "4": "PASS",
+    "5": "PASS",
+    "5b": "PASS",
+    "5c": "PASS",
+    "6a": "PASS",
+    "6b": "PASS",
+    "6c": "PASS"
+  },
+  "focus": {
+    "sheet": [
+      {
+        "step": "initial",
+        "focus": {
+          "description": "Decline",
+          "identifier": "camstudio.sceneApproval.decline",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "step": "tab-1",
+        "focus": {
+          "description": "Approve Up to 3 Calls",
+          "identifier": "camstudio.sceneApproval.approve",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "step": "tab-2",
+        "focus": {
+          "description": "Decline",
+          "identifier": "camstudio.sceneApproval.decline",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "step": "tab-3",
+        "focus": {
+          "description": "Approve Up to 3 Calls",
+          "identifier": "camstudio.sceneApproval.approve",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "step": "tab-4",
+        "focus": {
+          "description": "Decline",
+          "identifier": "camstudio.sceneApproval.decline",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      }
+    ],
+    "pane": [
+      {
+        "step": "initial",
+        "focus": {
+          "description": "",
+          "identifier": "",
+          "role": "AXPopUpButton",
+          "title": "",
+          "value": "Not selected",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 1,
+        "focus": {
+          "description": "",
+          "identifier": "",
+          "role": "AXPopUpButton",
+          "title": "",
+          "value": "English",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 2,
+        "focus": {
+          "description": "",
+          "identifier": "",
+          "role": "AXPopUpButton",
+          "title": "",
+          "value": "Cleared narration",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 3,
+        "focus": {
+          "description": "Scene findings",
+          "identifier": "camstudio.sceneShot.findings",
+          "role": "AXOutline",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 4,
+        "focus": {
+          "description": "Discard scene candidate",
+          "identifier": "camstudio.sceneShot.discard",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 5,
+        "focus": {
+          "description": "Revise scene from lint findings",
+          "identifier": "camstudio.sceneShot.followUp",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 6,
+        "focus": {
+          "description": "Accept scene candidate",
+          "identifier": "camstudio.sceneShot.accept",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 7,
+        "focus": {
+          "description": "",
+          "identifier": "",
+          "role": "AXPopUpButton",
+          "title": "",
+          "value": "Scene 1",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 8,
+        "focus": {
+          "description": "",
+          "identifier": "",
+          "role": "AXPopUpButton",
+          "title": "",
+          "value": "Neutral",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 9,
+        "focus": {
+          "description": "Preview Edition",
+          "identifier": "camstudio.export.preview",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 10,
+        "focus": {
+          "description": "Export Edition…",
+          "identifier": "camstudio.export.export",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      }
+    ],
+    "accept-first-pending": {
+      "description": "Cancel Scene Acceptance",
+      "identifier": "camstudio.sceneShot.cancel",
+      "role": "AXButton",
+      "title": "",
+      "value": "",
+      "window": "T084Fixture.camstudio"
+    },
+    "accept-first-after": {
+      "description": "",
+      "identifier": "",
+      "role": "AXPopUpButton",
+      "title": "",
+      "value": "English",
+      "window": "T084Fixture.camstudio"
+    },
+    "to-preview": [
+      {
+        "tab": 1,
+        "focus": {
+          "description": "",
+          "identifier": "",
+          "role": "AXPopUpButton",
+          "title": "",
+          "value": "Cleared narration",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 2,
+        "focus": {
+          "description": "",
+          "identifier": "",
+          "role": "AXPopUpButton",
+          "title": "",
+          "value": "Scene 1",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 3,
+        "focus": {
+          "description": "",
+          "identifier": "",
+          "role": "AXPopUpButton",
+          "title": "",
+          "value": "Darker",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 4,
+        "focus": {
+          "description": "Preview Change…",
+          "identifier": "",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      }
+    ],
+    "confirm-dialog": [
+      {
+        "step": "initial",
+        "focus": {
+          "description": "Cancel",
+          "identifier": "action-button-2",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "step": "tab-1",
+        "focus": {
+          "description": "Apply Change",
+          "identifier": "action-button-1",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "step": "tab-2",
+        "focus": {
+          "description": "Cancel",
+          "identifier": "action-button-2",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "step": "tab-3",
+        "focus": {
+          "description": "Apply Change",
+          "identifier": "action-button-1",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      }
+    ],
+    "pending-settle": {
+      "pending": {
+        "description": "Cancel Scene Acceptance",
+        "identifier": "camstudio.sceneShot.cancel",
+        "role": "AXButton",
+        "title": "",
+        "value": "",
+        "window": "T084Fixture.camstudio"
+      },
+      "after": {
+        "description": "",
+        "identifier": "",
+        "role": "AXPopUpButton",
+        "title": "",
+        "value": "English",
+        "window": "T084Fixture.camstudio"
+      }
+    },
+    "pending-cancel": {
+      "pending": {
+        "description": "Cancel Scene Acceptance",
+        "identifier": "camstudio.sceneShot.cancel",
+        "role": "AXButton",
+        "title": "",
+        "value": "",
+        "window": "T084Fixture.camstudio"
+      },
+      "after": {
+        "description": "",
+        "identifier": "",
+        "role": "AXPopUpButton",
+        "title": "",
+        "value": "English",
+        "window": "T084Fixture.camstudio"
+      }
+    },
+    "to-propose": [
+      {
+        "tab": 1,
+        "focus": {
+          "description": "",
+          "identifier": "",
+          "role": "AXPopUpButton",
+          "title": "",
+          "value": "Cleared narration",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 2,
+        "focus": {
+          "description": "",
+          "identifier": "",
+          "role": "AXPopUpButton",
+          "title": "",
+          "value": "Scene 1",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 3,
+        "focus": {
+          "description": "",
+          "identifier": "",
+          "role": "AXPopUpButton",
+          "title": "",
+          "value": "Darker",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 4,
+        "focus": {
+          "description": "Preview Edition",
+          "identifier": "camstudio.export.preview",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 5,
+        "focus": {
+          "description": "Export Edition…",
+          "identifier": "camstudio.export.export",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 6,
+        "focus": {
+          "description": "Pack terms and license",
+          "identifier": "camstudio.packs.music.terms.0",
+          "role": "AXLink",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 7,
+        "focus": {
+          "description": "Install Music Pack…",
+          "identifier": "camstudio.packs.music.install",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 8,
+        "focus": {
+          "description": "Pack terms and license",
+          "identifier": "camstudio.packs.voice.terms.0",
+          "role": "AXLink",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 9,
+        "focus": {
+          "description": "Pack terms and license",
+          "identifier": "camstudio.packs.voice.terms.1",
+          "role": "AXLink",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 10,
+        "focus": {
+          "description": "Review Canon from This Episode…",
+          "identifier": "",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 11,
+        "focus": {
+          "description": "",
+          "identifier": "",
+          "role": "AXPopUpButton",
+          "title": "",
+          "value": "Codex",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "tab": 12,
+        "focus": {
+          "description": "Propose Character…",
+          "identifier": "camstudio.character.propose",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      }
+    ],
+    "character-approval": [
+      {
+        "step": "initial",
+        "focus": {
+          "description": "Exact text to send",
+          "identifier": "",
+          "role": "AXDisclosureTriangle",
+          "title": "",
+          "value": "0",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "step": "tab-1",
+        "focus": {
+          "description": "Decline",
+          "identifier": "camstudio.characterApproval.decline",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "step": "tab-2",
+        "focus": {
+          "description": "Approve One Character Call",
+          "identifier": "camstudio.characterApproval.approve",
+          "role": "AXButton",
+          "title": "",
+          "value": "",
+          "window": "T084Fixture.camstudio"
+        }
+      },
+      {
+        "step": "tab-3",
+        "focus": {
+          "description": "Exact text to send",
+          "identifier": "",
+          "role": "AXDisclosureTriangle",
+          "title": "",
+          "value": "0",
+          "window": "T084Fixture.camstudio"
+        }
+      }
+    ]
+  },
+  "notes": [
+    "Pending accept focus after settle: {\"description\": \"\", \"identifier\": \"\", \"role\": \"AXPopUpButton\", \"title\": \"\", \"value\": \"English\", \"window\": \"T084Fixture.camstudio\"}",
+    "Cancel pending focus after settle: {\"description\": \"\", \"identifier\": \"\", \"role\": \"AXPopUpButton\", \"title\": \"\", \"value\": \"English\", \"window\": \"T084Fixture.camstudio\"}"
+  ],
+  "ax": {
+    "undo": [
+      "AXStaticText = \"Change undone. Choose Redo to reapply it.\""
+    ],
+    "redo": [
+      "AXStaticText = \"Change applied. Choose Undo to revert it.\""
+    ]
+  },
+  "receipt": [
+    "scene sceneDraft refusal=false",
+    "scene sceneDraft refusal=false",
+    "accepted head=B6155C58-7731-413D-959B-175227703D68 assets=2dc85dece6ac103972edd3a547eaedd2edfbb96a7089d0f71bdf89f91d1f6716,5b9fecf5b38d8f70caaa80d8132e2bb5496c98105aa36d95c0f9a69f7183af9c,ac529916f36e8b19e8330e55d5125aec340022c2f9556a14198fbd6892fa1986,db3cb7a1a2f097117cc02e90497874b4201890770fbaa2611431ffda979561ff,f3d73291796ea43e46e8d0429ccfa89dfade7bf730aaac0f54cf55993e8a30db",
+    "scene sceneDraft refusal=false",
+    "scene sceneRevise refusal=false",
+    "accepted head=897CD5D2-E8D0-48A7-950A-DB70A576FB32 assets=0c1c5013005f763faf2ce96853e1a8f722470e9a7bf611a0457345a750972e74,2dc85dece6ac103972edd3a547eaedd2edfbb96a7089d0f71bdf89f91d1f6716,5b9fecf5b38d8f70caaa80d8132e2bb5496c98105aa36d95c0f9a69f7183af9c,ac529916f36e8b19e8330e55d5125aec340022c2f9556a14198fbd6892fa1986,db3cb7a1a2f097117cc02e90497874b4201890770fbaa2611431ffda979561ff,f3d73291796ea43e46e8d0429ccfa89dfade7bf730aaac0f54cf55993e8a30db,fac6e7053585208b19dde4958eecac476f62fc6fc8bbb433ed5d1cd80a96a7c6",
+    "scene sceneDraft refusal=false",
+    "accepted cancelled head=897CD5D2-E8D0-48A7-950A-DB70A576FB32",
+    "character",
+    "character"
+  ]
+}

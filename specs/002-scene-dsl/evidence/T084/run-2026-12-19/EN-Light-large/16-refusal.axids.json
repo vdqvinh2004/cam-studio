@@ -1,0 +1,134 @@
+{
+  "AX_EDITING_STATE": {
+    "enabled": true,
+    "role": "AXStaticText",
+    "text": "Document status Edited",
+    "value": "Edited"
+  },
+  "camstudio.brief.productName": {
+    "enabled": false,
+    "role": "AXTextField",
+    "text": "Product name Đèn Mini",
+    "value": "Đèn Mini"
+  },
+  "camstudio.brief.prompt": {
+    "enabled": false,
+    "role": "AXTextField",
+    "text": "What should the review cover? Explain the controls and the brightness levels in two languages.",
+    "value": "Explain the controls and the brightness levels in two languages."
+  },
+  "camstudio.character.propose": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Propose Character…",
+    "value": ""
+  },
+  "camstudio.export.export": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Export Edition…",
+    "value": ""
+  },
+  "camstudio.export.preview": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Preview Edition",
+    "value": ""
+  },
+  "camstudio.packs.music.install": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Install Music Pack…",
+    "value": ""
+  },
+  "camstudio.packs.music.terms.0": {
+    "enabled": true,
+    "role": "AXLink",
+    "text": "Pack terms and license",
+    "value": ""
+  },
+  "camstudio.packs.unavailable": {
+    "enabled": true,
+    "role": "AXStaticText",
+    "text": "Voice pack is not qualified for this build.",
+    "value": "Voice pack is not qualified for this build."
+  },
+  "camstudio.packs.voice.install": {
+    "enabled": false,
+    "role": "AXButton",
+    "text": "Install Voice Pack…",
+    "value": ""
+  },
+  "camstudio.packs.voice.terms.0": {
+    "enabled": true,
+    "role": "AXLink",
+    "text": "Pack terms and license",
+    "value": ""
+  },
+  "camstudio.packs.voice.terms.1": {
+    "enabled": true,
+    "role": "AXLink",
+    "text": "Pack terms and license",
+    "value": ""
+  },
+  "camstudio.sceneShot": {
+    "enabled": true,
+    "role": "AXGroup",
+    "text": "Scene shot pane",
+    "value": ""
+  },
+  "camstudio.sceneShot.add": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Add Scene Shot",
+    "value": ""
+  },
+  "camstudio.sceneShot.calls": {
+    "enabled": true,
+    "role": "AXStaticText",
+    "text": "Provider calls used: 1 of 3",
+    "value": "Provider calls used: 1 of 3"
+  },
+  "camstudio.sceneShot.description": {
+    "enabled": true,
+    "role": "AXStaticText",
+    "text": "Product review scene with 2 elements: 1 rectangle, 1 text element. Text shows: product name. Motion: camera with 2 keyframes.",
+    "value": "Product review scene with 2 elements: 1 rectangle, 1 text element. Text shows: product name. Motion: camera with 2 keyframes."
+  },
+  "camstudio.sceneShot.failure": {
+    "enabled": true,
+    "role": "AXStaticText",
+    "text": "This scene uses a version CamStudio does not support. Generate a new scene with the current supported version.",
+    "value": "This scene uses a version CamStudio does not support. Generate a new scene with the current supported version."
+  },
+  "camstudio.sceneShot.failure.issue.0": {
+    "enabled": true,
+    "role": "AXStaticText",
+    "text": "This scene uses a version CamStudio does not support.: At version",
+    "value": "This scene uses a version CamStudio does not support.: At version"
+  },
+  "camstudio.sceneShot.failureDetails": {
+    "enabled": true,
+    "role": "AXGroup",
+    "text": "Refusal details",
+    "value": ""
+  },
+  "camstudio.sceneShot.failureGroup": {
+    "enabled": true,
+    "role": "AXGroup",
+    "text": "",
+    "value": ""
+  },
+  "camstudio.sceneShot.followUp": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Repair scene with the approved batch",
+    "value": ""
+  },
+  "camstudio.sceneShot.preview": {
+    "enabled": true,
+    "role": "AXImage",
+    "text": "Product review scene with 2 elements: 1 rectangle, 1 text element. Text shows: product name. Motion: camera with 2 keyframes.",
+    "value": ""
+  }
+}

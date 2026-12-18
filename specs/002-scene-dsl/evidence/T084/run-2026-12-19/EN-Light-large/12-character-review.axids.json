@@ -1,0 +1,92 @@
+{
+  "camstudio.brief.productName": {
+    "enabled": false,
+    "role": "AXTextField",
+    "text": "Product name Đèn Mini",
+    "value": "Đèn Mini"
+  },
+  "camstudio.brief.prompt": {
+    "enabled": false,
+    "role": "AXTextField",
+    "text": "What should the review cover? Explain the controls and the brightness levels in two languages.",
+    "value": "Explain the controls and the brightness levels in two languages."
+  },
+  "camstudio.character.propose": {
+    "enabled": false,
+    "role": "AXButton",
+    "text": "Propose Character…",
+    "value": ""
+  },
+  "camstudio.characterReview.approve": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Approve Character",
+    "value": ""
+  },
+  "camstudio.characterReview.reject": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Reject Proposal",
+    "value": ""
+  },
+  "camstudio.characterReview.values": {
+    "enabled": true,
+    "role": "AXScrollArea",
+    "text": "",
+    "value": ""
+  },
+  "camstudio.export.export": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Export Edition…",
+    "value": ""
+  },
+  "camstudio.export.preview": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Preview Edition",
+    "value": ""
+  },
+  "camstudio.packs.music.install": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Install Music Pack…",
+    "value": ""
+  },
+  "camstudio.packs.music.terms.0": {
+    "enabled": true,
+    "role": "AXLink",
+    "text": "Pack terms and license",
+    "value": ""
+  },
+  "camstudio.packs.unavailable": {
+    "enabled": true,
+    "role": "AXStaticText",
+    "text": "Voice pack is not qualified for this build.",
+    "value": "Voice pack is not qualified for this build."
+  },
+  "camstudio.packs.voice.install": {
+    "enabled": false,
+    "role": "AXButton",
+    "text": "Install Voice Pack…",
+    "value": ""
+  },
+  "camstudio.packs.voice.terms.0": {
+    "enabled": true,
+    "role": "AXLink",
+    "text": "Pack terms and license",
+    "value": ""
+  },
+  "camstudio.packs.voice.terms.1": {
+    "enabled": true,
+    "role": "AXLink",
+    "text": "Pack terms and license",
+    "value": ""
+  },
+  "camstudio.sceneShot.add": {
+    "enabled": true,
+    "role": "AXButton",
+    "text": "Add Scene Shot",
+    "value": ""
+  }
+}

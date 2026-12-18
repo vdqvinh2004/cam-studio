@@ -1,0 +1,32 @@
+{
+  "result": {
+    "executed": 1,
+    "failed_step": null,
+    "ok": true,
+    "steps": [
+      {
+        "index": 0,
+        "message": "✅ Pressed z on pid 8427 (delivery_mode:foreground).",
+        "ok": true,
+        "target": {
+          "window": {
+            "app": null,
+            "pid": 8427,
+            "title": null,
+            "window_id": 18531
+          }
+        },
+        "tool": "press_key"
+      }
+    ],
+    "total": 1
+  },
+  "focus_after": {
+    "description": "Preview Change…",
+    "identifier": "",
+    "role": "AXButton",
+    "title": "",
+    "value": "",
+    "window": "T084Fixture.camstudio"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "focus": {
+    "description": "Accept scene candidate",
+    "identifier": "camstudio.sceneShot.accept",
+    "role": "AXButton",
+    "title": "",
+    "value": "",
+    "window": "T084Fixture.camstudio"
+  }
+}

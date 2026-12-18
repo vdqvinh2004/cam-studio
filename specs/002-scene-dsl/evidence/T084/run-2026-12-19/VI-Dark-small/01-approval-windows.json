@@ -1,0 +1,45 @@
+{
+  "current_space_id": 5,
+  "windows": [
+    {
+      "app_name": "CamStudio",
+      "bounds": {
+        "height": 579.0,
+        "width": 470.0,
+        "x": 95.0,
+        "y": 132.0
+      },
+      "current_space_id": 5,
+      "is_on_screen": true,
+      "layer": 0,
+      "on_current_space": true,
+      "pid": 63705,
+      "space_ids": [
+        5
+      ],
+      "title": "",
+      "window_id": 18138,
+      "z_index": 127
+    },
+    {
+      "app_name": "CamStudio",
+      "bounds": {
+        "height": 532.0,
+        "width": 500.0,
+        "x": 80.0,
+        "y": 80.0
+      },
+      "current_space_id": 5,
+      "is_on_screen": true,
+      "layer": 0,
+      "on_current_space": true,
+      "pid": 63705,
+      "space_ids": [
+        5
+      ],
+      "title": "T084Fixture.camstudio",
+      "window_id": 18129,
+      "z_index": 118
+    }
+  ]
+}

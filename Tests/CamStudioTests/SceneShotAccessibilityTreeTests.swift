@@ -84,7 +84,7 @@ import Testing
                 #expect(spoken[SceneShotView.acceptIdentifier]?.contains("Accept scene candidate") == true)
                 #expect(spoken[SceneShotView.discardIdentifier]?.contains("Discard scene candidate") == true)
             } else {
-                let issue = try #require(spoken["camstudio.sceneShot.failure.issue.0"])
+                let issue = try #require(spoken["camstudio.sceneShot.failure.issue.0"]?.value)
                 #expect(issue.contains(SceneRefusalReason.unsupportedVersion.reasonText.en))
                 #expect(issue.contains("At version"))
                 #expect(spoken[SceneShotView.followUpIdentifier]?.contains("Repair scene") == true)
@@ -92,7 +92,7 @@ import Testing
         }
     }
 
-    private nonisolated static func spokenTree(windowTitle: String) throws -> [String: String] {
+    private nonisolated static func spokenTree(windowTitle: String) throws -> [String: AXSpeech] {
         func attribute(_ element: AXUIElement, _ key: String) throws -> CFTypeRef? {
             var value: CFTypeRef?
             switch AXUIElementCopyAttributeValue(element, key as CFString, &value) {
@@ -108,17 +108,27 @@ import Testing
         let window = try #require(windows.first { try attribute($0, kAXTitleAttribute) as? String == windowTitle })
         var pending = [window]
         var visited = Set<AXUIElement>()
-        var spoken: [String: String] = [:]
+        var spoken: [String: AXSpeech] = [:]
         while let element = pending.popLast() {
             try #require(visited.insert(element).inserted, "Repeated element in the AX children tree")
             try #require(visited.count < 200, "AX tree walk did not terminate")
-            let text = try [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap {
-                try attribute(element, $0) as? String
+            let title = try attribute(element, kAXTitleAttribute) as? String
+            let description = try attribute(element, kAXDescriptionAttribute) as? String
+            let value = try attribute(element, kAXValueAttribute) as? String
+            if let id = try attribute(element, kAXIdentifierAttribute) as? String {
+                spoken[id] = AXSpeech(text: [title, description, value].compactMap { $0 }.joined(separator: " "),
+                                       value: value)
             }
-            if let id = try attribute(element, kAXIdentifierAttribute) as? String { spoken[id] = text.joined(separator: " ") }
             pending.append(contentsOf: try attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
         }
         return spoken
+    }
+
+    private struct AXSpeech: Sendable {
+        let text: String
+        let value: String?
+
+        func contains(_ phrase: String) -> Bool { text.contains(phrase) }
     }
 
     private struct AXReadError: Error {

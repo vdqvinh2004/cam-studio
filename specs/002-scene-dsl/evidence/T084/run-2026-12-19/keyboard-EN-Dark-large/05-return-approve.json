@@ -1,0 +1,33 @@
+{
+  "sheet": 18551,
+  "result": {
+    "executed": 1,
+    "failed_step": null,
+    "ok": true,
+    "steps": [
+      {
+        "index": 0,
+        "message": "✅ Pressed return on pid 8427 (delivery_mode:foreground).",
+        "ok": true,
+        "target": {
+          "window": {
+            "app": null,
+            "pid": 8427,
+            "title": null,
+            "window_id": 18551
+          }
+        },
+        "tool": "press_key"
+      }
+    ],
+    "total": 1
+  },
+  "focus_after": {
+    "description": "",
+    "identifier": "",
+    "role": "AXPopUpButton",
+    "title": "",
+    "value": "Not selected",
+    "window": "T084Fixture.camstudio"
+  }
+}

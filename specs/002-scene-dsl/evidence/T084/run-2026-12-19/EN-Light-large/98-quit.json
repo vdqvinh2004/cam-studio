@@ -1,0 +1,9 @@
+{
+  "delivery": {
+    "mode": "background"
+  },
+  "effect": "unverifiable",
+  "hint": "The key was sent but its effect is not confirmed. Read what changed before sending it again. Three single actions in a row: send the next ones as one run_steps call. It runs them in order, stops at the first failure and returns what changed.",
+  "route": "accessibility",
+  "summary": "cmd+q is the key equivalent of CamStudio > Quit CamStudio. Key events do not reach a background app's menus, so no keys were sent. Invoked CamStudio > Quit CamStudio through accessibility with the app in the background (not activated); verify the command's semantic effect from fresh state. [pid-only target resolved to window 17582 \"T084Fixture.camstudio\"]"
+}

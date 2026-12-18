@@ -1,0 +1,33 @@
+{
+  "bundle_id": "com.camstudio.CamStudio.t084matrix",
+  "launch_state": {
+    "process_running": true,
+    "requested": true,
+    "window_ready": true
+  },
+  "name": "CamStudio",
+  "pid": 53474,
+  "self_activation_suppressed": true,
+  "windows": [
+    {
+      "app_name": "CamStudio",
+      "bounds": {
+        "height": 532.0,
+        "width": 900.0,
+        "x": 405.0,
+        "y": 309.0
+      },
+      "current_space_id": 5,
+      "is_on_screen": true,
+      "layer": 0,
+      "on_current_space": true,
+      "pid": 53474,
+      "space_ids": [
+        5
+      ],
+      "title": "T084Fixture.camstudio",
+      "window_id": 17831,
+      "z_index": 120
+    }
+  ]
+}
