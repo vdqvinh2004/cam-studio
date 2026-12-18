@@ -95,7 +95,7 @@ private enum Review4Fixture {
     }
 }
 
-private final class HeldCommitCoordinator: NSFileCoordinator, @unchecked Sendable {
+final class HeldCommitCoordinator: NSFileCoordinator, @unchecked Sendable {
     private let lock = NSLock()
     private var entered = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -386,6 +386,9 @@ private final class HeldCommitCoordinator: NSFileCoordinator, @unchecked Sendabl
             #expect(model.acceptedScene == base.oldScene)
             #expect(model.previewScene == base.oldScene)
             #expect(model.failure == .cancelled)
+            #expect(model.candidate == nil)
+            #expect(view.acceptAction == nil)
+            #expect(view.discardAction == nil)
             #expect(view.cancelAction == nil)
             #expect(view.previewDescription == SceneDescription.describe(base.oldScene)[.en])
             held.release()
@@ -399,6 +402,45 @@ private final class HeldCommitCoordinator: NSFileCoordinator, @unchecked Sendabl
             #expect(reopened.episodes.values.first?.shots.first?.visual.layers.contains {
                 if case let .scene(value) = $0 { value == base.oldScene } else { false }
             } == true)
+        }
+    }
+
+    /// Run the Cancel handler on the same actor turn as publication, before the job can resume from coordination.
+    @Test func paneCancelAfterAccessorInstalledRevisionKeepsCommittedOutcome() async throws {
+        try await StyleRelease.$override.withValue([.review: true]) {
+            let base = try savedHeldBase()
+            defer { try? FileManager.default.removeItem(at: base.url.deletingLastPathComponent()) }
+            let held = HeldCommitCoordinator()
+            let token = base.reopened.graph.project.saveToken
+            let document = StudioDocument(package: base.reopened, documentURL: base.url, coordinator: { held })
+            try await document.apply(snapshot: .init(package: base.reopened, publicationToken: token,
+                                                     openedToken: token, documentURL: base.url), previous: nil)
+            let oldHead = try #require(document.head)
+            let shot = try #require(document.activeEpisode?.shots.first)
+            let session = ReviewSession()
+            let model = SceneShotModel(shotID: shot.id, baseRevisionID: oldHead.id,
+                                       style: .review, acceptedScene: base.oldScene)
+            _ = try model.present(.init(scene: base.replacement))
+            let entry = SceneShotEntry(model: model)
+            let undo = UndoManager()
+            var acceptTask: Task<Void, Never>?
+            let view = SceneShotView(model: model, language: .en, acceptedHead: { document.head?.id },
+                                     onAccept: { scene in
+                                         acceptTask = entry.acceptScene(scene, in: document, undo: undo, session: session)
+                                     })
+            view.acceptScene()
+            let accept = try #require(acceptTask)
+            await held.waitForEntry()
+            #expect(view.cancelAction != nil)
+            held.release()
+            #expect(document.head?.parentID == oldHead.id)
+            view.cancelSceneRequest()
+            #expect(session.sceneStatus == .accepted)
+            #expect(model.previewScene == base.replacement)
+            #expect(view.failureCard == nil)
+            await accept.value
+            #expect(model.acceptedScene == base.replacement)
+            #expect(view.cancelAction == nil)
         }
     }
 

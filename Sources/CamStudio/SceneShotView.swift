@@ -1,3 +1,4 @@
+import Accessibility
 import CamKit
 import Foundation
 import StudioCore
@@ -159,13 +160,6 @@ private enum SceneLocalization {
         case noCandidate, replyMismatch
     }
 
-    enum AcceptanceOutcome: Equatable, Sendable {
-        case committed(SceneV1)
-        case stale
-        case failed
-        case cancelled
-    }
-
     struct Draft: Equatable, Sendable {
         let scene: SceneV1
         let findings: [Finding]
@@ -198,8 +192,8 @@ private enum SceneLocalization {
     private(set) var findings: [Finding] = []
     private(set) var candidate: Candidate?
     private(set) var failure: SceneFailure?
-    private(set) var isAccepting = false
-    @ObservationIgnored private(set) var acceptanceTicket: UUID?
+    private(set) var acceptanceTicket: UUID?
+    var isAccepting: Bool { acceptanceTicket != nil }
     @ObservationIgnored private var acceptanceCanceller: (() -> Void)?
     @ObservationIgnored private var runTask: Task<Void, Never>?
     @ObservationIgnored private var activeTicket: UUID?
@@ -291,7 +285,7 @@ private enum SceneLocalization {
     /// Validates the candidate against the live head and enters a pending acceptance without replacing the
     /// accepted picture; the pane changes only when the render and document commit report their outcome.
     func beginAcceptance(acceptedHead: UUID) throws -> SceneV1 {
-        guard let candidate, !isAccepting else { throw Issue.noCandidate }
+        guard let candidate, phase != .loading, !isAccepting else { throw Issue.noCandidate }
         guard acceptedHead == baseRevisionID, acceptedHead == self.acceptedHead else {
             if acceptedHead != baseRevisionID { self.acceptedHead = acceptedHead }
             self.candidate = nil
@@ -306,52 +300,39 @@ private enum SceneLocalization {
         let scene = try candidate.accept(acceptedHead: acceptedHead)
         let ticket = UUID()
         acceptanceTicket = ticket
-        isAccepting = true
         previewScene = acceptedScene
         failure = nil
         return scene
     }
 
-    func bindAcceptanceCancellation(for ticket: UUID, _ cancel: @escaping () -> Void) {
-        guard acceptanceTicket == ticket else { return }
+    func bindAcceptanceCancellation(for ticket: UUID, _ cancel: @escaping () -> Void) -> Bool {
+        guard acceptanceTicket == ticket, acceptanceCanceller == nil else { return false }
         acceptanceCanceller = cancel
+        return true
     }
 
-    func finishAcceptance(_ outcome: AcceptanceOutcome, ticket: UUID? = nil) {
+    func finishAcceptance(_ outcome: ReviewSession.SceneAcceptanceOutcome, ticket: UUID? = nil) {
         guard isAccepting, ticket == nil || acceptanceTicket == ticket else { return }
         acceptanceTicket = nil
         acceptanceCanceller = nil
-        isAccepting = false
-        switch outcome {
-        case let .committed(scene):
-            approval?.cancel()
-            candidate = nil
-            acceptedScene = scene
-            previewScene = scene
-            findings = []
-            phase = .ready
-            failure = nil
-            if !attempt.isTerminal { try? attempt.finish(.candidate) }
-        case .stale:
-            candidate = nil
-            previewScene = acceptedScene
-            findings = []
-            phase = acceptedScene == nil ? .empty : .ready
-            failure = .staleHead
-            approval?.cancel()
-            if !attempt.isTerminal { try? attempt.finish(.cancelled) }
-        case .failed:
-            candidate = nil
-            previewScene = acceptedScene
-            findings = []
-            phase = acceptedScene == nil ? .empty : .ready
-            failure = .failed
-        case .cancelled:
-            previewScene = acceptedScene
-            phase = acceptedScene == nil ? .empty : .ready
-            failure = .cancelled
-            approval?.cancel()
-            if !attempt.isTerminal { try? attempt.finish(.cancelled) }
+        approval?.cancel()
+        candidate = nil
+        findings = []
+        if case let .committed(scene) = outcome { acceptedScene = scene }
+        previewScene = acceptedScene
+        phase = acceptedScene == nil ? .empty : .ready
+        failure = switch outcome {
+        case .committed: nil
+        case .stale: .staleHead
+        case .failed: .failed
+        case .cancelled: .cancelled
+        }
+        if !attempt.isTerminal {
+            switch outcome {
+            case .committed: try? attempt.finish(.candidate)
+            case .failed: try? attempt.finish(.failed)
+            case .stale, .cancelled: try? attempt.finish(.cancelled)
+            }
         }
     }
 
@@ -521,6 +502,7 @@ struct SceneShotView: View {
     static let findingsEmptyIdentifier = "camstudio.sceneShot.findingsEmpty"
     static let callsIdentifier = "camstudio.sceneShot.calls"
     static let cancelIdentifier = "camstudio.sceneShot.cancel"
+    static let acceptingIdentifier = "camstudio.sceneShot.accepting"
     static let discardIdentifier = "camstudio.sceneShot.discard"
     static let followUpIdentifier = "camstudio.sceneShot.followUp"
     static let acceptIdentifier = "camstudio.sceneShot.accept"
@@ -530,22 +512,30 @@ struct SceneShotView: View {
     let language: EditionLanguage
     let characters: [String: CharacterDefinition]
     let acceptedHead: (() -> UUID?)?
+    let allowsAcceptance: Bool
     let onAccept: (SceneV1) -> Void
     let onFollowUp: () -> Void
+    let onRestoreFocus: () -> Void
     let resolveText: (SceneTextSlot, EditionLanguage) -> String
+    @FocusState private var cancelFocused: Bool
+    @AccessibilityFocusState(for: .voiceOver) private var cancelVoiceOverFocused: Bool
 
     init(model: SceneShotModel, language: EditionLanguage = .en,
          characters: [String: CharacterDefinition] = [:],
          acceptedHead: (() -> UUID?)? = nil,
+         allowsAcceptance: Bool = true,
          onAccept: @escaping (SceneV1) -> Void = { _ in },
          onFollowUp: @escaping () -> Void = {},
+         onRestoreFocus: @escaping () -> Void = {},
          resolveText: @escaping (SceneTextSlot, EditionLanguage) -> String = SceneShotView.defaultSlotText) {
         self.model = model
         self.language = language
         self.characters = characters
         self.acceptedHead = acceptedHead
+        self.allowsAcceptance = allowsAcceptance
         self.onAccept = onAccept
         self.onFollowUp = onFollowUp
+        self.onRestoreFocus = onRestoreFocus
         self.resolveText = resolveText
     }
 
@@ -572,8 +562,8 @@ struct SceneShotView: View {
         }
     }
 
-    var showsFindingsList: Bool { !model.findings.isEmpty }
-    var showsFindingsEmpty: Bool { model.findings.isEmpty && model.candidate != nil }
+    var showsFindingsList: Bool { !model.isAccepting && !model.findings.isEmpty }
+    var showsFindingsEmpty: Bool { !model.isAccepting && model.findings.isEmpty && model.candidate != nil }
     var findingsEmptyText: String { studioText("No scene findings.") }
     var findingsEmptyAccessibilityLabel: String { studioText("No scene findings") }
     var callsAccessibilityLabel: String {
@@ -581,8 +571,16 @@ struct SceneShotView: View {
                model.actualCallCount, model.shownCallCount)
     }
 
+    var acceptanceProgress: String? {
+        model.isAccepting ? studioText("Accepting scene…") : nil
+    }
+
     var cancelAction: ActionItem? {
-        guard model.phase == .loading || model.isAccepting else { return nil }
+        if model.isAccepting {
+            let label = studioText("Cancel Scene Acceptance")
+            return ActionItem(identifier: Self.cancelIdentifier, title: label, accessibilityLabel: label)
+        }
+        guard model.phase == .loading else { return nil }
         return ActionItem(identifier: Self.cancelIdentifier,
                           title: studioText("Cancel Scene Request"),
                           accessibilityLabel: studioText("Cancel scene request"))
@@ -603,7 +601,7 @@ struct SceneShotView: View {
     }
 
     var acceptAction: ActionItem? {
-        guard model.phase != .loading, !model.isAccepting, model.candidate != nil else { return nil }
+        guard allowsAcceptance, model.phase != .loading, !model.isAccepting, model.candidate != nil else { return nil }
         return ActionItem(identifier: Self.acceptIdentifier,
                           title: studioText("Accept Scene"),
                           accessibilityLabel: studioText("Accept scene candidate"))
@@ -629,7 +627,12 @@ struct SceneShotView: View {
                         .textSelection(.enabled)
                         .accessibilityIdentifier("camstudio.sceneShot.description")
                 }
-                if model.phase == .loading, model.previewScene != nil {
+                if let progress = acceptanceProgress {
+                    ProgressView(progress)
+                        .controlSize(.small)
+                        .accessibilityLabel(progress)
+                        .accessibilityIdentifier(Self.acceptingIdentifier)
+                } else if model.phase == .loading, model.previewScene != nil {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
                         Text(studioText("Generating a follow-up…")).foregroundStyle(.secondary)
@@ -652,6 +655,15 @@ struct SceneShotView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(studioText("Scene shot pane"))
         .accessibilityIdentifier("camstudio.sceneShot")
+        .onChange(of: model.isAccepting, initial: true) { wasAccepting, isAccepting in
+            if let progress = acceptanceProgress {
+                cancelFocused = true
+                cancelVoiceOverFocused = true
+                AccessibilityNotification.Announcement(progress).post()
+            } else if wasAccepting && !isAccepting {
+                onRestoreFocus()
+            }
+        }
     }
 
     @ViewBuilder private var previewArea: some View {
@@ -666,7 +678,7 @@ struct SceneShotView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel(studioText("Generating scene"))
             .accessibilityIdentifier("camstudio.sceneShot.loading")
-        } else {
+        } else if !model.isAccepting {
             CamEmptyState(systemImage: "photo.on.rectangle.angled",
                           title: studioText("No scene preview yet"),
                           message: studioText("Generate a scene to preview it here. Nothing is applied until you accept a valid scene."))
@@ -704,6 +716,8 @@ struct SceneShotView: View {
         if let cancel = cancelAction {
             Button(cancel.title, role: .cancel) { cancelSceneRequest() }
                 .keyboardShortcut(.cancelAction)
+                .focused($cancelFocused)
+                .accessibilityFocused($cancelVoiceOverFocused)
                 .accessibilityLabel(cancel.accessibilityLabel)
                 .accessibilityIdentifier(cancel.identifier)
         } else if acceptAction != nil || discardAction != nil || followUpAction != nil {
@@ -797,6 +811,7 @@ struct SceneShotView: View {
     }
 
     func acceptScene() {
+        guard allowsAcceptance else { return }
         do {
             let scene = try model.beginAcceptance(acceptedHead: acceptedHead?() ?? model.acceptedHead)
             onAccept(scene)
@@ -811,6 +826,7 @@ struct SceneShotView: View {
     }
 
     func discardScene() {
+        guard !model.isAccepting else { return }
         _ = model.discard()
     }
 

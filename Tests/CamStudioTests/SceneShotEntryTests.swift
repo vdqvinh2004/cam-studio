@@ -256,6 +256,74 @@ private enum EntryFixture {
         }
     }
 
+    @Test func pendingPaneKeepsAddAndQueuedApprovalClosedUntilAcceptanceDrains() async throws {
+        try await StyleRelease.$override.withValue([.review: true]) {
+            let name = "CamStudio.PendingScene.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: name))
+            defer { defaults.removePersistentDomain(forName: name) }
+            let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let url = root.appending(path: "Pending.camstudio", directoryHint: .isDirectory)
+            _ = try ProjectPackageIO.save(exportFixturePackage(), to: url, expecting: nil)
+            let package = try ProjectPackageIO.read(from: url)
+            let token = package.graph.project.saveToken
+            let held = HeldCommitCoordinator()
+            let document = StudioDocument(package: package, documentURL: url, coordinator: { held })
+            try await document.apply(snapshot: .init(package: package, publicationToken: token,
+                                                     openedToken: token, documentURL: url), previous: nil)
+            let oldHead = try #require(document.head)
+            let executable = try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh")))
+            let pair = EntryFixture.scenes()
+            let runner = EntryRunner(executable: executable, draft: pair.draft, revised: pair.revised)
+            let (settings, _) = try await EntryFixture.settings(runner: runner, executable: executable,
+                                                               root: root, defaults: defaults)
+            let session = ReviewSession()
+            let workspace = ReviewWorkspace()
+            let commands = ReviewCommandContext(document: document, workspace: workspace, session: session,
+                                                 exporter: ReviewExportController())
+            let entry = SceneShotEntry()
+            entry.addSceneShot(in: document, workspace: workspace, settings: settings)
+            let firstRequest = try #require(entry.request)
+            let model = try #require(entry.approveSceneApproval(SceneApprovalBatch(approving: firstRequest),
+                                                                in: document, settings: settings))
+            await entry.draftTask?.value
+            try #require(model.candidate != nil)
+
+            // Hold a valid second window's approval callback until the first pane is in its acceptance job.
+            let secondEntry = SceneShotEntry()
+            secondEntry.addSceneShot(in: document, workspace: workspace, settings: settings)
+            let secondRequest = try #require(secondEntry.request)
+            let secondBatch = SceneApprovalBatch(approving: secondRequest)
+            let undo = UndoManager()
+            var acceptance: Task<Void, Never>?
+            let pane = SceneShotView(model: model, acceptedHead: { document.head?.id }, onAccept: { scene in
+                acceptance = entry.acceptScene(scene, in: document, undo: undo, session: session)
+            })
+            pane.acceptScene()
+            let job = try #require(acceptance)
+            await held.waitForEntry()
+            #expect(!commands.canAddSceneShot)
+            entry.addSceneShot(in: document, workspace: workspace, settings: settings)
+            #expect(entry.request == nil)
+            #expect(secondEntry.approveSceneApproval(secondBatch, in: document, settings: settings) == nil)
+            #expect(secondBatch.isClosed)
+            #expect(secondBatch.callsUsed == 0)
+            #expect(entry.model === model)
+            #expect(pane.cancelAction != nil)
+
+            pane.cancelSceneRequest()
+            #expect(!commands.canAddSceneShot) // The held accessor still has to drain.
+            #expect(pane.acceptAction == nil)
+            #expect(pane.previewDescription == nil)
+            held.release()
+            await job.value
+            #expect(commands.canAddSceneShot)
+            #expect(await runner.purposes() == [.sceneDraft])
+            #expect(document.head?.id == oldHead.id)
+        }
+    }
+
     /// Review-4 finding 2 cancellation: the embedded pane's Cancel control stops the held draft in the same
     /// approved batch, drops the late reply and leaves the accepted document untouched.
     @Test func addSceneShotCancelControlDropsLateDraftAndLeavesDocumentUnchanged() async throws {

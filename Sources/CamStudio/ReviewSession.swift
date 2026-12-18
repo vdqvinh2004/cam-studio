@@ -133,8 +133,15 @@ struct ReviewProviderClient: Sendable {
     @ObservationIgnored private var sceneBatch: ProviderBatchConsent?
     @ObservationIgnored private var lastSceneReply: ScenePreviousReply?
     @ObservationIgnored private var activeSceneTicket: UUID?
-    @ObservationIgnored private var activeSceneAcceptTicket: UUID?
+    @ObservationIgnored private var sceneAcceptance: SceneAcceptance?
     @ObservationIgnored private var activeSceneSnapshot: SceneSnapshot?
+
+    enum SceneAcceptanceOutcome: Equatable { case committed(SceneV1), stale, failed, cancelled }
+
+    private struct SceneAcceptance {
+        // A nil completion means the result is final, but the task still owns the document until it drains.
+        var finish: ((SceneAcceptanceOutcome) -> Void)?
+    }
     var isSceneRunning: Bool { sceneTask != nil }
     var sceneFollowUpKind: SceneFollowUpKind? {
         guard !isSceneRunning, let batch = sceneBatch, !batch.isClosed,
@@ -628,9 +635,15 @@ struct ReviewProviderClient: Sendable {
 
     func cancelSceneGeneration() {
         guard let job = sceneTask else { return }
+        if let sceneAcceptance {
+            guard sceneAcceptance.finish != nil else { return }
+            sceneBatch?.cancel()
+            job.cancel()
+            finishSceneAcceptance(.cancelled, status: .failure(.cancelled))
+            return
+        }
         sceneBatch?.cancel()
         activeSceneTicket = nil
-        activeSceneAcceptTicket = nil
         sceneTask = nil
         job.cancel()
         if let snapshot = activeSceneSnapshot { restoreScene(snapshot) }
@@ -774,8 +787,11 @@ struct ReviewProviderClient: Sendable {
 
     /// Discard only the preview candidate; the accepted cut and document revision are never changed here.
     func discardSceneCandidate() {
+        if sceneAcceptance != nil {
+            cancelSceneGeneration()
+            return
+        }
         activeSceneTicket = nil
-        activeSceneAcceptTicket = nil
         activeSceneSnapshot = nil
         sceneTask?.cancel()
         sceneTask = nil
@@ -797,95 +813,33 @@ struct ReviewProviderClient: Sendable {
                               studioActivity: StudioActivity = .shared) -> Task<Void, Never>? {
         guard !isRunning, !isEditing, sceneTask == nil, sceneStatus == .ready,
               sceneCandidate?.id == candidate.id else { return nil }
-        guard let base = document.head, base.id == candidate.baseRevisionID,
-              let episode = document.activeEpisode, episode.id == candidate.episodeID,
-              document.editEpoch == candidate.epoch else {
+        guard document.activeEpisode?.id == candidate.episodeID, document.editEpoch == candidate.epoch else {
             sceneStatus = .stale
             return nil
         }
-        let intent = EditIntent(baseRevisionID: candidate.baseRevisionID, episodeID: candidate.episodeID,
-                                operation: .replaceScene(shotID: candidate.shotID, scene: candidate.scene))
-        let scope: EditScope
-        do {
-            scope = try intent.scope(in: episode, acceptedHead: base.id, assets: document.package.graph.assets)
-        } catch {
-            sceneStatus = .stale
-            return nil
-        }
-        let graph = document.package.graph.assets
-        let media = document.package.media
-        let canon = try? SeriesStore.pinnedCanon(in: document, for: episode)
-        let facts = canon?.productFacts ?? []
-        let characters = canon?.characters ?? [:]
-        let mode = ReviewExportController.renderMode(for: episode, assets: graph)
-        guard activity.claim(candidate.id) else { sceneStatus = .failure(.busy); return nil }
-        let ticket = UUID()
-        activeSceneAcceptTicket = ticket
-        let lease = studioActivity.begin(.rendering)
-        sceneStatus = .accepting
-        let job = Task { [self] in
-            defer {
-                studioActivity.end(.rendering, lease)
-                activity.release(candidate.id)
-                if activeSceneAcceptTicket == ticket {
-                    activeSceneAcceptTicket = nil
-                    sceneTask = nil
-                }
-            }
-            do {
-                let witness = try await document.captureDiskBase()
-                let digests = Set(episode.record(revisionID: UUID()).assetDigests).union(intent.prospectiveInputAssetDigests)
-                let admitted = try await ReviewExportController.admittedAssets(digests: digests, assets: graph, media: media)
-                let rendered = try await SelectiveRender.apply(intent, to: episode,
-                                                               acceptedHead: candidate.baseRevisionID,
-                                                               approvedScope: scope, assets: admitted, approvedFacts: facts,
-                                                               mode: mode, characters: characters,
-                                                               sceneValidation: candidate.validation)
-                try await document.commit(checking: witness) {
-                    guard self.activeSceneAcceptTicket == ticket,
-                          self.sceneCandidate?.id == candidate.id,
-                          document.head?.id == candidate.baseRevisionID,
-                          document.activeEpisode?.id == candidate.episodeID,
-                          document.editEpoch == candidate.epoch else { throw ProjectPackageIO.Issue.saveConflict }
-                    try Task.checkCancellation()
-                    try intent.validateResult(rendered.episode, against: episode,
-                                              acceptedHead: candidate.baseRevisionID, assets: graph)
-                    try self.commit(rendered.episode, adding: rendered.createdAssets, in: document, undo: undo)
-                    self.sceneCandidate = nil
-                    self.sceneValidation = nil
-                    self.sceneFindings = []
-                    self.lastSceneReply = nil
-                    self.sceneBatch?.cancel()
-                    self.sceneBatch = nil
-                    self.sceneStatus = .accepted
-                    self.observeEditHistory(undo)
-                }
-            } catch {
-                guard activeSceneAcceptTicket == ticket else { return }
-                if error as? ProjectPackageIO.Issue == .saveConflict || error as? ScopedEditError == .staleBase
-                    || error as? SelectiveRender.Issue == .scopeChanged { sceneStatus = .stale }
-                else if Task.isCancelled || error is CancellationError { sceneStatus = .failure(.cancelled) }
-                else { sceneStatus = .failure(error as? ProviderFailure ?? .invalidOutput) }
-            }
-        }
-        sceneTask = job
-        return job
+        return acceptSceneShot(candidate.scene, shotID: candidate.shotID, baseRevisionID: candidate.baseRevisionID,
+                               in: document, undo: undo, activity: activity, studioActivity: studioActivity,
+                               validation: candidate.validation)
     }
 
-    /// Accepts a candidate produced by the document scene pane: renders the scoped replace and commits one
-    /// revision only when the base head and active episode are still current.
+    /// A scene acceptance reports its own outcome, while the task holds the document until it drains.
     @discardableResult
     func acceptSceneShot(_ scene: SceneV1, shotID: UUID, baseRevisionID: UUID,
                          in document: StudioDocument, undo: UndoManager,
-                         activity: ProviderActivity = ProviderActivity(),
-                         studioActivity: StudioActivity = .shared) -> Task<Void, Never>? {
-        guard !isRunning, !isEditing, sceneTask == nil,
-              let base = document.head, base.id == baseRevisionID,
-              let episode = document.activeEpisode,
-              episode.shots.contains(where: { $0.id == shotID }) else {
-            sceneStatus = .stale
+                         activity: ProviderActivity = ProviderActivity(), studioActivity: StudioActivity = .shared,
+                         validation: ValidationReport? = nil,
+                         finish: @escaping (SceneAcceptanceOutcome) -> Void = { _ in }) -> Task<Void, Never>? {
+        guard !document.isAcceptingScene, !isRunning, !isEditing, sceneTask == nil else {
+            finish(.failed)
             return nil
         }
+        guard let base = document.head, base.id == baseRevisionID,
+              let episode = document.activeEpisode, episode.shots.contains(where: { $0.id == shotID }) else {
+            sceneStatus = .stale
+            finish(.stale)
+            return nil
+        }
+        let epoch = document.editEpoch
         let intent = EditIntent(baseRevisionID: baseRevisionID, episodeID: episode.id,
                                 operation: .replaceScene(shotID: shotID, scene: scene))
         let scope: EditScope
@@ -893,6 +847,18 @@ struct ReviewProviderClient: Sendable {
             scope = try intent.scope(in: episode, acceptedHead: baseRevisionID, assets: document.package.graph.assets)
         } catch {
             sceneStatus = .stale
+            finish(.stale)
+            return nil
+        }
+        let ticket = UUID()
+        guard activity.claim(ticket) else {
+            sceneStatus = .failure(.busy)
+            finish(.failed)
+            return nil
+        }
+        guard document.beginSceneAcceptance() else {
+            activity.release(ticket)
+            finish(.failed)
             return nil
         }
         let graph = document.package.graph.assets
@@ -901,19 +867,16 @@ struct ReviewProviderClient: Sendable {
         let facts = canon?.productFacts ?? []
         let characters = canon?.characters ?? [:]
         let mode = ReviewExportController.renderMode(for: episode, assets: graph)
-        let ticket = UUID()
-        guard activity.claim(ticket) else { sceneStatus = .failure(.busy); return nil }
-        activeSceneAcceptTicket = ticket
+        sceneAcceptance = SceneAcceptance(finish: finish)
         let lease = studioActivity.begin(.rendering)
         sceneStatus = .accepting
         let job = Task { [self] in
             defer {
                 studioActivity.end(.rendering, lease)
                 activity.release(ticket)
-                if activeSceneAcceptTicket == ticket {
-                    activeSceneAcceptTicket = nil
-                    sceneTask = nil
-                }
+                sceneAcceptance = nil
+                sceneTask = nil
+                document.endSceneAcceptance()
             }
             do {
                 let witness = try await document.captureDiskBase()
@@ -922,11 +885,13 @@ struct ReviewProviderClient: Sendable {
                 let rendered = try await SelectiveRender.apply(intent, to: episode,
                                                                acceptedHead: baseRevisionID,
                                                                approvedScope: scope, assets: admitted,
-                                                               approvedFacts: facts, mode: mode, characters: characters)
+                                                               approvedFacts: facts, mode: mode, characters: characters,
+                                                               sceneValidation: validation)
                 try await document.commit(checking: witness) {
-                    guard self.activeSceneAcceptTicket == ticket,
+                    guard self.sceneAcceptance?.finish != nil,
                           document.head?.id == baseRevisionID,
-                          document.activeEpisode?.id == episode.id else {
+                          document.activeEpisode?.id == episode.id,
+                          document.editEpoch == epoch else {
                         throw ProjectPackageIO.Issue.saveConflict
                     }
                     try Task.checkCancellation()
@@ -939,19 +904,29 @@ struct ReviewProviderClient: Sendable {
                     self.lastSceneReply = nil
                     self.sceneBatch?.cancel()
                     self.sceneBatch = nil
-                    self.sceneStatus = .accepted
                     self.observeEditHistory(undo)
+                    self.finishSceneAcceptance(.committed(scene), status: .accepted)
                 }
             } catch {
-                guard activeSceneAcceptTicket == ticket else { return }
                 if error as? ProjectPackageIO.Issue == .saveConflict || error as? ScopedEditError == .staleBase
-                    || error as? SelectiveRender.Issue == .scopeChanged { sceneStatus = .stale }
-                else if Task.isCancelled || error is CancellationError { sceneStatus = .failure(.cancelled) }
-                else { sceneStatus = .failure(error as? ProviderFailure ?? .invalidOutput) }
+                    || error as? SelectiveRender.Issue == .scopeChanged {
+                    finishSceneAcceptance(.stale, status: .stale)
+                } else if Task.isCancelled || error is CancellationError {
+                    finishSceneAcceptance(.cancelled, status: .failure(.cancelled))
+                } else {
+                    finishSceneAcceptance(.failed, status: .failure(error as? ProviderFailure ?? .invalidOutput))
+                }
             }
         }
         sceneTask = job
         return job
+    }
+
+    private func finishSceneAcceptance(_ outcome: SceneAcceptanceOutcome, status: SceneStatus) {
+        guard let finish = sceneAcceptance?.finish else { return }
+        sceneAcceptance?.finish = nil
+        sceneStatus = status
+        finish(outcome)
     }
 
     private func stillCurrent(_ proposal: SceneProposal, in document: StudioDocument) -> Bool {

@@ -9,7 +9,6 @@ import StudioProviders
     enum Issue: Equatable {
         case noCut
         case unavailable
-        case commitFailed
 
         var message: String {
             switch self {
@@ -17,8 +16,6 @@ import StudioProviders
                 studioText("Open a cut with at least one shot before adding a scene shot.")
             case .unavailable:
                 studioText("Choose a qualified scene route and an available scene style, then try again.")
-            case .commitFailed:
-                studioText("The scene could not be generated. The shot is unchanged.")
             }
         }
     }
@@ -33,13 +30,13 @@ import StudioProviders
         self.model = model
     }
 
-    /// The Add Scene Shot command is offered only when a cut with at least one shot is open.
     static func canAddShot(in document: StudioDocument) -> Bool {
-        document.activeEpisode?.shots.isEmpty == false
+        !document.isAcceptingScene && document.activeEpisode?.shots.isEmpty == false
     }
 
     /// Bound to the Add Scene Shot toolbar button and menu item.
     func addSceneShot(in document: StudioDocument, workspace: ReviewWorkspace, settings: StudioSettings) {
+        guard !document.isAcceptingScene else { return }
         issue = nil
         guard Self.canAddShot(in: document), let shot = document.activeEpisode?.shots.first else {
             issue = .noCut
@@ -83,6 +80,10 @@ import StudioProviders
                               settings: StudioSettings) -> SceneShotModel? {
         guard let pending = request, batch.request.id == pending.id else { return nil }
         request = nil
+        guard !document.isAcceptingScene, document.head?.id == pending.baseRevisionID else {
+            batch.cancel()
+            return nil
+        }
         issue = nil
         let next = SceneShotModel(approval: batch,
                                   acceptedScene: Self.acceptedScene(in: document, shotID: pending.shotID))
@@ -123,49 +124,19 @@ import StudioProviders
     @discardableResult
     func acceptScene(_ scene: SceneV1, in document: StudioDocument, undo: UndoManager?,
                      session: ReviewSession) -> Task<Void, Never>? {
-        guard let model else { return nil }
-        if !model.isAccepting {
-            do {
-                _ = try model.beginAcceptance(acceptedHead: document.head?.id ?? model.acceptedHead)
-            } catch {
-                return nil
-            }
-        }
-        guard let ticket = model.acceptanceTicket else { return nil }
+        guard let model, let ticket = model.acceptanceTicket,
+              model.bindAcceptanceCancellation(for: ticket, { [weak session] in session?.cancelSceneGeneration() })
+        else { return nil }
         guard let undo else {
             model.finishAcceptance(.failed, ticket: ticket)
             issue = .unavailable
             return nil
         }
         issue = nil
-        model.bindAcceptanceCancellation(for: ticket) { [weak model] in
-            guard let model else { return }
-            if session.isSceneRunning {
-                session.cancelSceneGeneration()
-            }
-            model.finishAcceptance(Self.acceptanceOutcome(for: session.sceneStatus, scene: scene), ticket: ticket)
-        }
-        let job = session.acceptSceneShot(scene, shotID: model.shotID, baseRevisionID: model.baseRevisionID,
-                                          in: document, undo: undo)
-        guard let job else {
-            issue = .commitFailed
-            model.finishAcceptance(Self.acceptanceOutcome(for: session.sceneStatus, scene: scene), ticket: ticket)
-            return nil
-        }
-        return Task { [weak model] in
-            await job.value
-            guard let model else { return }
-            model.finishAcceptance(Self.acceptanceOutcome(for: session.sceneStatus, scene: scene), ticket: ticket)
-        }
-    }
-
-    private static func acceptanceOutcome(for status: ReviewSession.SceneStatus,
-                                          scene: SceneV1) -> SceneShotModel.AcceptanceOutcome {
-        switch status {
-        case .accepted: .committed(scene)
-        case .stale: .stale
-        case .failure(.cancelled): .cancelled
-        default: .failed
+        request = nil
+        return session.acceptSceneShot(scene, shotID: model.shotID, baseRevisionID: model.baseRevisionID,
+                                       in: document, undo: undo) { [weak model] outcome in
+            model?.finishAcceptance(outcome, ticket: ticket)
         }
     }
 

@@ -280,6 +280,8 @@
     "Calls allowed": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Số lượt gọi được phép"}}}},
     "Calls beyond the shown cap, on another route or vendor, or with new data need a new approval.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Các lượt gọi vượt quá giới hạn đã hiển thị, trên tuyến hoặc nhà cung cấp khác, hoặc với dữ liệu mới đều cần chấp thuận mới."}}}},
     "Calls may use your included subscription quota; no paid credits or extra usage are authorized.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Các lượt gọi có thể dùng hạn mức có sẵn của gói đăng ký; không cho phép dùng tín dụng trả phí hoặc phát sinh phụ phí."}}}},
+    "Accepting scene…": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đang áp dụng cảnh…"}}}},
+    "Cancel Scene Acceptance": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Hủy áp dụng cảnh"}}}},
     "Cancel Scene Request": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Hủy yêu cầu tạo cảnh"}}}},
     "Cancel scene request": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Hủy yêu cầu tạo cảnh"}}}},
     "Check the provider route in Settings > Providers, then try again.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Hãy kiểm tra tuyến nhà cung cấp trong Cài đặt > Nhà cung cấp rồi thử lại."}}}},
