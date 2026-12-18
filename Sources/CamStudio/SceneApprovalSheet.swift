@@ -84,7 +84,7 @@ final class SceneApprovalBatch: Sendable {
         let followUp: FollowUp?
     }
 
-    private let request: SceneApprovalRequest
+    let request: SceneApprovalRequest
 
     init(approving request: SceneApprovalRequest) {
         self.request = request
