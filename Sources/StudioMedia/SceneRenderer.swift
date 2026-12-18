@@ -176,6 +176,19 @@ enum SceneRenderer {
         return result
     }
 
+    /// T041 hook: the cost gate and worker watchdog run this stage through SceneDeadline.
+    static func renderFrame(_ scene: SceneV1, input: SceneText.Input? = nil,
+                            language: EditionLanguage = .en,
+                            assets: [MediaAdmission.Admitted] = [],
+                            allowances: SceneDeadline.Allowances = SceneDeadline.Policy.allowances,
+                            shot: SceneDeadline.ShotClock? = nil) async throws -> CGImage {
+        try await SceneDeadline.runFrame(scene: scene, allowances: allowances, shot: shot) { checkpoint in
+            try render(scene, input: input, language: language, assets: assets) { id in
+                try checkpoint.beginNode(id)
+            }
+        }
+    }
+
     private static func bitmap(width: Int, height: Int, space: CGColorSpace) throws -> CGContext {
         let rgba = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,

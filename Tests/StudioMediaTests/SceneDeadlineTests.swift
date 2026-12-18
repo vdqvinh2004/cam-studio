@@ -1,5 +1,9 @@
 import Foundation
+import StudioCore
+@testable import StudioMedia
 import Testing
+
+private func blockThread(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
 
 // T038 (002-scene-dsl): deadline tests for FR-005, FR-006 and SC-003.
 // Policy is fixed by specs/002-scene-dsl/evidence/R-03-decision.md: in-process cooperative cancel,
@@ -38,10 +42,8 @@ private enum DeadlineFixtures {
     }
 
     static func polygon(id: String, points: Int) -> [String: Any] {
-        let pts: [[Double]] = (0..<points).map { i in
-            let angle = 2 * .pi * Double(i) / Double(points)
-            return [0.5 + 0.4 * cos(angle), 0.5 + 0.4 * sin(angle)]
-        }
+        let corners: [[Double]] = [[0, 0], [1, 0], [1, 1], [0, 1]]
+        let pts: [[Double]] = (0..<points).map { corners[$0 % corners.count] }
         return ["id": id, "kind": "poly", "pts": pts, "fill": "p0"]
     }
 
@@ -68,12 +70,12 @@ private enum DeadlineFixtures {
 
     /// Worst legal scenes under the tightened caps that must cross the pre-draw cost gate.
     static func overBudgetScenes() -> [NamedScene] {
-        let d = (0..<400).map { polygon(id: "p\($0)", points: 20) }
+        let d = (0..<200).map { polygon(id: "p\($0)", points: 40) }
         let f = [particles(id: "dust", count: 2000, size: 0.08)]
         let h = (0..<400).map { gradient(id: "g\($0)") }
         let l = (0..<200).map { gradient(id: "g\($0)") }
-            + (0..<100).map { path(id: "p\($0)", commands: 32) }
-            + (0..<100).map { polygon(id: "q\($0)", points: 20) }
+            + (0..<100).map { path(id: "p\($0)", commands: 4) }
+            + (0..<100).map { polygon(id: "q\($0)", points: 4) }
         let allEffects = effects(["vignette", "grain", "scanlines", "bloom", "posterize"])
         return [
             NamedScene(name: "D_8000_points", data: scene(nodes: d)),
@@ -248,9 +250,7 @@ struct SceneDeadlineFixtureTests {
     }
 }
 
-#if SCENE_DEADLINE
-// Enabled with T041: `SceneV1.decode`, the cost model in `SceneCost` and `SceneDeadline` exist.
-// Adjust the decoder/runFrame spelling if T012/T041 land a different name; the behaviour is fixed.
+// T041 enabled: `SceneV1.decode`, the cost model in `SceneCost` and `SceneDeadline` exist.
 
 private actor DrawCounter {
     private(set) var count = 0
@@ -293,10 +293,9 @@ private final class MainThreadProbe {
     }
 }
 
-@Suite("Scene deadline behaviour (T038)")
+@Suite("Scene deadline behaviour (T038)", .serialized)
 struct SceneDeadlineBehaviourTests {
-    @Test("R-03 policy numbers: 64 command cap, 250/400 ms gate, 1/2/90 s allowances",
-          .disabled("T041 pending: SceneDeadline not implemented (also needs T012/T015/T025)"))
+    @Test("R-03 policy numbers: 64 command cap, 250/400 ms gate, 1/2/90 s allowances")
     func policyNumbers() {
         #expect(SceneDeadline.Policy.pathCommandLimit == 64)
         #expect(SceneDeadline.Policy.nodeEstimateMilliseconds == 250)
@@ -305,8 +304,7 @@ struct SceneDeadlineBehaviourTests {
         #expect(SceneDeadline.Policy.allowances == .init(node: .seconds(1), frame: .seconds(2), shot: .seconds(90)))
     }
 
-    @Test("an engineered slow node stops at the node allowance and reports its node",
-          .disabled("T041 pending: SceneDeadline not implemented (also needs T012/T015/T025)"))
+    @Test("an engineered slow node stops at the node allowance and reports its node")
     func slowNodeStopsAtAllowance() async throws {
         let scene = try SceneV1.decode(DeadlineFixtures.slowNodeScene().data)
         let clock = ContinuousClock()
@@ -316,7 +314,7 @@ struct SceneDeadlineBehaviourTests {
                 try checkpoint.beginNode("fast")
                 try checkpoint.beginNode("slow")
                 // Simulates one uninterruptible Core Graphics node; the caller must abandon it.
-                Thread.sleep(forTimeInterval: 2.5)
+                blockThread(2.5)
                 return "late"
             }
         }
@@ -325,8 +323,7 @@ struct SceneDeadlineBehaviourTests {
         #expect(elapsed < .seconds(2))
     }
 
-    @Test("costOverBudget refuses every legal worst scene before any node draws",
-          .disabled("T041 pending: SceneDeadline not implemented (also needs T012/T015/T025)"))
+    @Test("costOverBudget refuses every legal worst scene before any node draws")
     func costOverBudgetRefusesBeforeDrawing() async throws {
         let counter = DrawCounter()
         for item in DeadlineFixtures.overBudgetScenes() {
@@ -342,8 +339,7 @@ struct SceneDeadlineBehaviourTests {
         }
     }
 
-    @Test("a discarded late result never commits over the accepted picture",
-          .disabled("T041 pending: SceneDeadline not implemented (also needs T012/T015/T025)"))
+    @Test("a discarded late result never commits over the accepted picture")
     func lateResultNeverCommits() async throws {
         let scene = try SceneV1.decode(DeadlineFixtures.singleNodeScene().data)
         let accepted = AcceptedPicture()
@@ -352,7 +348,7 @@ struct SceneDeadlineBehaviourTests {
             do {
                 let output = try await SceneDeadline.runFrame(scene: scene) { checkpoint in
                     try checkpoint.beginNode("slow")
-                    Thread.sleep(forTimeInterval: 2.0)
+                    blockThread(2.0)
                     await workerCancelled.set(Task.isCancelled)
                     return "late"
                 }
@@ -368,8 +364,7 @@ struct SceneDeadlineBehaviourTests {
     }
 
     @MainActor
-    @Test("the main thread keeps responding while a frame draws on the worker",
-          .disabled("T041 pending: SceneDeadline not implemented (also needs T012/T015/T025)"))
+    @Test("the main thread keeps responding while a frame draws on the worker")
     func mainThreadResponsiveness() async throws {
         let scene = try SceneV1.decode(DeadlineFixtures.fourNodeScene().data)
         let probe = MainThreadProbe()
@@ -377,7 +372,7 @@ struct SceneDeadlineBehaviourTests {
         _ = try await SceneDeadline.runFrame(scene: scene) { checkpoint in
             for index in 0..<4 {
                 try checkpoint.beginNode("n\(index)")
-                Thread.sleep(forTimeInterval: 0.25)
+                blockThread(0.25)
             }
             return 0
         }
@@ -386,4 +381,3 @@ struct SceneDeadlineBehaviourTests {
         #expect(maxGap < .milliseconds(400), "main-thread gap \(maxGap)")
     }
 }
-#endif
