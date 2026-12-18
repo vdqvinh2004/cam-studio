@@ -143,6 +143,42 @@ struct SceneMotionBehaviourTests {
         #expect(values["size"] == .number(0.4))
     }
 
+    @Test("mixed RGB/RGBA and palette colour tracks blend alpha instead of snapping opaque")
+    func mixedLengthColorFade() throws {
+        let fade = SceneAnimationTrack(
+            prop: "fill",
+            keys: [.init(t: 0, value: .color("#FF000000")), .init(t: 1, value: .color("#FF0000"))],
+            ease: .linear)
+        #expect(SceneMotion.value(for: fade, at: 0) == .color("#FF000000"))
+        var previousAlpha = 0
+        for time in [0.1, 0.25, 0.5, 0.75, 0.9] {
+            let value = try #require(SceneMotion.value(for: fade, at: time))
+            guard case let .color(hex) = value else {
+                Issue.record("fill track did not return a colour at \(time)")
+                return
+            }
+            let channels = try #require(editableHexChannels(hex))
+            #expect(channels == [255, 0, 0], "RGB changed at \(time): \(hex)")
+            let alpha = try #require(editableHexAlpha(hex))
+            #expect(alpha > 0 && alpha < 255, "alpha is not fading at \(time): \(hex)")
+            #expect(alpha > previousAlpha, "alpha not increasing at \(time)")
+            previousAlpha = alpha
+        }
+        #expect(SceneMotion.value(for: fade, at: 0.5) == .color("#FF000080"))
+
+        let paletteFade = SceneAnimationTrack(
+            prop: "fill",
+            keys: [.init(t: 0, value: .color("p0")), .init(t: 1, value: .color("p1"))],
+            ease: .linear)
+        let palette = ["#FF000000", "#0000FF"]
+        #expect(SceneMotion.value(for: paletteFade, at: 0.25, palette: palette) == .color("#BF004040"))
+        #expect(SceneMotion.value(for: paletteFade, at: 0.5, palette: palette) == .color("#80008080"))
+        let node = SceneNode(id: "card", kind: .rect, anim: [paletteFade],
+                             x: 0, y: 0, w: 1, h: 1, fill: "p0")
+        let values = SceneMotion.values(for: node, at: 0.5, palette: palette)
+        #expect(values["fill"] == SceneAnimationValue.color("#80008080"))
+    }
+
     @Test("camera interpolates keyframes at sampled shot-relative times and clamps at the ends")
     func cameraAtSampledTimes() throws {
         let node = SceneNode(id: "bg", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "#000000")
@@ -261,4 +297,10 @@ private func editableHexChannels(_ text: String) -> [Int]? {
     let hex = text.hasPrefix("#") ? String(text.dropFirst()) : text
     guard hex.count == 6 || hex.count == 8, let value = Int(hex.prefix(6), radix: 16) else { return nil }
     return [(value >> 16) & 255, (value >> 8) & 255, value & 255]
+}
+
+private func editableHexAlpha(_ text: String) -> Int? {
+    let hex = text.hasPrefix("#") ? String(text.dropFirst()) : text
+    guard hex.count == 8, let value = Int(hex.suffix(2), radix: 16) else { return nil }
+    return value
 }

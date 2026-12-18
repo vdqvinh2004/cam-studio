@@ -34,7 +34,9 @@ public enum SceneMotion {
     }
 
     /// Interpolated value of one animation track at shot-relative time. Clamps outside its key range.
-    public static func value(for track: SceneAnimationTrack, at time: Double) -> SceneAnimationValue? {
+    /// Colour values may use hex or palette refs resolved against `palette`.
+    public static func value(for track: SceneAnimationTrack, at time: Double,
+                             palette: [String] = []) -> SceneAnimationValue? {
         guard let first = track.keys.first, let last = track.keys.last else { return nil }
         if time <= first.t { return first.value }
         if time >= last.t { return last.value }
@@ -46,16 +48,17 @@ public enum SceneMotion {
             if time == b.t { return b.value }
             guard b.t > a.t else { return b.value }
             let progress = (time - a.t) / (b.t - a.t)
-            return interpolate(a.value, b.value, progress: ease(track.ease, progress))
+            return interpolate(a.value, b.value, progress: ease(track.ease, progress), palette: palette)
         }
         return last.value
     }
 
     /// Current value of every animated property on a node at shot-relative time.
-    public static func values(for node: SceneNode, at time: Double) -> [String: SceneAnimationValue] {
+    public static func values(for node: SceneNode, at time: Double,
+                              palette: [String] = []) -> [String: SceneAnimationValue] {
         var result: [String: SceneAnimationValue] = [:]
         for track in node.anim {
-            if let current = value(for: track, at: time) {
+            if let current = value(for: track, at: time, palette: palette) {
                 result[track.prop] = current
             }
         }
@@ -102,20 +105,16 @@ public enum SceneMotion {
     }
 
     private static func interpolate(_ start: SceneAnimationValue, _ end: SceneAnimationValue,
-                                    progress: Double) -> SceneAnimationValue {
+                                    progress: Double, palette: [String]) -> SceneAnimationValue {
         switch (start, end) {
         case let (.number(a), .number(b)):
             return .number(a + (b - a) * progress)
         case let (.color(a), .color(b)):
-            if let from = rgba(a), let to = rgba(b) {
+            if let from = rgba(a, palette: palette), let to = rgba(b, palette: palette) {
                 let channels = zip(from, to).map { $0 + ($1 - $0) * progress }
                 let rounded = channels.map { Int($0.rounded()) }
-                let hasAlpha = rgba(a)?.count == 4 && rgba(b)?.count == 4
-                if hasAlpha {
-                    return .color(String(format: "#%02X%02X%02X%02X",
-                                         rounded[0], rounded[1], rounded[2], rounded[3]))
-                }
-                return .color(String(format: "#%02X%02X%02X", rounded[0], rounded[1], rounded[2]))
+                return .color(String(format: "#%02X%02X%02X%02X",
+                                     rounded[0], rounded[1], rounded[2], rounded[3]))
             }
             return progress < 0.5 ? start : end
         default:
@@ -123,19 +122,27 @@ public enum SceneMotion {
         }
     }
 
-    /// Parses `#RRGGBB` or `#RRGGBBAA` into 0...255 channels; nil for palette refs or invalid text.
-    private static func rgba(_ text: String) -> [Double]? {
-        guard text.hasPrefix("#") else { return nil }
-        let hex = Array(text.dropFirst())
+    /// Resolves palette refs and parses `#RRGGBB`/`#RRGGBBAA` into RGBA 0...255 channels.
+    private static func rgba(_ text: String, palette: [String]) -> [Double]? {
+        let hexText: String
+        if text.hasPrefix("p") {
+            guard let index = Int(text.dropFirst()), palette.indices.contains(index) else { return nil }
+            hexText = palette[index]
+        } else {
+            hexText = text
+        }
+        guard hexText.hasPrefix("#") else { return nil }
+        let hex = Array(hexText.dropFirst())
         guard hex.count == 6 || hex.count == 8 else { return nil }
         var values: [Double] = []
-        values.reserveCapacity(hex.count / 2)
+        values.reserveCapacity(4)
         var index = 0
         while index < hex.count {
             guard let value = UInt8(String(hex[index...index + 1]), radix: 16) else { return nil }
             values.append(Double(value))
             index += 2
         }
+        if values.count == 3 { values.append(255) }
         return values
     }
 }
