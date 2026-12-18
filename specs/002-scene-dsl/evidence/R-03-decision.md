@@ -33,6 +33,10 @@ with that note when its turn comes (the dispatch called it T044; in `tasks.md` t
 - The caller waits with its own timeout and abandons the worker; the worker's residual CPU is at most one node.
 - Run a periodic main-thread latency probe in the deadline test (T038). A test cannot build a legal slow node any more, so use an injected slow draw closure plus gate-rejection tests for the legal worst scenes (A, D, F, H, L).
 
+## Resolved (coordinator, 2026-12-18)
+
+The per-shot hard draw limit is now **90 s**; SC-004's 60 s export time stays the typical-case target, not a cap. Recorded in `spec.md` (FR-005, SC-004, clarification), `plan.md` and `contracts/render-and-integration.md` (and `contracts/scene-schema.md`). The text below is the original analysis.
+
 ## Open issue for owners (not fixed here)
 
 The spec allows **30 s per shot** for drawing, but a 5 s shot is 150 frames and the measured per-frame base is 80-130 ms, so 150 frames

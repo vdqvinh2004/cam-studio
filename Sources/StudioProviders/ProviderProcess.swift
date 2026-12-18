@@ -58,7 +58,8 @@ struct ProviderProcess: Sendable {
         let deadline = ContinuousClock.now.advanced(by: min(timeout ?? operation.route.capability.timeout,
                                                              operation.route.capability.timeout))
         let admission = try Admission(storage: storage)
-        defer { close(admission.fd) }
+        // close() alone keeps the flock while another thread's concurrent posix_spawn briefly shares the fd table.
+        defer { flock(admission.fd, LOCK_UN); close(admission.fd) }
 
         let scratch = storage.resolvingSymlinksInPath().appending(path: "Attempt-\(UUID().uuidString)", directoryHint: .isDirectory)
         guard mkdir(scratch.path, 0o700) == 0 else { throw .providerUnavailable }
@@ -123,7 +124,7 @@ private struct Admission {
         fd = openat(directory, "state", O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | (created ? O_CREAT | O_EXCL : 0), 0o600)
         guard fd >= 0 else { throw .ownershipUncertain }
         var keep = false
-        defer { if !keep { close(fd) } }
+        defer { if !keep { flock(fd, LOCK_UN); close(fd) } }
         guard fstat(fd, &info) == 0, info.st_uid == getuid(), info.st_mode & S_IFMT == S_IFREG,
               info.st_mode & 0o777 == 0o600, info.st_nlink == 1 else { throw .ownershipUncertain }
         if flock(fd, LOCK_EX | LOCK_NB) != 0 { throw errno == EWOULDBLOCK ? .busy : .ownershipUncertain }
