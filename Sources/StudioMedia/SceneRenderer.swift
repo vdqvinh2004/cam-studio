@@ -6,13 +6,13 @@ import StudioCore
 /// T025/T026 raster stage: static SceneV1 shapes, edition text slots and admitted-photo images in
 /// array order, sRGB, y down. The surface is in raster pixels (`Raster.point`, `rect`, `color`
 /// resolve normalized geometry and palette refs; `SceneText` resolves slots and fits text).
-/// Extend the node switch for T027 pixelGrid/particles (seed from the node), and T060 character
-/// (`CharacterRig.Geometry.draw` in y-down bounds using approved canon). Isolate each node's
-/// graphics state. Apply `SceneMotion` before drawing that node, and T027 effects in order after
-/// nearest upscale, with a checkpoint between effects. T041 wraps this stage with `SceneCost`
-/// admission and the worker watchdog; the callback receives each node ID before drawing and may
-/// throw to discard the frame. This stage is not the shot/export entry point. Work not yet
-/// implemented is refused, not omitted.
+/// Extend the node switch for T027 pixelGrid/particles (seed from the node). T060 draws the
+/// `character` node through `CharacterRig.Geometry.draw` in y-down bounds using approved canon.
+/// Isolate each node's graphics state. Apply `SceneMotion` before drawing that node, and T027
+/// effects in order after nearest upscale, with a checkpoint between effects. T041 wraps this stage
+/// with `SceneCost` admission and the worker watchdog; the callback receives each node ID before
+/// drawing and may throw to discard the frame. This stage is not the shot/export entry point.
+/// Work not yet implemented is refused, not omitted.
 enum SceneRenderer {
     static let width = 1080
     static let height = 1920
@@ -32,6 +32,7 @@ enum SceneRenderer {
     static func render(_ scene: SceneV1, input: SceneText.Input? = nil,
                        language: EditionLanguage = .en,
                        assets: [MediaAdmission.Admitted] = [],
+                       characters: [String: CharacterDefinition] = [:],
                        beforeNode: (String) throws -> Void = { _ in }) throws -> CGImage {
         try Task.checkCancellation()
         guard scene.nodes.count <= SceneLimits.maxNodes else {
@@ -40,11 +41,9 @@ enum SceneRenderer {
         guard scene.camera.isEmpty else { throw Issue.motionUnavailable }
         for node in scene.nodes {
             switch node.kind {
-            case .rect, .gradient, .ellipse, .poly, .path, .pixelGrid, .particles, .image: break
+            case .rect, .gradient, .ellipse, .poly, .path, .pixelGrid, .particles, .image, .character: break
             case .text:
                 guard input != nil else { throw Issue.unsupportedNode(.text) }
-            case .character:
-                throw Issue.unsupportedNode(node.kind)
             }
             guard node.anim.isEmpty else { throw Issue.motionUnavailable }
         }
@@ -57,6 +56,7 @@ enum SceneRenderer {
         let validation = SceneValidationContext(
             lines: input.map { Array($0.lines.keys) } ?? [],
             facts: input.map { Array($0.facts.keys) } ?? [],
+            characters: characters.mapValues { .init(poses: $0.poses, expressions: $0.expressions) },
             assets: assetInfo,
             productName: input?.productName[language],
             lineTexts: input?.lines,
@@ -79,7 +79,8 @@ enum SceneRenderer {
 
         let photos = Dictionary(assets.map { ($0.asset.digest, $0) }, uniquingKeysWith: { _, latest in latest })
         let raster = Raster(context: context, space: space, width: CGFloat(w), height: CGFloat(h),
-                            palette: scene.palette, input: input, language: language, assets: photos)
+                            palette: scene.palette, input: input, language: language, assets: photos,
+                            characters: characters)
         try paintLock.withLock {
             try Task.checkCancellation()
             try raster.gradient(in: raster.bounds, top: scene.background.top, bottom: scene.background.bottom)
@@ -129,6 +130,7 @@ enum SceneRenderer {
         let input: SceneText.Input?
         let language: EditionLanguage
         let assets: [String: MediaAdmission.Admitted]
+        let characters: [String: CharacterDefinition]
         var bounds: CGRect { CGRect(x: 0, y: 0, width: width, height: height) }
 
         func draw(_ node: SceneNode, at field: String) throws {
@@ -196,7 +198,8 @@ enum SceneRenderer {
                 }
                 return
             case .character:
-                throw Issue.unsupportedNode(node.kind)
+                try drawCharacter(node, at: field)
+                return
             }
 
             let fill = try node.fill.map { try color($0, at: "\(field).fill") }
@@ -213,6 +216,23 @@ enum SceneRenderer {
                 context.setLineJoin(.round)
             }
             context.drawPath(using: fill == nil ? .stroke : (stroke == nil ? .fill : .fillStroke))
+        }
+
+        /// Top-left placement in canvas fractions; `size` is the rig box width as a fraction of canvas
+        /// width, with the 240 x 320 rig aspect preserved (height = 4/3 width).
+        private func drawCharacter(_ node: SceneNode, at field: String) throws {
+            guard let ref = node.ref, let definition = characters[ref] else {
+                throw SceneDecodeError(reason: .badReference, path: "\(field).ref")
+            }
+            guard let pose = node.pose, let expression = node.expression,
+                  let x = node.x, let y = node.y, let size = node.size, size.isFinite, size > 0 else {
+                throw missingGeometry(field)
+            }
+            let geometry = try CharacterRig(definition: definition).geometry(pose: pose, expression: expression)
+            let boxWidth = CGFloat(size) * width
+            let box = CGRect(x: CGFloat(x) * width, y: CGFloat(y) * height,
+                             width: boxWidth, height: boxWidth * 320 / 240)
+            geometry.draw(in: context, bounds: box)
         }
 
         func point(_ p: ScenePoint) -> CGPoint { CGPoint(x: p.x * width, y: p.y * height) }

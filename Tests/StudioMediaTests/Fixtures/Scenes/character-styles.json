@@ -1,0 +1,71 @@
+{
+  "definition": {
+    "name": "mira",
+    "base": "host-v1",
+    "proportions": {
+      "headScale": 1.0,
+      "legLength": 1.0,
+      "shoulderWidth": 1.0
+    },
+    "palette": {
+      "accent": "#EAA73F",
+      "hair": "#713E2F",
+      "skin": "#F3BD92",
+      "top": "#55437D",
+      "trousers": "#556348"
+    },
+    "outfit": {
+      "bottom": "trousers",
+      "top": "apron"
+    },
+    "poses": [
+      "carry",
+      "idle",
+      "point",
+      "sit",
+      "think",
+      "walk"
+    ],
+    "expressions": [
+      "focused",
+      "happy",
+      "neutral",
+      "sad",
+      "surprised"
+    ]
+  },
+  "placements": {
+    "pixel": {
+      "ref": "mira",
+      "pose": "point",
+      "expression": "happy",
+      "x": 0.26,
+      "y": 0.16,
+      "size": 0.48
+    },
+    "flat": {
+      "ref": "mira",
+      "pose": "point",
+      "expression": "happy",
+      "x": 0.26,
+      "y": 0.16,
+      "size": 0.48
+    },
+    "motion": {
+      "ref": "mira",
+      "pose": "point",
+      "expression": "happy",
+      "x": 0.26,
+      "y": 0.16,
+      "size": 0.48
+    },
+    "review": {
+      "ref": "mira",
+      "pose": "point",
+      "expression": "happy",
+      "x": 0.26,
+      "y": 0.16,
+      "size": 0.48
+    }
+  }
+}
