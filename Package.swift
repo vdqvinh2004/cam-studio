@@ -21,7 +21,7 @@ let package = Package(
         .testTarget(name: "StudioCoreTests", dependencies: ["StudioCore"], exclude: ["Fixtures"]),
         .testTarget(name: "StudioProvidersTests", dependencies: ["StudioProviders"], exclude: ["Evidence"]),
         .testTarget(name: "StudioLoudnessTests", dependencies: ["StudioLoudness"]),
-        .testTarget(name: "StudioMediaTests", dependencies: ["StudioMedia"], exclude: ["Evidence"]),
+        .testTarget(name: "StudioMediaTests", dependencies: ["StudioMedia"], exclude: ["Evidence", "Fixtures"]),
         .testTarget(name: "CamStudioTests", dependencies: ["CamStudio"], exclude: ["Evidence"]),
     ],
     swiftLanguageModes: [.v6]

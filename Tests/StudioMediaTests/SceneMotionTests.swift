@@ -4,10 +4,8 @@ import Testing
 @testable import StudioMedia
 
 // T022 (002-scene-dsl): motion tests for FR-008 (`Scene.camera`, `Node.anim`, `Node.depth`).
-// Easing, node tracks, camera and depth parallax at sampled shot-relative times are implemented in
-// T028 (`Sources/StudioMedia/SceneMotion.swift`). Until then the behaviour tests are compiled out
-// with `SCENE_MOTION` and carry the disabled trait; T028 removes the flag and the disabled traits.
-// The fixture sanity tests below run now.
+// T028 implements easing, node tracks, camera and depth parallax at sampled shot-relative times in
+// `Sources/StudioMedia/SceneMotion.swift`; the fixture sanity and behaviour tests both run.
 
 @Suite("Scene motion fixture sanity (T022)")
 struct SceneMotionFixtureTests {
@@ -39,8 +37,7 @@ struct SceneMotionFixtureTests {
     }
 }
 
-#if SCENE_MOTION
-// Enabled with T028: `SceneMotion` exists. Expected seam:
+// Seam implemented in T028 (`Sources/StudioMedia/SceneMotion.swift`):
 // - `SceneMotion.ease(_ ease: SceneEase, _ progress: Double) -> Double`
 // - `SceneMotion.value(for track: SceneAnimationTrack, at time: Double) -> SceneAnimationValue?`
 // - `SceneMotion.values(for node: SceneNode, at time: Double) -> [String: SceneAnimationValue]`
@@ -55,8 +52,7 @@ private func close(_ a: Double, _ b: Double, tolerance: Double = 1e-9) -> Bool {
 
 @Suite("Scene motion behaviour (T022)")
 struct SceneMotionBehaviourTests {
-    @Test("easing interpolates 0 to 1, stays monotone and keeps the expected curve shape",
-          .disabled("T028 pending: SceneMotion not implemented"))
+    @Test("easing interpolates 0 to 1, stays monotone and keeps the expected curve shape")
     func easingCurves() {
         let samples = stride(from: 0.0, through: 1.0, by: 0.05).map { $0 }
         for ease in SceneEase.allCases {
@@ -86,8 +82,7 @@ struct SceneMotionBehaviourTests {
         }
     }
 
-    @Test("node tracks interpolate keys, ease each segment, clamp at the ends and handle colour",
-          .disabled("T028 pending: SceneMotion not implemented"))
+    @Test("node tracks interpolate keys, ease each segment, clamp at the ends and handle colour")
     func nodeTracksAtSampledTimes() throws {
         let opacity = SceneAnimationTrack(
             prop: "opacity",
@@ -148,8 +143,7 @@ struct SceneMotionBehaviourTests {
         #expect(values["size"] == .number(0.4))
     }
 
-    @Test("camera interpolates keyframes at sampled shot-relative times and clamps at the ends",
-          .disabled("T028 pending: SceneMotion not implemented"))
+    @Test("camera interpolates keyframes at sampled shot-relative times and clamps at the ends")
     func cameraAtSampledTimes() throws {
         let node = SceneNode(id: "bg", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "#000000")
         let scene = SceneV1(style: .motion, nodes: [node], camera: [
@@ -200,8 +194,7 @@ struct SceneMotionBehaviourTests {
         #expect(close(quarter.y, -0.2 * progress))
     }
 
-    @Test("depth scales camera shift per node for parallax while zoom stays shared",
-          .disabled("T028 pending: SceneMotion not implemented"))
+    @Test("depth scales camera shift per node for parallax while zoom stays shared")
     func depthParallax() throws {
         let node = SceneNode(id: "bg", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "#000000")
         let scene = SceneV1(style: .motion, nodes: [node], camera: [
@@ -233,8 +226,7 @@ struct SceneMotionBehaviourTests {
         }
     }
 
-    @Test("reference motion scene samples camera and node opacity track at expected times",
-          .disabled("T028 pending: SceneMotion not implemented"))
+    @Test("reference motion scene samples camera and node opacity track at expected times")
     func referenceMotionSceneAtSampledTimes() throws {
         let scene = try SceneReferenceFixtures.scene("motion")
         #expect(scene.camera.count == 2)
@@ -270,4 +262,3 @@ private func editableHexChannels(_ text: String) -> [Int]? {
     guard hex.count == 6 || hex.count == 8, let value = Int(hex.prefix(6), radix: 16) else { return nil }
     return [(value >> 16) & 255, (value >> 8) & 255, value & 255]
 }
-#endif
