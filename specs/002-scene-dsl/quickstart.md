@@ -27,7 +27,7 @@ fake children, including the repair and trial paths. A filter that selects zero 
 | Motion | `swift test --filter SceneMotion` | Keyframes, easing and parallax match expected positions |
 | Characters | `swift test --filter 'CharacterCanonFlowTests\|CharacterRigBehaviourTests\|SceneCharacterRendererTests'` | Repeat the approved rig over poses and expressions; episode two preserves approved traits and rejects unapproved changes |
 | Scoped edit | `swift test --filter 'SceneScopedEditTests\|SceneSelectiveRenderTests\|SceneFailureStateTests\|Review4FollowUpTests'` | Only the target shot changes; stale, failed and cancelled work cannot publish |
-| Compatibility | `swift test --filter ScenePackageCompatTests` | Pre-002 data opens/exports; the old reader refuses scene data without writing; scene packages round-trip after moving |
+| Compatibility | `swift test --filter ScenePackageCompatTests` | Pre-002 data opens/exports; scene packages round-trip after moving. Old reader refusal needs the archived reader in [R-08](evidence/R-08-compat.md); its test is skipped on current source |
 | Provider fake | `swift test --filter 'SceneAuthoringTests\|SceneBudgetTests\|SceneReplyTests\|SceneTrialTests'` | One draft plus at most two follow-ups; cancellation, route loss and uncertainty block further calls; wrapper decline launches no child |
 
 ## 2. Measurements on the target Mac
