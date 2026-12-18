@@ -10,7 +10,8 @@ import UniformTypeIdentifiers
 // MARK: caps
 enum Caps {
     static let nodes = 400, vertices = 8000, cells = 20000, text = 140, particles = 2000
-    static let effects = 6, palette = 32, gridSide = 128, budgetSeconds = 5.0
+    static let effects = 6, palette = 32, gridSide = 128
+    static let budgetSeconds = Double(ProcessInfo.processInfo.environment["SCENE_BUDGET"] ?? "") ?? 5.0
     static let lowresMin = 54, lowresMax = 540
 }
 struct Reject: Error, CustomStringConvertible { let description: String; init(_ s: String) { description = s } }
@@ -90,7 +91,7 @@ func validate(_ data: Data) throws -> Scene {
             case "rect", "gradient": for k in ["x","y","w","h"] { _ = try num(n, k) }; verts += 4
             case "ellipse": for k in ["cx","cy","rx","ry"] { _ = try num(n, k) }; verts += 16
             case "poly":
-                guard let pts = n["pts"] as? [[Double]], pts.count >= 3, pts.allSatisfy({ $0.count == 2 && $0.allSatisfy { $0.isFinite && $0 > -2 && $0 < 3 } }) else { throw Reject("bad pts") }
+                guard let pts = n["pts"] as? [[Double]], pts.count >= 3, pts.count <= 256, pts.allSatisfy({ $0.count == 2 && $0.allSatisfy { $0.isFinite && $0 > -2 && $0 < 3 } }) else { throw Reject("bad pts") }
                 verts += pts.count
             case "path":
                 guard let d = n["d"] as? [[Any]], d.count <= 256 else { throw Reject("bad d or path > 256 commands") }
@@ -130,6 +131,10 @@ func validate(_ data: Data) throws -> Scene {
 // MARK: render
 struct LCG { var s: UInt64; mutating func next() -> Double { s = s &* 6364136223846793005 &+ 1442695040888963407; return Double(s >> 11) / Double(1 << 53) } }
 
+let trace = ProcessInfo.processInfo.environment["SCENE_TRACE"] != nil
+var traceMax: [String: Double] = [:]
+func note(_ k: String, _ t0: Date) { guard trace else { return }; let ms = Date().timeIntervalSince(t0) * 1000; traceMax[k] = max(traceMax[k] ?? 0, ms) }
+
 func render(_ sc: Scene, start: Date) throws -> CGImage {
     let FW = 1080, FH = 1920
     let (W, H) = sc.lowres ?? (FW, FH)
@@ -157,6 +162,7 @@ func render(_ sc: Scene, start: Date) throws -> CGImage {
     }
     grad(CGRect(x: 0, y: 0, width: w, height: h), sc.bgTop, sc.bgBottom)
     for n in sc.nodes {
+        let ns = Date(); defer { note("node:" + (n["kind"] as! String), ns) }
         if Date().timeIntervalSince(start) > Caps.budgetSeconds { throw Reject("render time budget \(Caps.budgetSeconds)s exceeded") }
         let g = { (k: String, d: Double) -> Double in (n[k] as? NSNumber)?.doubleValue ?? d }
         switch n["kind"] as! String {
@@ -222,6 +228,7 @@ func render(_ sc: Scene, start: Date) throws -> CGImage {
     // effects
     let ci = CIContext()
     for e in sc.effects {
+        let es = Date(); defer { note("effect:" + (e["kind"] as! String), es) }
         let amt = (e["amount"] as? NSNumber)?.doubleValue ?? 0.3
         switch e["kind"] as! String {
         case "scanlines", "grain":
@@ -257,5 +264,6 @@ do {
     let img = try render(sc, start: t0)
     guard let dst = CGImageDestinationCreateWithURL(URL(fileURLWithPath: args[2]) as CFURL, UTType.png.identifier as CFString, 1, nil) else { throw Reject("png dest") }
     CGImageDestinationAddImage(dst, img, nil); guard CGImageDestinationFinalize(dst) else { throw Reject("png write") }
+    if trace { print("TRACE " + traceMax.sorted { $0.key < $1.key }.map { String(format: "%@=%.0fms", $0.key, $0.value) }.joined(separator: " ")) }
     print(String(format: "OK nodes=%d validate=%.0fms total=%.0fms", sc.nodes.count, tv*1000, Date().timeIntervalSince(t0)*1000))
 } catch { print("REJECT: \(error)"); exit(1) }

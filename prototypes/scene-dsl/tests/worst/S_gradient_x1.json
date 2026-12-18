@@ -1,0 +1,1 @@
+{"version": 1, "palette": ["#ff2040", "#20ff80", "#4060ff"], "background": {"top": "#000000", "bottom": "#202020"}, "nodes": [{"kind": "gradient", "top": "#ff2040", "bottom": "#4060ff", "x": 0, "y": 0, "w": 1, "h": 1}], "effects": []}

@@ -1,0 +1,1 @@
+{"version": 1, "palette": ["#ff2040", "#20ff80", "#4060ff"], "background": {"top": "#000000", "bottom": "#202020"}, "nodes": [{"kind": "rect", "fill": "#ff204080", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}], "effects": [{"kind": "bloom", "amount": 1}]}

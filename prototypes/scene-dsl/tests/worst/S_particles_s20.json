@@ -1,0 +1,1 @@
+{"version": 1, "palette": ["#ff2040", "#20ff80", "#4060ff"], "background": {"top": "#000000", "bottom": "#202020"}, "nodes": [{"kind": "particles", "seed": 1, "count": 2000, "x": 0, "y": 0, "w": 1, "h": 1, "size": 0.2, "color": "#20ff8040"}], "effects": []}
