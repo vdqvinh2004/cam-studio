@@ -28,18 +28,10 @@ struct ProjectPackage: Sendable {
                   let canon = canonByID[episode.canonRevisionID] else { throw ProjectPackageIO.Issue.invalidLayout }
             let approved = try canon.approved(assets: graph.assets)
             try episode.validateDraft(expectedBrief: episode.brief, approvedFacts: approved.productFacts, assets: graph.assets,
-                                      characters: approved.characters, requirePairedScriptLines: episode.hasSceneShot)
-            for shot in episode.shots {
-                if shot.visual.template == .scene, case let .scene(scene)? = shot.visual.layers.first {
-                    let context = episode.sceneValidationContext(approvedFacts: approved.productFacts, assets: graph.assets,
-                                                                 characters: approved.characters)
-                    let report = SceneValidator.validate(scene, context: context, mode: .draft)
-                    guard let stored = shot.sceneValidation, stored == report, report.isPass else {
-                        throw ProjectPackageIO.Issue.invalidLayout
-                    }
-                } else if shot.sceneValidation != nil {
-                    throw ProjectPackageIO.Issue.invalidLayout
-                }
+                                      characters: approved.characters, requirePairedScriptLines: episode.hasSceneShot,
+                                      validateScenes: false)
+            for shot in episode.shots where shot.visual.template != .scene && shot.sceneValidation != nil {
+                throw ProjectPackageIO.Issue.invalidLayout
             }
         }
     }
@@ -52,6 +44,77 @@ struct ProjectPackage: Sendable {
                               episodeIDs: revision.snapshot.episodes.map(\.episodeID))
         return Self(graph: PackageGraph(project: project, revisions: graph.revisions, episodes: graph.episodes,
                                        canonRevisionIDs: graph.canonRevisionIDs, assets: graph.assets), media: media, episodes: episodes, canon: canon)
+    }
+}
+
+/// A persisted scene shot whose validation cannot be trusted as-is until regenerated or repaired.
+enum SceneShotIssue: Equatable, Sendable {
+    case invalid(ValidationReport)
+    case storedValidationMismatch
+}
+
+extension ProjectPackage {
+    /// Scene shots with a missing and failing validation or a stored report inconsistent with the scene.
+    /// Missing passing reports are restored by `restoreMissingSceneValidation` on read.
+    var sceneShotIssues: [UUID: SceneShotIssue] {
+        var issues: [UUID: SceneShotIssue] = [:]
+        for episode in episodes.values {
+            issues.merge(sceneShotIssues(for: episode)) { _, new in new }
+        }
+        return issues
+    }
+
+    func sceneShotIssues(for episode: Episode) -> [UUID: SceneShotIssue] {
+        guard let canon = canon.first(where: { $0.id == episode.canonRevisionID }),
+              let approved = try? canon.approved(assets: graph.assets) else { return [:] }
+        let context = episode.sceneValidationContext(approvedFacts: approved.productFacts, assets: graph.assets,
+                                                      characters: approved.characters)
+        var issues: [UUID: SceneShotIssue] = [:]
+        for shot in episode.shots {
+            guard let scene = shot.sceneLayer else { continue }
+            let computed = SceneValidator.validate(scene, context: context, mode: .draft)
+            if let stored = shot.sceneValidation {
+                if stored != computed { issues[shot.id] = .storedValidationMismatch }
+                else if !computed.isPass { issues[shot.id] = .invalid(computed) }
+            } else if !computed.isPass {
+                issues[shot.id] = .invalid(computed)
+            }
+        }
+        return issues
+    }
+
+    /// Legacy packages predate persisted scene validation: recompute a passing report so the next save stores it.
+    mutating func restoreMissingSceneValidation() {
+        var updated = episodes
+        for (reference, episode) in episodes {
+            guard let canon = canon.first(where: { $0.id == episode.canonRevisionID }),
+                  let approved = try? canon.approved(assets: graph.assets) else { continue }
+            let context = episode.sceneValidationContext(approvedFacts: approved.productFacts, assets: graph.assets,
+                                                          characters: approved.characters)
+            var shots = episode.shots
+            var changed = false
+            for index in shots.indices where shots[index].sceneValidation == nil {
+                guard let scene = shots[index].sceneLayer else { continue }
+                let report = SceneValidator.validate(scene, context: context, mode: .draft)
+                guard report.isPass else { continue }
+                let shot = shots[index]
+                shots[index] = Shot(id: shot.id, range: shot.range, visual: shot.visual,
+                                    renderAssetDigest: shot.renderAssetDigest, sceneValidation: report)
+                changed = true
+            }
+            if changed {
+                updated[reference] = Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID,
+                                             shots: shots, editions: episode.editions)
+            }
+        }
+        episodes = updated
+    }
+}
+
+private extension Shot {
+    var sceneLayer: SceneV1? {
+        guard visual.template == .scene, case let .scene(scene)? = visual.layers.first else { return nil }
+        return scene
     }
 }
 
@@ -181,13 +244,15 @@ enum ProjectPackageIO {
             let graph = PackageGraph(project: project, revisions: revisions.sorted { $0.id < $1.id },
                                      episodes: episodes.map { $0.value.record(revisionID: $0.key.revisionID) },
                                      canonRevisionIDs: canon.map(\.id), assets: assets)
-            try ProjectPackage(graph: graph, media: [:], episodes: episodes, canon: canon).validate()
+            var package = ProjectPackage(graph: graph, media: [:], episodes: episodes, canon: canon)
+            try package.validate()
+            package.restoreMissingSceneValidation()
             guard includingMedia else {
                 var expected = consumed
                 // The snapshot can restore missing or damaged media, but not unrecognized package entries.
                 for asset in assets { expected.insert(try asset.relativePath()) }
                 guard files.keys.allSatisfy(expected.contains) else { throw Issue.invalidLayout }
-                return ProjectPackage(graph: graph, media: [:], episodes: episodes, canon: canon)
+                return package
             }
             var media: [String: Data] = [:]
             for asset in assets {
@@ -198,7 +263,7 @@ enum ProjectPackageIO {
                 consumed.insert(path)
             }
             guard consumed.count == files.count else { throw Issue.invalidLayout }
-            return ProjectPackage(graph: graph, media: media, episodes: episodes, canon: canon)
+            return ProjectPackage(graph: graph, media: media, episodes: package.episodes, canon: canon)
         }
     }
 

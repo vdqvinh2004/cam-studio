@@ -228,6 +228,11 @@ struct ReviewView: View {
             }
             if let cut, !cut.shots.isEmpty {
                 LabeledContent(studioText("Shots"), value: cut.shots.count.formatted())
+                ForEach(Array(cut.shots.enumerated()), id: \.element.id) { index, shot in
+                    if let issue = document.sceneShotIssues[shot.id] {
+                        invalidSceneShotRow(issue, index: index, language: workspace.language)
+                    }
+                }
                 if let edition = cut.edition(workspace.language) {
                     ForEach(edition.captions, id: \.lineID) { cue in Text(verbatim: cue.text) }
                 }
@@ -239,6 +244,28 @@ struct ReviewView: View {
                 Text(studioText("Export needs an accepted cut with cleared narration, mix and captions in the selected language."))
             }
         }
+    }
+
+    private func invalidSceneShotRow(_ issue: SceneShotIssue, index: Int, language: EditionLanguage) -> some View {
+        let title = String(format: studioText("Scene %d"), index + 1)
+        let reason = issue.reasonText(language)
+        let recovery = issue.recoveryText(language)
+        return Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title + " — " + reason)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Text(recovery)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(title + " " + reason + " " + recovery)
+        .accessibilityIdentifier("camstudio.sceneShot.invalid.\(index)")
     }
 
 }

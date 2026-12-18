@@ -16,13 +16,19 @@ private enum Review4Fixture {
     }
 
     static func package(brief: ProductBrief, canonFacts: [CanonFact] = [],
-                        editions: [CutEdition]) throws -> (package: ProjectPackage, episode: Episode) {
+                        editions: [CutEdition], scene: SceneV1? = nil,
+                        sceneValidation: ValidationReport? = nil) throws -> (package: ProjectPackage, episode: Episode) {
         let canonID = UUID()
         let episodeID = UUID()
         let ranges = [FrameRange(start: 0, end: 2), FrameRange(start: 2, end: 450), FrameRange(start: 450, end: 900)]
-        let shots = ranges.map { range in
+        var shots = ranges.map { range in
             Shot(id: UUID(), range: range,
                  visual: .init(template: .productCard, palette: .neutral, layers: [.accent, .productName]))
+        }
+        if let scene {
+            shots[0] = Shot(id: shots[0].id, range: shots[0].range,
+                            visual: .init(template: .scene, palette: .neutral, layers: [.scene(scene)], keyframes: []),
+                            sceneValidation: sceneValidation)
         }
         let episode = Episode(id: episodeID, brief: brief, canonRevisionID: canonID, shots: shots, editions: editions)
         let rootID = UUID()
@@ -44,6 +50,21 @@ private enum Review4Fixture {
                            .init(id: "claim", kind: .text, x: 0.5, y: 0.5, slot: slot, size: 0.03,
                                  color: "p1", align: .center, weight: .regular),
                        ])
+    }
+
+    static func scenePackage(scene: SceneV1, sceneValidation: ValidationReport?,
+                             factID: UUID) throws -> (package: ProjectPackage, episode: Episode) {
+        let factLineID = UUID()
+        let productLineID = UUID()
+        let fact = ProductFact(id: factID, text: .init(en: "Warm light.", vi: "Ánh đèn ấm."))
+        let brief = ProductBrief(text: "Review the Cam Flask.", productName: "Cam Flask", facts: [fact])
+        let editions = [EditionLanguage.en, .vi].map { language in
+            CutEdition(language: language, script: [
+                .init(id: productLineID, text: brief.productName),
+                .init(id: factLineID, text: fact.text[language], factID: factID),
+            ])
+        }
+        return try package(brief: brief, editions: editions, scene: scene, sceneValidation: sceneValidation)
     }
 
     @MainActor
@@ -350,30 +371,108 @@ private final class HeldCommitCoordinator: NSFileCoordinator, @unchecked Sendabl
             #expect(reopenedShot.visual == acceptedShot.visual)
 
             let episodeURL = url.appending(path: "episodes/\(reopenedRef.episodeID.uuidString.lowercased())/\(reopenedRef.revisionID.uuidString.lowercased()).json")
-            let originalJSON = try Data(contentsOf: episodeURL)
-            let originalObject = try #require(JSONSerialization.jsonObject(with: originalJSON) as? [String: Any])
+            let originalObject = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: episodeURL)) as? [String: Any])
             let originalShots = try #require(originalObject["shots"] as? [[String: Any]])
             #expect(originalShots.first?["sceneValidation"] != nil)
-
-            var missingValidation = originalObject
-            missingValidation["shots"] = originalShots.map { shot -> [String: Any] in
-                var copy = shot
-                copy.removeValue(forKey: "sceneValidation")
-                return copy
-            }
-            try JSONSerialization.data(withJSONObject: missingValidation, options: [.sortedKeys]).write(to: episodeURL, options: .atomic)
-            #expect(throws: ProjectPackageIO.Issue.invalidLayout) { _ = try ProjectPackageIO.read(from: url) }
-
-            var incompatibleValidation = originalObject
-            incompatibleValidation["shots"] = originalShots.map { shot -> [String: Any] in
-                var copy = shot
-                if copy["sceneValidation"] != nil {
-                    copy["sceneValidation"] = ["issues": [["path": "nodes", "reason": "unknownKey"]]]
-                }
-                return copy
-            }
-            try JSONSerialization.data(withJSONObject: incompatibleValidation, options: [.sortedKeys]).write(to: episodeURL, options: .atomic)
-            #expect(throws: ProjectPackageIO.Issue.invalidLayout) { _ = try ProjectPackageIO.read(from: url) }
         }
+    }
+
+    /// Missing stored validation on a scene shot that passes is recomputed on open and stored on the next save.
+    @Test func missingSceneValidationPassingShotIsStoredOnNextSave() throws {
+        let factID = UUID()
+        let (package, _) = try Review4Fixture.scenePackage(scene: Review4Fixture.scene(factID: factID),
+                                                           sceneValidation: nil, factID: factID)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "LegacyPass.camstudio", directoryHint: .isDirectory)
+        _ = try ProjectPackageIO.save(package, to: url, expecting: nil)
+        let ref = try #require(package.graph.revisions.first { $0.id == package.graph.project.headRevisionID }?.snapshot.episodes.first)
+        let episodeURL = url.appending(path: "episodes/\(ref.episodeID.uuidString.lowercased())/\(ref.revisionID.uuidString.lowercased()).json")
+        func shotsJSON() throws -> [[String: Any]] {
+            let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: episodeURL)) as? [String: Any])
+            return try #require(object["shots"] as? [[String: Any]])
+        }
+        #expect(try shotsJSON().first?["sceneValidation"] == nil)
+        let diskBeforeRead = try Data(contentsOf: episodeURL)
+        let reopened = try ProjectPackageIO.read(from: url)
+        #expect(try Data(contentsOf: episodeURL) == diskBeforeRead)
+        let reopenedShot = try #require(reopened.episodes.first { $0.key.revisionID == ref.revisionID }?.value.shots.first)
+        #expect(reopenedShot.sceneValidation == ValidationReport())
+        let document = StudioDocument(package: reopened)
+        #expect(document.sceneShotIssues.isEmpty)
+        _ = try ProjectPackageIO.save(reopened, to: url, expecting: reopened.graph.project.saveToken)
+        #expect(try shotsJSON().first?["sceneValidation"] != nil)
+        let saved = try ProjectPackageIO.read(from: url)
+        let savedShot = try #require(saved.episodes.first { $0.key.revisionID == ref.revisionID }?.value.shots.first)
+        #expect(savedShot.sceneValidation == ValidationReport())
+    }
+
+    /// Missing stored validation on a failing scene still opens, marking only that shot invalid.
+    @Test func missingSceneValidationFailingShotOpensWithOnlyThatShotInvalid() throws {
+        let factID = UUID()
+        let (package, episode) = try Review4Fixture.scenePackage(scene: Review4Fixture.scene(factID: UUID()),
+                                                                sceneValidation: nil, factID: factID)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "LegacyFail.camstudio", directoryHint: .isDirectory)
+        _ = try ProjectPackageIO.save(package, to: url, expecting: nil)
+        let reopened = try ProjectPackageIO.read(from: url)
+        let document = StudioDocument(package: reopened)
+        let invalidShot = try #require(episode.shots.first)
+        #expect(reopened.episodes.values.first { $0.id == episode.id }?.shots.first?.sceneValidation == nil)
+        let issue = try #require(document.sceneShotIssues[invalidShot.id])
+        guard case let .invalid(report) = issue else {
+            return #expect(Bool(false), "expected invalid scene issue")
+        }
+        #expect(!report.isPass)
+        #expect(report.issues.contains { $0.reason == .badReference })
+        #expect(document.sceneShotIssues.count == 1)
+        for shot in episode.shots.dropFirst() { #expect(document.sceneShotIssues[shot.id] == nil) }
+        #expect(document.activeEpisode?.shots.count == episode.shots.count)
+        #expect(!issue.reasonText(.en).isEmpty && !issue.reasonText(.vi).isEmpty)
+        #expect(!issue.recoveryText(.en).isEmpty && !issue.recoveryText(.vi).isEmpty)
+        _ = try ProjectPackageIO.save(reopened, to: url, expecting: reopened.graph.project.saveToken)
+        let saved = try ProjectPackageIO.read(from: url)
+        #expect(StudioDocument(package: saved).sceneShotIssues[invalidShot.id] != nil)
+    }
+
+    /// A present but tampered stored validation is refused on that shot without rejecting the package.
+    @Test func presentIncompatibleSceneValidationMarksOnlyThatShotInvalid() throws {
+        let factID = UUID()
+        let (package, episode) = try Review4Fixture.scenePackage(scene: Review4Fixture.scene(factID: factID),
+                                                                sceneValidation: ValidationReport(), factID: factID)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "Tampered.camstudio", directoryHint: .isDirectory)
+        _ = try ProjectPackageIO.save(package, to: url, expecting: nil)
+        let ref = try #require(package.graph.revisions.first { $0.id == package.graph.project.headRevisionID }?.snapshot.episodes.first)
+        let episodeURL = url.appending(path: "episodes/\(ref.episodeID.uuidString.lowercased())/\(ref.revisionID.uuidString.lowercased()).json")
+        let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: episodeURL)) as? [String: Any])
+        var shots = try #require(object["shots"] as? [[String: Any]])
+        shots[0]["sceneValidation"] = ["issues": [["path": "nodes", "reason": "unknownKey"]]]
+        var tampered = object
+        tampered["shots"] = shots
+        try JSONSerialization.data(withJSONObject: tampered, options: [.sortedKeys]).write(to: episodeURL, options: .atomic)
+
+        let reopened = try ProjectPackageIO.read(from: url)
+        let document = StudioDocument(package: reopened)
+        let reopenedEpisode = try #require(reopened.episodes.values.first { $0.id == episode.id })
+        let stored = try #require(reopenedEpisode.shots.first?.sceneValidation)
+        #expect(!stored.isPass)
+        #expect(stored.issues.first?.reason == .unknownKey)
+        let invalidShot = try #require(episode.shots.first)
+        #expect(document.sceneShotIssues[invalidShot.id] == .storedValidationMismatch)
+        #expect(document.sceneShotIssues.count == 1)
+        for shot in episode.shots.dropFirst() { #expect(document.sceneShotIssues[shot.id] == nil) }
+        #expect(document.activeEpisode?.shots.count == episode.shots.count)
+        let issue = try #require(document.sceneShotIssues[invalidShot.id])
+        #expect(issue.reasonText(.en).contains(SceneFailure.storedValidationMismatch.reasonText.en))
+        #expect(!issue.reasonText(.vi).isEmpty && issue.reasonText(.vi) != issue.reasonText(.en))
+        #expect(!issue.recoveryText(.vi).isEmpty)
+        #expect(ReviewExportController().readiness(in: document, workspace: ReviewWorkspace()) == .blocked(.invalidCut))
+        #expect(ReviewWorkspace().exportRequest(in: document) == nil)
     }
 }

@@ -386,16 +386,17 @@ public struct Episode: Codable, Equatable, Sendable {
             if edition.mixAssetDigest != nil { throw .init(.unexpectedOutput, path + ".mixAssetDigest", "mixes are not allowed in plans") }
         }
         try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets,
-                     characters: characters, quality: .plan, requirePairedScriptLines: true)
+                     characters: characters, quality: .plan, requirePairedScriptLines: true,
+                     validateScenes: true)
     }
 
     public func validatePlan(expectedBrief: ProductBrief, approvedFacts: [ProductFact] = [], assets: [Asset],
                              characters: [String: CharacterDefinition] = [:],
-                             requirePairedScriptLines: Bool = true) throws {
+                             requirePairedScriptLines: Bool = true, validateScenes: Bool = true) throws {
         do throws(CutPlanViolation) {
             try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets,
                          characters: characters, quality: .plan,
-                         requirePairedScriptLines: requirePairedScriptLines)
+                         requirePairedScriptLines: requirePairedScriptLines, validateScenes: validateScenes)
         } catch { throw error.error }
     }
 
@@ -405,18 +406,18 @@ public struct Episode: Codable, Equatable, Sendable {
         do throws(CutPlanViolation) {
             try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets,
                          characters: characters, quality: .completed,
-                         requirePairedScriptLines: requirePairedScriptLines)
+                         requirePairedScriptLines: requirePairedScriptLines, validateScenes: true)
         } catch { throw error.error }
     }
 
     /// Drafts may be empty or have one edition; every populated field is still validated.
     public func validateDraft(expectedBrief: ProductBrief, approvedFacts: [ProductFact] = [], assets: [Asset],
                               characters: [String: CharacterDefinition] = [:],
-                              requirePairedScriptLines: Bool = true) throws {
+                              requirePairedScriptLines: Bool = true, validateScenes: Bool = true) throws {
         do throws(CutPlanViolation) {
             try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets,
                          characters: characters, quality: .draft,
-                         requirePairedScriptLines: requirePairedScriptLines)
+                         requirePairedScriptLines: requirePairedScriptLines, validateScenes: validateScenes)
         } catch { throw error.error }
     }
 
@@ -424,7 +425,7 @@ public struct Episode: Codable, Equatable, Sendable {
 
     private func validate(expectedBrief: ProductBrief, approvedFacts: [ProductFact], assets: [Asset],
                           characters: [String: CharacterDefinition], quality: Quality,
-                          requirePairedScriptLines: Bool) throws(CutPlanViolation) {
+                          requirePairedScriptLines: Bool, validateScenes: Bool) throws(CutPlanViolation) {
         guard brief == expectedBrief else { throw .init(.invalidBrief, "$.brief", "must match the approved brief") }
         guard validCutText(brief.text, limit: 8192) else { throw .init(.invalidBrief, "$.brief.text", "invalid brief text") }
         guard validCutText(brief.productName, limit: 256) else { throw .init(.invalidBrief, "$.brief.productName", "invalid product name") }
@@ -459,7 +460,8 @@ public struct Episode: Codable, Equatable, Sendable {
                 guard shot.range.end > end, shot.range.end <= Self.frameCount else {
                     throw .init(.invalidTimeline, path + ".range.end", "end must follow start and stay within the episode")
                 }
-                try shot.validateVisual(assets: assetsByDigest, sceneContexts: sceneContexts, path: path)
+                try shot.validateVisual(assets: assetsByDigest, sceneContexts: sceneContexts, path: path,
+                                        validateScenes: validateScenes)
                 end = shot.range.end
             }
             guard end == Self.frameCount else {
@@ -499,7 +501,7 @@ public struct Episode: Codable, Equatable, Sendable {
 
 private extension Shot {
     func validateVisual(assets: [String: Asset], sceneContexts: [SceneValidationContext],
-                        path: String) throws(CutPlanViolation) {
+                        path: String, validateScenes: Bool) throws(CutPlanViolation) {
         let visualPath = path + ".visual"
         guard (1...3).contains(visual.layers.count) else { throw .init(.invalidVisual, visualPath + ".layers", "expected 1–3 layers") }
         guard visual.keyframes.count <= 16 else { throw .init(.invalidVisual, visualPath + ".keyframes", "expected at most 16 keyframes") }
@@ -522,10 +524,12 @@ private extension Shot {
                 guard visual.template == .scene, visual.layers.count == 1 else {
                     throw .init(.invalidVisual, visualPath + ".layers", "scene template requires exactly one scene layer")
                 }
-                for context in sceneContexts {
-                    if let issue = SceneValidator.validate(scene, context: context, mode: .draft).issues.first {
-                        throw .init(.invalidVisual, layerPath + ".scene",
-                                    "scene refused: \(issue.reason.rawValue) at \(issue.path)")
+                if validateScenes {
+                    for context in sceneContexts {
+                        if let issue = SceneValidator.validate(scene, context: context, mode: .draft).issues.first {
+                            throw .init(.invalidVisual, layerPath + ".scene",
+                                        "scene refused: \(issue.reason.rawValue) at \(issue.path)")
+                        }
                     }
                 }
             }

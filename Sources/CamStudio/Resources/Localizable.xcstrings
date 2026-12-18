@@ -350,6 +350,7 @@
     "This scene contains a number that is not valid.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Cảnh này chứa một số không hợp lệ."}}}},
     "This scene contains an element or effect CamStudio does not recognize.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Cảnh này chứa phần tử hoặc hiệu ứng mà CamStudio không nhận ra."}}}},
     "This scene did not pass validation.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Cảnh này không vượt qua kiểm tra hợp lệ."}}}},
+    "This shot’s saved validation does not match the scene.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Kết quả kiểm tra hợp lệ đã lưu của cảnh quay này không khớp với cảnh."}}}},
     "This scene has more elements than the limit allows.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Cảnh này có nhiều phần tử vượt quá giới hạn cho phép."}}}},
     "This scene has more particles than the limit allows.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Cảnh này có nhiều hạt vượt quá giới hạn cho phép."}}}},
     "This scene has more points than the limit allows.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Cảnh này có nhiều điểm vượt quá giới hạn cho phép."}}}},

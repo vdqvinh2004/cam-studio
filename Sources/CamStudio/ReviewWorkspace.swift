@@ -143,6 +143,7 @@ import StudioProviders
 
     func exportRequest(in document: StudioDocument) -> (episode: Episode, edition: CutEdition)? {
         guard previewVoice == .cleared, let episode = document.activeEpisode, !episode.shots.isEmpty,
+              episode.shots.allSatisfy({ document.sceneShotIssues[$0.id] == nil }),
               let edition = episode.edition(language), let voice = edition.voice, let mix = edition.mixAssetDigest,
               !edition.captions.isEmpty else { return nil }
         let assets = document.package.graph.assets

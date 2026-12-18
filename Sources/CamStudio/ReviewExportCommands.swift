@@ -197,6 +197,7 @@ struct ReviewExportRequest: Equatable, Sendable {
     func readiness(in document: StudioDocument, workspace: ReviewWorkspace) -> Readiness {
         if workspace.previewVoice == .privateSystemVoice { return .blocked(.privatePreviewVoice) }
         guard let episode = document.activeEpisode, !episode.shots.isEmpty else { return .blocked(.noAcceptedCut) }
+        guard episode.shots.allSatisfy({ document.sceneShotIssues[$0.id] == nil }) else { return .blocked(.invalidCut) }
         let canon = try? SeriesStore.pinnedCanon(in: document, for: episode)
         return Self.readiness(for: episode, language: workspace.language, assets: document.package.graph.assets,
                               media: document.package.media, approvedFacts: canon?.productFacts ?? [],

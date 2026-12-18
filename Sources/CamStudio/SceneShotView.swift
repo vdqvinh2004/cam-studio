@@ -69,6 +69,7 @@ enum SceneFailure: Equatable, Sendable {
     case failed
     case cancelled
     case staleHead
+    case storedValidationMismatch
 
     var issues: [ValidationReport.Issue] {
         if case let .refused(issues) = self { return issues }
@@ -98,6 +99,8 @@ enum SceneFailure: Equatable, Sendable {
             return SceneLocalization.localized("Scene generation was cancelled. The shot is unchanged.")
         case .staleHead:
             return SceneLocalization.localized("The project changed before this result could be applied, so the candidate was discarded.")
+        case .storedValidationMismatch:
+            return SceneLocalization.localized("This shot’s saved validation does not match the scene.")
         }
     }
 
@@ -114,6 +117,24 @@ enum SceneFailure: Equatable, Sendable {
             return SceneLocalization.localized("Start a new scene request when you are ready.")
         case .staleHead:
             return SceneLocalization.localized("Generate this scene again from the current project revision.")
+        case .storedValidationMismatch:
+            return SceneLocalization.localized("Generate this scene again from the current project revision.")
+        }
+    }
+}
+
+extension SceneShotIssue {
+    func reasonText(_ language: EditionLanguage) -> String {
+        switch self {
+        case .invalid(let report): return SceneFailure.refused(report.issues).reasonText[language]
+        case .storedValidationMismatch: return SceneFailure.storedValidationMismatch.reasonText[language]
+        }
+    }
+
+    func recoveryText(_ language: EditionLanguage) -> String {
+        switch self {
+        case .invalid(let report): return SceneFailure.refused(report.issues).recoveryText[language]
+        case .storedValidationMismatch: return SceneFailure.storedValidationMismatch.recoveryText[language]
         }
     }
 }

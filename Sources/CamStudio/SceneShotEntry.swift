@@ -129,8 +129,8 @@ import StudioProviders
 
     /// The current accepted scene layer for a shot, used as the pane's preserved picture before a new draft.
     static func acceptedScene(in document: StudioDocument, shotID: UUID) -> SceneV1? {
-        guard let episode = document.activeEpisode,
-              let shot = episode.shots.first(where: { $0.id == shotID }) else { return nil }
+        guard document.sceneShotIssues[shotID] == nil,
+              let shot = document.activeEpisode?.shots.first(where: { $0.id == shotID }) else { return nil }
         for layer in shot.visual.layers {
             if case let .scene(scene) = layer { return scene }
         }
