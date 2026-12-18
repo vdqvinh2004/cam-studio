@@ -130,7 +130,7 @@ enum SceneRenderer {
                 catch { throw Issue.imageUnavailable(digest) }
                 aspects[digest] = aspect
             }
-            let values = SceneMotion.values(for: node, at: time)
+            let values = SceneMotion.values(for: node, at: time, palette: scene.palette)
             func number(_ prop: String) -> Double? {
                 if case let .number(value)? = values[prop], value.isFinite { return value }
                 return nil
@@ -215,7 +215,7 @@ enum SceneRenderer {
         func draw(_ original: SceneNode, at field: String) throws {
             context.saveGState()
             defer { context.restoreGState() }
-            let values = SceneMotion.values(for: original, at: time)
+            let values = SceneMotion.values(for: original, at: time, palette: palette)
             let node = animated(original, values: values)
             let camera = SceneMotion.camera(in: scene, at: time, depth: original.depth)
             if camera.scale != 1 || camera.x != 0 || camera.y != 0 {

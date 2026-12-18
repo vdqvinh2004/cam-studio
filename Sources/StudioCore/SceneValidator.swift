@@ -324,18 +324,18 @@ private struct Checker {
     }
 
     static func animatableProps(for kind: SceneNode.Kind) -> Set<String> {
-        let common: Set<String> = ["opacity", "rotation", "position", "size", "scale"]
+        let common: Set<String> = ["opacity", "rotation", "scale"]
         switch kind {
-        case .rect: return common.union(["x", "y", "w", "h", "fill"])
-        case .gradient: return common.union(["x", "y", "w", "h"])
-        case .ellipse: return common.union(["cx", "cy", "rx", "ry", "fill"])
+        case .rect: return common.union(["size", "x", "y", "w", "h", "fill"])
+        case .gradient: return common.union(["size", "x", "y", "w", "h"])
+        case .ellipse: return common.union(["size", "cx", "cy", "rx", "ry", "fill"])
         case .poly: return common.union(["fill"])
         case .path: return common.union(["fill"])
-        case .text: return common.union(["x", "y"])
-        case .pixelGrid: return common.union(["x", "y", "w"])
-        case .particles: return common.union(["x", "y", "w", "h"])
-        case .image: return common.union(["x", "y", "w", "h"])
-        case .character: return common.union(["x", "y"])
+        case .text: return common.union(["size", "x", "y"])
+        case .pixelGrid: return common.union(["size", "x", "y", "w"])
+        case .particles: return common.union(["size", "x", "y", "w", "h"])
+        case .image: return common.union(["size", "x", "y", "w", "h"])
+        case .character: return common.union(["size", "x", "y"])
         }
     }
 
@@ -359,7 +359,7 @@ private struct Checker {
         switch prop {
         case "opacity":
             if number < 0 || number > 1 { add(.outOfRange, path) }
-        case "x", "y", "cx", "cy", "position":
+        case "x", "y", "cx", "cy":
             if number < SceneLimits.minCoordinate || number > SceneLimits.maxCoordinate {
                 add(.outOfRange, path)
             }

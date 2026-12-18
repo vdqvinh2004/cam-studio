@@ -38,7 +38,7 @@ public enum SceneSchema {
 
     Text slots only: {"slot":"productName"}, {"slot":"line","id":"<script line id>"}, {"slot":"fact","id":"<fact id>"}, {"slot":"label","name":"price|pros|cons|rating|verdict|..."}; label names come from the fixed bilingual list. Resolved text per slot must be <=140 characters.
 
-    Animation: camera [{t,scale,x,y,ease}] optional (increasing t in 0..1, at most 16 keyframes, scale 0.5..3, x/y -1..1). Node anim: [{prop,keys:[[t,value],...],ease}] (at most 8 tracks per node, 2..16 keys, increasing t in 0..1, ease linear|in|out|inOut; prop depends on kind, such as position, size, opacity, rotation, fill). t is shot-relative.
+    Animation: camera [{t,scale,x,y,ease}] optional (increasing t in 0..1, at most 16 keyframes, scale 0.5..3, x/y -1..1). Node anim: [{prop,keys:[[t,value],...],ease}] (at most 8 tracks per node, 2..16 keys, increasing t in 0..1, ease linear|in|out|inOut; prop depends on kind: geometry keys for that kind (x, y, cx, cy, w, h, rx, ry, size where supported), scale, rotation, opacity, or fill for filled shapes). t is shot-relative.
 
     Effects: {kind:"vignette"|"grain"|"scanlines"|"bloom", amount 0..1} or {kind:"posterize", levels 2..16}; at most 6.
 

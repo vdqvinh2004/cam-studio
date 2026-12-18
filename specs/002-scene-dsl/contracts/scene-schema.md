@@ -35,7 +35,8 @@ The label list is bilingual and fixed in `StudioCore`.
 ## Animation
 
 `camera`: `[{t,scale,x,y,ease}]`. Node `anim`: `[{prop,keys:[[t,value],...],ease}]` with `prop` from a per-kind
-list (position, size, opacity, rotation of whole node, fill). `ease`: `linear|in|out|inOut`. `t` is shot-relative.
+list: that kind's geometry keys (`x,y,cx,cy,w,h,rx,ry,size` where supported), `scale`, `rotation`, `opacity`, and
+`fill` for filled shapes. `ease`: `linear|in|out|inOut`. `t` is shot-relative.
 
 ## Limits (initial; tune with measurement)
 
