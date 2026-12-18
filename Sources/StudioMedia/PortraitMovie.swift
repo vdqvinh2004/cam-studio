@@ -90,21 +90,23 @@ enum PortraitMovie {
             } else if let still = retainedStill {
                 output = still
             } else {
-                let renderer = try prepared ?? ShotRenderer.prepare(item.shot, productName: productName, assets: assets, mode: mode,
-                                                                       language: language, lines: lines, facts: facts,
-                                                                       characters: characters)
-                prepared = renderer
-                var pixel = try pool.makeMutablePixelBuffer(.init(allocationThreshold: 16))
-                try pixel.accessUnsafeMutableRawPlaneBytes { planes in
-                    guard let plane = planes.first, let context = CGContext(data: plane.bytes.baseAddress,
-                        width: ShotRenderer.width, height: ShotRenderer.height, bitsPerComponent: 8,
-                        bytesPerRow: plane.properties.bytesPerRow, space: ShotRenderer.colorSpace,
-                        bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue) else {
-                        throw Issue.encodeFailed
+                output = try autoreleasepool {
+                    let renderer = try prepared ?? ShotRenderer.prepare(item.shot, productName: productName, assets: assets, mode: mode,
+                                                                           language: language, lines: lines, facts: facts,
+                                                                           characters: characters)
+                    prepared = renderer
+                    var pixel = try pool.makeMutablePixelBuffer(.init(allocationThreshold: 16))
+                    try pixel.accessUnsafeMutableRawPlaneBytes { planes in
+                        guard let plane = planes.first, let context = CGContext(data: plane.bytes.baseAddress,
+                            width: ShotRenderer.width, height: ShotRenderer.height, bitsPerComponent: 8,
+                            bytesPerRow: plane.properties.bytesPerRow, space: ShotRenderer.colorSpace,
+                            bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue) else {
+                            throw Issue.encodeFailed
+                        }
+                        try renderer.draw(frame: item.shot.range.start + frameInShot, in: context)
                     }
-                    try renderer.draw(frame: item.shot.range.start + frameInShot, in: context)
+                    return CVReadOnlyPixelBuffer(pixel)
                 }
-                output = CVReadOnlyPixelBuffer(pixel)
                 if item.shot.visual.template == .productCard
                     || (item.shot.visual.template != .scene && item.shot.visual.keyframes.count <= 1) {
                     retainedStill = output
@@ -173,42 +175,53 @@ enum PortraitMovie {
         defer { if writer.status == .writing { writer.cancelWriting() } }
         guard let pool = pixels.pixelBufferPool else { throw Issue.encodeFailed }
         let deadline = ContinuousClock.now + .seconds(180)
+        // A stalled async append must still fail at the 180 s deadline; cancelling the writer unblocks it.
+        let cancelWriter = UncheckedSendable(value: writer)
+        let watchdog = Task {
+            do {
+                try await Task.sleep(until: deadline, clock: .continuous)
+                cancelWriter.value.cancelWriting()
+            } catch {}
+        }
+        defer { watchdog.cancel() }
         var nextFrame = 0, nextAudio = 0
         var stagedFrame: CVReadOnlyPixelBuffer?
         let audioFrames = (audio?.count ?? 0) / 2
         while nextFrame < frameCount || nextAudio < audioFrames {
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline, writer.status == .writing else { throw Issue.encodeFailed }
-            var didWrite = false
             if nextFrame < frameCount {
                 if stagedFrame == nil {
                     do { stagedFrame = try await source.frame(in: pool) }
                     catch let error as CVError where error.rawValue == CVError.wouldExceedAllocationThreshold.rawValue {
-                        // Drain input before requesting more buffers.
+                        // Pool momentarily full while the writer holds buffers; wait before retrying.
+                        try await Task.sleep(for: .milliseconds(2))
                     }
                 }
-                if let stagedFrame, try pixels.appendImmediately(stagedFrame, with: CMTime(value: Int64(nextFrame), timescale: fps)) {
+                if let frame = stagedFrame {
+                    try await pixels.append(frame, with: CMTime(value: Int64(nextFrame), timescale: fps))
                     nextFrame += 1
-                    progress(nextFrame)
-                    if nextFrame.isMultiple(of: Int(fps)),
-                       let fileSize = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                       fileSize > ReviewExport.maximumMovieBytes { throw Issue.outputLimit }
-                    didWrite = true
+                    stagedFrame = nil
+                    try autoreleasepool {
+                        progress(nextFrame)
+                        if nextFrame.isMultiple(of: Int(fps)),
+                           let fileSize = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                           fileSize > ReviewExport.maximumMovieBytes { throw Issue.outputLimit }
+                    }
                     if nextFrame == frameCount { pixels.finish() }
                 }
-                if didWrite { stagedFrame = nil }
             }
             if let audio, let sound, let pcmFormat, nextAudio < audioFrames {
                 let count = min(4096, audioFrames - nextAudio)
-                let sample = try pcmBuffer(audio, start: nextAudio, count: count, format: pcmFormat)
-                if try sound.appendImmediately(sample) {
-                    nextAudio += count
-                    didWrite = true
-                    if nextAudio == audioFrames { sound.finish() }
+                let sample = try autoreleasepool {
+                    try pcmBuffer(audio, start: nextAudio, count: count, format: pcmFormat)
                 }
+                try await sound.append(sample)
+                nextAudio += count
+                if nextAudio == audioFrames { sound.finish() }
             }
-            if !didWrite { try await Task.sleep(for: .milliseconds(2)) }
         }
+        watchdog.cancel()
         try Task.checkCancellation()
         writer.endSession(atSourceTime: CMTime(value: Int64(frameCount), timescale: fps))
         await writer.finishWriting()
@@ -280,4 +293,6 @@ enum PortraitMovie {
         }
         guard count == frameCount else { throw Issue.timingOutOfRange }
     }
+
+    private struct UncheckedSendable<T>: @unchecked Sendable { let value: T }
 }

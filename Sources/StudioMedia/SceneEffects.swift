@@ -137,9 +137,11 @@ enum SceneEffects {
         try paintLock.withLock {
             let context = try bitmap(width: image.width, height: image.height)
             context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let dark = CGColor(gray: 0, alpha: amount * 0.12)
+            let light = CGColor(gray: 1, alpha: amount * 0.12)
             var rng = LCG(state: 99)
             for _ in 0..<60_000 {
-                context.setFillColor(CGColor(gray: rng.next() > 0.5 ? 1 : 0, alpha: amount * 0.12))
+                context.setFillColor(rng.next() > 0.5 ? light : dark)
                 let x = Int(rng.next() * Double(image.width))
                 let y = Int(rng.next() * Double(image.height))
                 context.fill(CGRect(x: x, y: y, width: 2, height: 2))
