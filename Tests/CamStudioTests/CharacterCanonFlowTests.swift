@@ -1,9 +1,12 @@
 import CamKit
+import CoreGraphics
+import CryptoKit
 import Foundation
 import StudioCore
 import StudioProviders
 import Testing
 @testable import StudioProviders
+@testable import StudioMedia
 @testable import CamStudio
 
 private actor CharacterProposeLog {
@@ -273,6 +276,134 @@ private enum CanonFlowFixture {
         #expect(try baseCanon.approved(assets: document.package.graph.assets).characters.isEmpty)
     }
 
+    @Test func episodeTwoSceneDrawsApprovedCharacterIdenticallyWithoutANewCall() async throws {
+        let fixture = try reviewFixture(in: .empty())
+        let document = StudioDocument(package: fixture)
+        let episodeOne = try #require(document.activeEpisode)
+        let firstRef = try #require(document.head?.snapshot.episodes.first)
+        let episodeOneCanonID = episodeOne.canonRevisionID
+        let undo = UndoManager()
+        let baseReview = try SeriesStore.reviewActiveEpisode(in: document)
+        try SeriesStore.approve(baseReview, confirming: [], in: document, undoManager: undo)
+
+        let route = try #require(ProviderRoute(provider: .codex, capability: .text))
+        let identity = ProviderCLIIdentity(executable: try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh"))),
+                                           version: "1.2.3")
+        let authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
+                                                  paidFallbackDisabled: true, cliIdentity: identity)
+        let definition = CanonFlowFixture.character()
+        let log = CharacterProposeLog()
+        let client = CharacterProposeClient(run: { operation, _, auth, _ in
+            await log.record(operation)
+            guard auth.route == operation.route else { return .failure(.denied) }
+            return .success(definition)
+        })
+        let activity = ProviderActivity()
+        let model = CharacterCanonModel()
+        let proposal = try #require(model.prepare(route: route, in: document))
+        let confirmed = model.confirm(proposal, in: document, client: client, activity: activity,
+                                      authorize: { _ in authorization })
+        let task = try #require(confirmed)
+        await task.value
+        try model.approve(confirming: [], in: document, undoManager: undo)
+        let approvedCanon = try #require(SeriesStore.currentCanon(in: document))
+        let episodeOneCharacters = try approvedCanon.approved(assets: document.package.graph.assets).characters
+        let episodeOneDefinition = try #require(episodeOneCharacters["mika"])
+        #expect(episodeOneDefinition == definition)
+        #expect(await log.count() == 1)
+        #expect(episodeOne.canonRevisionID == episodeOneCanonID)
+        #expect(document.package.episodes[firstRef] == episodeOne)
+
+        try SeriesStore.startEpisodeTwo(brief: "Episode two", in: document, undoManager: undo)
+        let episodeTwo = try #require(document.activeEpisode)
+        let pinnedTwo = try #require(try SeriesStore.pinnedCanon(in: document, for: episodeTwo))
+        let episodeTwoDefinition = try #require(pinnedTwo.characters["mika"])
+        #expect(episodeTwo.id != episodeOne.id)
+        #expect(episodeTwoDefinition == episodeOneDefinition)
+        #expect(episodeTwoDefinition.base == episodeOneDefinition.base)
+        #expect(episodeTwoDefinition.proportions == episodeOneDefinition.proportions)
+        #expect(episodeTwoDefinition.palette == episodeOneDefinition.palette)
+        #expect(episodeTwoDefinition.outfit == episodeOneDefinition.outfit)
+        #expect(episodeTwoDefinition.poses == episodeOneDefinition.poses)
+        #expect(episodeTwoDefinition.expressions == episodeOneDefinition.expressions)
+        #expect(episodeOneDefinition.poses.count >= 3)
+        #expect(episodeOneDefinition.expressions.count >= 3)
+        #expect(await log.count() == 1)
+
+        let rigOne = try CharacterRig(definition: episodeOneDefinition)
+        let rigTwo = try CharacterRig(definition: episodeTwoDefinition)
+        var fixedTraits: [CharacterRig.Part]?
+        var framesByPose: [String: Data] = [:]
+        var framesByExpression: [String: Data] = [:]
+        let frameCount = 30
+        for pose in episodeTwoDefinition.poses {
+            for expression in episodeTwoDefinition.expressions {
+                let geometryOne = try rigOne.geometry(pose: pose, expression: expression)
+                let geometryTwo = try rigTwo.geometry(pose: pose, expression: expression)
+                #expect(geometryOne == geometryTwo, "rig geometry differs for \(pose)/\(expression)")
+                if let fixedTraits {
+                    #expect(geometryTwo.fixedTraits == fixedTraits, "fixed traits changed for \(pose)/\(expression)")
+                } else {
+                    #expect(!geometryTwo.fixedTraits.isEmpty)
+                    fixedTraits = geometryTwo.fixedTraits
+                }
+
+                let scene = SceneV1(style: .flat, nodes: [
+                    SceneNode(id: "hero", kind: .character, x: 0.5, y: 0.5, size: 0.4,
+                              ref: episodeTwoDefinition.name, pose: pose, expression: expression),
+                ])
+                let shot = Shot(id: UUID(), range: FrameRange(start: 0, end: frameCount),
+                                visual: ShotVisual(template: .scene, palette: .neutral,
+                                                   layers: [.scene(scene)],
+                                                   keyframes: scene.cameraKeyframes(frameCount: frameCount)))
+                let preparedOne = try ShotRenderer.prepare(shot, productName: episodeOne.brief.productName,
+                                                           assets: [], mode: .photoAndNative,
+                                                           characters: episodeOneCharacters)
+                let preparedTwo = try ShotRenderer.prepare(shot, productName: episodeTwo.brief.productName,
+                                                           assets: [], mode: .photoAndNative,
+                                                           characters: pinnedTwo.characters)
+                let pixelsOne = try renderedCharacterScenePixels(preparedOne.frame(at: shot.range.start))
+                let pixelsTwo = try renderedCharacterScenePixels(preparedTwo.frame(at: shot.range.start))
+                #expect(pixelsOne == pixelsTwo, "episode two draw differs for \(pose)/\(expression)")
+                if pose == episodeTwoDefinition.poses[0], expression == episodeTwoDefinition.expressions[1] {
+                    let repeatPixels = try renderedCharacterScenePixels(preparedTwo.frame(at: shot.range.start))
+                    #expect(repeatPixels == pixelsTwo)
+                }
+                let hash = Data(SHA256.hash(data: pixelsTwo))
+                if expression == episodeTwoDefinition.expressions[0] { framesByPose[pose] = hash }
+                if pose == episodeTwoDefinition.poses[1] { framesByExpression[expression] = hash }
+            }
+        }
+        #expect(framesByPose.count == 3 && Set(framesByPose.values).count == 3)
+        #expect(framesByExpression.count == 3 && Set(framesByExpression.values).count == 3)
+
+        let invalid = SceneV1(style: .flat, nodes: [
+            SceneNode(id: "hero", kind: .character, x: 0.5, y: 0.5, size: 0.4,
+                      ref: "mika", pose: "carry", expression: episodeTwoDefinition.expressions[0]),
+        ])
+        let invalidShot = Shot(id: UUID(), range: FrameRange(start: 0, end: frameCount),
+                               visual: ShotVisual(template: .scene, palette: .neutral,
+                                                  layers: [.scene(invalid)], keyframes: []))
+        let invalidPrepared = try ShotRenderer.prepare(invalidShot, productName: episodeTwo.brief.productName,
+                                                       assets: [], mode: .photoAndNative,
+                                                       characters: pinnedTwo.characters)
+        #expect(throws: SceneDecodeError.self) { _ = try invalidPrepared.frame(at: invalidShot.range.start) }
+
+        let override = Data("""
+        {"version":1,"style":"flat","background":{"top":"#000000","bottom":"#000000"},"nodes":[{"id":"hero","kind":"character","x":0.5,"y":0.5,"size":0.4,"ref":"mika","pose":"idle","expression":"happy","palette":["#FF0000"]}]}
+        """.utf8)
+        do {
+            _ = try SceneV1.decode(override)
+            Issue.record("a character node with a trait override must be refused")
+        } catch let error as SceneDecodeError {
+            #expect(error.reason == .unknownKey)
+            #expect(error.path == "nodes[0].palette")
+        }
+        #expect(await log.count() == 1)
+        #expect(episodeOne.canonRevisionID == episodeOneCanonID)
+        #expect(document.package.episodes[firstRef] == episodeOne)
+    }
+
     @Test func characterApprovalAndReviewStringsCoverBothLanguages() throws {
         let name = "CamStudio.CharacterCanonStrings.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -302,4 +433,8 @@ private enum CanonFlowFixture {
                     "Chỉ khi bạn duyệt thì nhân vật này mới được thêm vào kinh điển của loạt video. Các tập trước vẫn giữ nguyên phiên bản kinh điển ban đầu.")
         }
     }
+}
+
+private func renderedCharacterScenePixels(_ image: CGImage) throws -> Data {
+    try #require(image.dataProvider?.data as Data?)
 }
