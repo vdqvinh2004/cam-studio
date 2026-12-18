@@ -310,6 +310,6 @@ private func syntheticPNG() throws -> Data {
 
 @Test func planSchemaStatesHalfOpenRangesAndExactLineCount() throws {
     let schema = String(decoding: try JSONSerialization.data(withJSONObject: TextPlanning.planSchema(lines: 3)), as: UTF8.self)
-    #expect(schema.contains("\"minItems\":3") && schema.contains("\"maxItems\":3"))
+    #expect(schema.contains("Exactly 3 lines"))
     #expect(schema.contains("Half-open frame range") && schema.contains("last end is 900"))
 }
