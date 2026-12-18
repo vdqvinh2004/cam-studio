@@ -18,7 +18,7 @@ let package = Package(
             exclude: ["Info.plist", "Resources/AppIcon.icon"],
             resources: [.process("Resources/Localizable.xcstrings")]
         ),
-        .testTarget(name: "StudioCoreTests", dependencies: ["StudioCore"]),
+        .testTarget(name: "StudioCoreTests", dependencies: ["StudioCore"], exclude: ["Fixtures"]),
         .testTarget(name: "StudioProvidersTests", dependencies: ["StudioProviders"], exclude: ["Evidence"]),
         .testTarget(name: "StudioLoudnessTests", dependencies: ["StudioLoudness"]),
         .testTarget(name: "StudioMediaTests", dependencies: ["StudioMedia"], exclude: ["Evidence"]),
