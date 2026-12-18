@@ -920,7 +920,7 @@ struct ReviewProviderClient: Sendable {
                     self.sceneCandidate = nil
                     self.sceneValidation = nil
                     self.sceneFindings = []
-                    self.lastSceneJSON = nil
+                    self.lastSceneReply = nil
                     self.sceneBatch?.cancel()
                     self.sceneBatch = nil
                     self.sceneStatus = .accepted

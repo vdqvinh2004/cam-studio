@@ -3,19 +3,19 @@
 Task: CamStudio review-4 findings 6, 7 and 8 from specs/002-scene-dsl/evidence/review-4.md.
 
 ## Status (WIP)
-- Implemented findings 6, 7, 8 on branch vdqvinh2004/cs-r4a.
-- Finding 6: ReviewSession follow-up derives prompt only from stored exact prior reply + approved batch snapshot and rejects unsolicited/substituted requests; ProviderBatchConsent binds follow-ups to prior reply digest + draft operation.
-- Finding 7: SceneAuthoring preserves bounded answer-level rejected reply (exact bytes) and keeps batch open for repair; transcript/limit/timeout failures close batch with no reply. Session turns rejected answer into ValidationReport repair state.
-- Finding 8: ReviewSession.sceneCallsUsed is computed from ProviderBatchConsent.callsUsed (spawned callback); removed local increment.
-- Added Tests/CamStudioTests/Review4FollowUpTests.swift with 4 regression tests (all 4 pass). Updated SceneBudgetTests, SceneTrialTests, SceneShotFlowTests for binding/count behavior.
-- Targeted suites pass: Review4FollowUpTests, SceneBudgetTests, SceneShotFlowTests, SceneFailureStateTests, SceneCriticFlowTests.
+- Implemented findings 6, 7, 8 and rebased onto 81d2a88; fixed app entry's acceptSceneShot clearing lastSceneReply.
+- Finding 6: Session follow-up derives prompt only from stored exact prior reply + approved batch snapshot and refuses unsolicited/mismatched input. ProviderBatchConsent binds follow-ups to exact prior reply digest + draft operation.
+- Finding 7: SceneAuthoring preserves bounded answer-level rejected reply and keeps batch open for repair; transcript/limit/timeout/uncertain failures close batch with no reply. Session creates closed ValidationReport repair state.
+- Finding 8: Session sceneCallsUsed reads ProviderBatchConsent.callsUsed (spawned callback).
+- Regression tests: Tests/CamStudioTests/Review4FollowUpTests.swift (4 tests).
+- Full foreground swift build + swift test passed on 81d2a88 (126 CamStudio tests + all suites).
 
 ## Next step
-Rebase onto current origin/main (other workers added Add Scene Shot entry + ReviewSession changes), resolve conflicts, run full foreground swift build and swift test, push to main.
+Commit line923 fix, rebase onto latest origin/main, rerun foreground swift build + full swift test, remove HANDOFF.md, push to main with attribution line.
 
 ## Decisions / open questions
-- Kept ReviewSession.confirmSceneFollowUp internal with old signature but guarded to reject unsolicited/mismatched values; followUpScene is single normal entry.
-- SceneCallOutcome companion extracts exact raw bounded reply without relaxing parser.
+- Kept confirmSceneFollowUp internal with old signature but guarded so old failing unsolicited/substituted input returns nil without runner call.
+- Added SceneFollowUpBinding to ProviderOperation (default nil) and required by ProviderBatchConsent follow-up admission.
 
 ## Live provider calls used
 - 0 (none).
