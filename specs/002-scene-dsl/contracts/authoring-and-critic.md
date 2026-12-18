@@ -46,7 +46,7 @@ Nothing is applied until you accept a valid scene."
 
 Output: Claude uses `--json-schema` (`structured_output` field only); Codex uses `--output-schema`, and its final text
 must parse as one JSON object. Neither needs fence stripping. Scene deadline: 240 s is not reachable through
-`ProviderProcess` (text capability is 120 s); owner choice pending, see [R-04-structured-output](../evidence/R-04-structured-output.md).
+`ProviderProcess` for the text capability (120 s); scene operations use `ProviderCapability.scene` at 240 s, see [R-04-structured-output](../evidence/R-04-structured-output.md).
 
 ## Request flow
 

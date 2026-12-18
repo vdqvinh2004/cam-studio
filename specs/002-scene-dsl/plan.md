@@ -52,7 +52,8 @@ The work extends the existing four lanes; it adds no package, target or third-pa
 No violations; Complexity Tracking is empty. Two points need verification during implementation, not waivers:
 the exact consent wording must be confirmed against the 001 exact-operation consent wording (research R-04;
 the batch reading is recorded in Constitution 2.1.0), and the
-deadline guarantee must be proven by measurement (R-03).
+deadline guarantee must be proven by measurement (R-03). Decided: scene operations use a separate
+`ProviderCapability.scene` with a 240 s deadline (measured 40-132 s); `ProviderCapability.text` stays at 120 s (R-04, T030).
 
 ## Project Structure
 

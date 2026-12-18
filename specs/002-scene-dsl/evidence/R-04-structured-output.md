@@ -29,10 +29,9 @@ Scope: installed CLI help text and local source only. No provider call was made.
   1. Keep 120 s for scene calls (smallest change; no 001 edit). Repair and revise get the same 120 s each.
   2. Raise `ProviderCapability.text` to 240 s. This changes 001 plan/edit deadlines (001 owner amendment).
   3. Add a scene-only capability with 240 s. Touches the admission and capability model; larger change.
-- Recommendation: option 1 until the owner decides; update the 002 contract and research R-03 text accordingly.
+- **Decision (coordinator, 2026-12-18): option 3.** Add `ProviderCapability.scene` with a 240 s deadline. Measured scene calls took 40-132 s, so 120 s is too tight. `ProviderCapability.text` stays at 120 s, so 001 plan/edit deadlines do not change. Implementation is T030, not this task.
 
 ## Verdict
 
 - Bare-JSON enforcement: confirmed in local parsing for both CLIs; CLI-side enforcement not verified live.
-- 240 s deadline: not achievable with current `ProviderProcess` limits. Blocked on owner choice (R-04 / FR-011).
-- Task T030 must not start its 240 s deadline until this is resolved.
+- 240 s deadline: resolved by decision. Add `ProviderCapability.scene` (240 s) for scene operations; text stays at 120 s. T030 implements it.
