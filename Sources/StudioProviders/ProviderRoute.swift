@@ -57,7 +57,7 @@ public struct ProviderOutputDiagnostic: Equatable, Sendable, CustomStringConvert
 }
 
 public enum ProviderPurpose: Sendable {
-    case plan, edit, still, qualification
+    case plan, edit, still, qualification, characterPropose
 }
 
 /// Current Settings choices. Rebuild from the current preferences for every operation.

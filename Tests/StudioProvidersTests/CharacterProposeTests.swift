@@ -23,6 +23,11 @@ private enum CharacterProposeFixture {
                      source: String = "Text model bounded proposal") -> CanonFact {
         .init(id: id, version: 1, status: status, value: .character(value), source: source)
     }
+
+    static func object(_ definition: CharacterDefinition) throws -> [String: Any] {
+        let data = try JSONEncoder().encode(definition)
+        return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
 }
 
 private extension Result where Failure == ProviderFailure {
@@ -30,6 +35,67 @@ private extension Result where Failure == ProviderFailure {
         guard case let .failure(failure) = self else { return nil }
         return failure
     }
+}
+
+private let characterVersion = "0.179.0"
+
+private func characterRecord(_ fields: [String: Any]) throws -> String {
+    let data = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])
+    return String(decoding: data, as: UTF8.self) + "\n"
+}
+
+private func characterCodexEnvelope(_ payload: Any) throws -> String {
+    let answer = String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+                        as: UTF8.self)
+    return try characterRecord(["type": "thread.started", "thread_id": "fixture-thread"])
+        + characterRecord(["type": "turn.started"])
+        + characterRecord(["type": "item.completed", "item": ["id": "1", "type": "agent_message", "text": answer]])
+        + characterRecord(["type": "turn.completed",
+                           "usage": ["input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 1]])
+}
+
+private func installCharacterScript(files: FakeCharacterProposeDirectory, probe: URL, reply: URL, count: URL,
+                                    capturedPrompt: URL? = nil, capturedSchema: URL? = nil) throws -> ExecutableIdentity {
+    let capturePrompt = capturedPrompt.map { "printf '%s' \"$prompt\" > '\($0.path)'" } ?? ""
+    let captureSchema = capturedSchema.map {
+        "if [ -f schema.json ]; then /bin/cp schema.json '\($0.path)'; fi"
+    } ?? ""
+    return try files.script("""
+        prompt=$(/bin/cat)
+        case "$prompt" in
+          *"CamStudio character definition"*)
+            printf 'character\\n' >> '\(count.path)'
+            \(capturePrompt)
+            \(captureSchema)
+            /bin/cat '\(reply.path)'
+            ;;
+          *)
+            /bin/cat '\(probe.path)'
+            ;;
+        esac
+        """)
+}
+
+private func enumValues(_ anyOf: Any?) -> Set<String> {
+    guard let branches = anyOf as? [[String: Any]] else { return [] }
+    return Set(branches.compactMap { $0["enum"] as? [String] }.flatMap { $0 })
+}
+
+private func qualifiedCharacterPropose(files: FakeCharacterProposeDirectory, executable: ExecutableIdentity)
+    async throws -> (service: CharacterPropose, authorization: ProviderAuthorization,
+                     route: ProviderRoute, process: ProviderProcess) {
+    let process = ProviderProcess(storage: files.root)
+    let route = try #require(ProviderRoute(provider: .codex, capability: .text))
+    let qualification = ProviderQualificationService(process: process, testExecutable: executable,
+                                                     version: characterVersion)
+    let base = ProviderAuthorization(route: route, termsRead: true, enabled: true, paidFallbackDisabled: true)
+    let request = try await qualification.prepare(route, authorization: base).get()
+    _ = try await qualification.qualify(request, authorization: base,
+                                        consent: ProviderConsent(approving: request.operation)).get()
+    let authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
+                                              paidFallbackDisabled: true, cliIdentity: request.identity)
+    let service = CharacterPropose(process: process, testExecutable: executable, version: characterVersion)
+    return (service, authorization, route, process)
 }
 
 @Suite struct CharacterProposeTests {
@@ -82,7 +148,7 @@ private extension Result where Failure == ProviderFailure {
         let sceneOperation = ProviderOperation(id: UUID(), baseRevisionID: UUID(), route: route,
                                                purpose: .plan, prompt: "scene draft")
         let characterOperation = ProviderOperation(id: UUID(), baseRevisionID: UUID(), route: route,
-                                                   purpose: .plan, prompt: "character proposal")
+                                                   purpose: .characterPropose, prompt: "character proposal")
         let runner = ProviderProcess(storage: files.root)
         let result = await runner.run(characterOperation, consent: ProviderConsent(approving: sceneOperation),
                                       command: ProcessCommand(executable: child, arguments: ["character"]))
@@ -90,19 +156,121 @@ private extension Result where Failure == ProviderFailure {
         #expect(!FileManager.default.fileExists(atPath: count.path))
     }
 
-    @Test(.disabled("T061: SceneAuthoring.characterPropose is not implemented yet"))
-    func characterProposeMakesOneFakeChildCallWithBoundedChoices() {
-        Issue.record("Enable when T061 adds SceneAuthoring.characterPropose over the text runner.")
+    @Test func characterProposeMakesOneFakeChildCallWithBoundedChoices() async throws {
+        let files = try FakeCharacterProposeDirectory()
+        defer { files.clean() }
+        let probe = files.root.appending(path: "probe.jsonl")
+        let reply = files.root.appending(path: "reply.jsonl")
+        let count = files.root.appending(path: "calls")
+        let capturedPrompt = files.root.appending(path: "prompt.txt")
+        let capturedSchema = files.root.appending(path: "schema.json")
+        try Data(try characterCodexEnvelope(["ok": true]).utf8).write(to: probe)
+        let definition = CharacterProposeFixture.definition()
+        try Data(try characterCodexEnvelope(try CharacterProposeFixture.object(definition)).utf8).write(to: reply)
+        let executable = try installCharacterScript(files: files, probe: probe, reply: reply, count: count,
+                                                    capturedPrompt: capturedPrompt, capturedSchema: capturedSchema)
+        let qualified = try await qualifiedCharacterPropose(files: files, executable: executable)
+        let operation = try #require(CharacterPropose.operation(baseRevisionID: UUID(), route: qualified.route,
+                                                                request: "Warm host"))
+        let result = await qualified.service.characterPropose(operation, consent: ProviderConsent(approving: operation),
+                                                              authorization: qualified.authorization)
+        let proposed = try result.get()
+        #expect(proposed == definition)
+        let launches = try String(contentsOf: count, encoding: .utf8)
+            .split(separator: "\n", omittingEmptySubsequences: true)
+        #expect(launches.count == 1)
+
+        let prompt = try String(contentsOf: capturedPrompt, encoding: .utf8)
+        #expect(prompt.contains("Base character: host-v1"))
+        #expect(prompt.contains("headScale: 0.9...1.1"))
+        #expect(prompt.contains("jacket") && prompt.contains("trousers"))
+        #expect(prompt.contains("idle") && prompt.contains("happy"))
+        #expect(prompt.contains("Warm host"))
+
+        let schemaBytes = try Data(contentsOf: capturedSchema)
+        let schema = try #require(JSONSerialization.jsonObject(with: schemaBytes) as? [String: Any])
+        let properties = try #require(schema["properties"] as? [String: Any])
+        let base = try #require(properties["base"] as? [String: Any])
+        #expect(base["enum"] as? [String] == ["host-v1"])
+        let outfit = try #require(properties["outfit"] as? [String: Any])
+        let outfitProperties = try #require(outfit["properties"] as? [String: Any])
+        let top = try #require(outfitProperties["top"] as? [String: Any])
+        #expect(enumValues(top["anyOf"]) == Set(CharacterBase.host.outfit["top"] ?? []))
+        let poses = try #require(properties["poses"] as? [String: Any])
+        let poseItems = try #require(poses["items"] as? [String: Any])
+        #expect(enumValues(poseItems["anyOf"]) == Set(CharacterBase.host.poses))
     }
 
-    @Test(.disabled("T061: SceneAuthoring.characterPropose is not implemented yet"))
-    func characterProposeRefusesOutOfRangeValuesFromTheModel() {
-        Issue.record("Enable when T061 validates characterPropose replies through CharacterDefinition.")
+    @Test func characterProposeRefusesOutOfRangeValuesFromTheModel() async throws {
+        let files = try FakeCharacterProposeDirectory()
+        defer { files.clean() }
+        let probe = files.root.appending(path: "probe.jsonl")
+        let reply = files.root.appending(path: "reply.jsonl")
+        let count = files.root.appending(path: "calls")
+        try Data(try characterCodexEnvelope(["ok": true]).utf8).write(to: probe)
+        let executable = try installCharacterScript(files: files, probe: probe, reply: reply, count: count)
+        let qualified = try await qualifiedCharacterPropose(files: files, executable: executable)
+
+        var badProportions = try CharacterProposeFixture.object(CharacterProposeFixture.definition())
+        badProportions["proportions"] = ["headScale": 1.2, "legLength": 1.0, "shoulderWidth": 1.0]
+        var badPoses = try CharacterProposeFixture.object(CharacterProposeFixture.definition())
+        badPoses["poses"] = ["walk", "idle"]
+        var badBase = try CharacterProposeFixture.object(CharacterProposeFixture.definition())
+        badBase["base"] = "host-v9"
+        var badPalette = try CharacterProposeFixture.object(CharacterProposeFixture.definition())
+        badPalette["palette"] = CharacterProposeFixture.palette.merging(["top": "orange"]) { _, new in new }
+        var extraTrait = try CharacterProposeFixture.object(CharacterProposeFixture.definition())
+        extraTrait["traits"] = ["free": "drawing"]
+        let cases: [[String: Any]] = [badProportions, badPoses, badBase, badPalette, extraTrait]
+
+        for payload in cases {
+            try Data(try characterCodexEnvelope(payload).utf8).write(to: reply)
+            let operation = try #require(CharacterPropose.operation(baseRevisionID: UUID(), route: qualified.route))
+            let result = await qualified.service.characterPropose(operation,
+                                                                  consent: ProviderConsent(approving: operation),
+                                                                  authorization: qualified.authorization)
+            guard case .failure(.invalidOutput(let diagnostic)) = result else {
+                Issue.record("out-of-range character proposal was not refused as invalidOutput: \(String(describing: result.providerFailure))")
+                continue
+            }
+            let description = diagnostic?.description ?? ""
+            #expect(!description.contains("host-v9") && !description.contains("orange") && !description.contains("drawing"))
+        }
+        let launches = try String(contentsOf: count, encoding: .utf8)
+            .split(separator: "\n", omittingEmptySubsequences: true)
+        #expect(launches.count == cases.count)
     }
 
-    @Test(.disabled("T061: SceneAuthoring.characterPropose is not implemented yet"))
-    func characterProposeRequiresSeparateConsentAndMakesNoCallWithoutIt() {
-        Issue.record("Enable when T061 wires consent for a single characterPropose call.")
+    @Test func characterProposeRequiresSeparateConsentAndMakesNoCallWithoutIt() async throws {
+        let files = try FakeCharacterProposeDirectory()
+        defer { files.clean() }
+        let probe = files.root.appending(path: "probe.jsonl")
+        let reply = files.root.appending(path: "reply.jsonl")
+        let count = files.root.appending(path: "calls")
+        try Data(try characterCodexEnvelope(["ok": true]).utf8).write(to: probe)
+        try Data(try characterCodexEnvelope(try CharacterProposeFixture.object(CharacterProposeFixture.definition())).utf8)
+            .write(to: reply)
+        let executable = try installCharacterScript(files: files, probe: probe, reply: reply, count: count)
+        let qualified = try await qualifiedCharacterPropose(files: files, executable: executable)
+        let operation = try #require(CharacterPropose.operation(baseRevisionID: UUID(), route: qualified.route))
+        let other = ProviderOperation(id: UUID(), baseRevisionID: operation.baseRevisionID, route: qualified.route,
+                                      purpose: .plan, prompt: "another operation")
+        let wrongConsent = await qualified.service.characterPropose(operation,
+                                                                    consent: ProviderConsent(approving: other),
+                                                                    authorization: qualified.authorization)
+        #expect(wrongConsent.providerFailure == .denied)
+        #expect(!FileManager.default.fileExists(atPath: count.path))
+
+        let consent = ProviderConsent(approving: operation)
+        let first = await qualified.service.characterPropose(operation, consent: consent,
+                                                             authorization: qualified.authorization)
+        #expect(try first.get() == CharacterProposeFixture.definition())
+        let reused = await qualified.service.characterPropose(operation, consent: consent,
+                                                              authorization: qualified.authorization)
+        #expect(reused.providerFailure == .denied)
+        let launches = try String(contentsOf: count, encoding: .utf8)
+            .split(separator: "\n", omittingEmptySubsequences: true)
+        #expect(launches.count == 1)
     }
 }
 

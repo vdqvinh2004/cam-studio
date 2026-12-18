@@ -11,6 +11,7 @@ all semantic validation. No new provider route, capability or CLI flag is added.
 | `sceneDraft` | Scene spec text, style, shot brief, approved facts and character names/pose sets, label list | One SceneV1 JSON object (untrusted) |
 | `sceneRepair` | The same plus the previous scene and the validation report (reason, path, limit) | One revised SceneV1 object |
 | `sceneRevise` | The same plus lint findings as text | One revised SceneV1 object |
+| `characterPropose` | Shipped base character bounded choices (proportions ranges, palette slots, outfit choices, poses, expressions) and optional request text | One CharacterDefinition JSON object (untrusted) |
 
 Output contract: the adapter's structured-output schema is the top-level SceneV1 shape; the reply is decoded by
 Core's strict decoder. A code fence or prose around the object is not accepted by the app unless the adapter's
@@ -47,6 +48,18 @@ Nothing is applied until you accept a valid scene."
 Output: Claude uses `--json-schema` (`structured_output` field only); Codex uses `--output-schema`, and its final text
 must parse as one JSON object. Neither needs fence stripping. Scene deadline: 240 s is not reachable through
 `ProviderProcess` for the text capability (120 s); scene operations use `ProviderCapability.scene` at 240 s, see [R-04-structured-output](../evidence/R-04-structured-output.md).
+
+## Character proposal
+
+`characterPropose` is a separate one-call operation for a new character proposal; it is never part of a scene draft
+batch and has no follow-ups. The exact prompt shows the shipped base character (v1: `host-v1`) and all bounded
+choices: proportion ranges, palette slots, outfit choices and the allowed poses and expressions. The reply is a
+closed-schema `CharacterDefinition` JSON object decoded as data only (no code or free-form traits) and validated by
+Core against the base's bounds; out-of-range values, unknown keys and unsorted or empty pose/expression subsets are
+refused as `invalidOutput`. The result stays a draft until the user separately approves it into series canon; the
+model never draws or changes an approved character. One user approval and one-use `ProviderConsent` cover exactly
+one call, and reusing that consent or another operation's consent fails before any child starts. Calls may use the
+included subscription quota only, with no paid credits or fallback.
 
 ## Request flow
 
