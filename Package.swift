@@ -15,8 +15,8 @@ let package = Package(
         .executableTarget(
             name: "CamStudio",
             dependencies: ["StudioCore", "StudioProviders", "StudioMedia", .product(name: "CamKit", package: "cam-kit")],
-            exclude: ["Info.plist", "Resources/AppIcon.icon"],
-            resources: [.process("Resources/Localizable.xcstrings")]
+            exclude: ["Info.plist", "Resources/AppIcon.icon", "AppIconProvenance.md"],
+            resources: [.process("Resources/Localizable.xcstrings"), .process("Resources/StyleReleases.json")]
         ),
         .testTarget(name: "StudioCoreTests", dependencies: ["StudioCore"], exclude: ["Fixtures"]),
         .testTarget(name: "StudioProvidersTests", dependencies: ["StudioProviders"], exclude: ["Evidence"]),

@@ -31,10 +31,16 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-# Scene release policy (T085) runs before staging any archive. RELEASE_POLICY_ROOT is a test seam.
-policy_root=${RELEASE_POLICY_ROOT:-$root}
-case "$policy_root" in /*) ;; *) policy_root=$root/$policy_root ;; esac
-if ! python3 "$root/scripts/check-release-scene.py" "$policy_root"; then exit 1; fi
+# Scene release policy (T085) runs before staging any archive against the repository root only.
+python3 "$root/scripts/check-release-scene.py" "$root" || exit 1
+
+verify_style_catalog() {
+    catalog="$1/Contents/Resources/CamStudio_CamStudio.bundle/Contents/Resources/StyleReleases.json"
+    [ -f "$catalog" ] && [ ! -L "$catalog" ] &&
+        cmp -s "$root/Sources/CamStudio/Resources/StyleReleases.json" "$catalog" ||
+        fail "app bundle must contain the checked StyleReleases.json"
+}
+if [ -n "$app" ]; then verify_style_catalog "$app"; fi
 
 kit="$root/.build/checkouts/cam-kit"
 out="$root/build/release"
@@ -123,6 +129,7 @@ camkit_checks "after archive" "$extracted"
 /usr/bin/codesign --verify --deep --strict "$extracted" || fail "extracted app signature is invalid"
 [ "$(plist CFBundleShortVersionString "$extracted")" = "$version" ] || fail "app version changed during archiving"
 if [ -n "$tag" ]; then verify_publish_app "$extracted"; fi
+verify_style_catalog "$extracted"
 notice="$extracted/Contents/Resources/COPYING.libebur128"
 [ -f "$notice" ] && [ ! -L "$notice" ] && cmp -s "$license" "$notice" || fail "extracted app is missing the exact libebur128 MIT notice"
 if find "$extracted" \( -iname '*.sf2' -o -iname '*voice-runtime*' -o -iname 'camstudio-fluidr3*' \) | grep -q .; then

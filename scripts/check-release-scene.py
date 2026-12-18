@@ -4,18 +4,22 @@
 A style is shipped only when a StyleRelease record claims release and passes the exact
 OD-3 gate: 20 prompts, firstTryValid >= 16, afterFollowUpsValid >= 19 (and <= 20, and
 firstTryValid <= afterFollowUpsValid), an eligible scene route and the committed prompt
-digest. Records for styles that do not claim release are reported as held back.
+digest. Records for styles that do not claim release are reported as held back. The app's
+own `SceneStyleRelease.swift` prompt digests must match the committed prompt files, and
+the shipped `StyleReleases.json` is a CamStudio bundle resource the app reads.
 
-Shipped character-rig and scene resources must have a provenance record in the format of
-Sources/StudioMedia/CharacterRigProvenance.md: a Markdown record that states
+Shipped resources under `Sources/**/Resources` must have a provenance record in the format
+of Sources/StudioMedia/CharacterRigProvenance.md: a Markdown record that states
 "Original CamStudio work, no third-party source" and names the repository license. Every
-shipped resource file must be named by such a record.
+shipped resource file must be listed by its backticked repository-relative path, except
+explicitly listed non-art app metadata.
 
 Version 1 ships no third-party art pack (OD-1), so any Kenney/OpenGameArt or art/asset pack
 path under shipped sources fails the release.
 """
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -25,54 +29,87 @@ STYLE_KEYS = {
     "style", "route", "prompts", "firstTryValid", "afterFollowUpsValid",
     "promptSetDigest", "released",
 }
+RELEASE_SWIFT = "Sources/CamStudio/SceneStyleRelease.swift"
+# Non-art app files that live in Resources but are not shipped scene/character art.
+RESOURCE_ALLOWLIST = {
+    "Sources/CamStudio/Resources/Localizable.xcstrings",
+    "Sources/CamStudio/Resources/StyleReleases.json",
+}
 
 
 class CheckError(Exception):
     pass
 
 
-def check_styles(root: Path) -> None:
-    records_path = root / "Sources/CamStudio/Resources/StyleReleases.json"
-    records = []
-    if records_path.exists():
-        if not records_path.is_file():
-            raise CheckError("StyleReleases.json is not a regular file")
-        try:
-            data = json.loads(records_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as error:
-            raise CheckError(f"StyleReleases.json is malformed: {error}") from error
-        raw = data if isinstance(data, list) else [data]
-        for item in raw:
-            if not isinstance(item, dict):
-                raise CheckError("StyleReleases.json contains a malformed record")
-            missing = STYLE_KEYS - item.keys()
-            if missing:
-                raise CheckError(
-                    "StyleReleases.json record is missing " + ", ".join(sorted(missing))
-                )
-            if item["style"] not in STYLES:
-                raise CheckError(f"StyleReleases.json has unknown style {item['style']!r}")
-            if not isinstance(item["route"], str) or not isinstance(item["promptSetDigest"], str):
-                raise CheckError("StyleReleases.json record has a non-string route or digest")
-            for key in ("prompts", "firstTryValid", "afterFollowUpsValid"):
-                if isinstance(item[key], bool) or not isinstance(item[key], int):
-                    raise CheckError(f"StyleReleases.json record has a non-integer {key}")
-            if not isinstance(item["released"], bool):
-                raise CheckError("StyleReleases.json record has a non-boolean released")
-            records.append(item)
+def app_prompt_digests(root: Path) -> dict[str, str]:
+    path = root / RELEASE_SWIFT
+    if not path.is_file():
+        raise CheckError(f"missing app style release source {RELEASE_SWIFT}")
+    text = path.read_text(encoding="utf-8")
+    block = re.search(
+        r"var\s+committedPromptDigest\s*:\s*String\s*\{(?P<body>.*?)\n\s*\}",
+        text,
+        re.S,
+    )
+    if not block:
+        raise CheckError("SceneStyleRelease.swift has no committedPromptDigest property")
+    digests = {}
+    for style in STYLES:
+        match = re.search(
+            rf"case\s+\.{style}\s*:\s*\"([0-9a-fA-F]{{64}})\"",
+            block.group("body"),
+        )
+        if not match:
+            raise CheckError(
+                f"SceneStyleRelease.swift is missing a committed prompt digest for '{style}'"
+            )
+        digests[style] = match.group(1)
+    return digests
 
+
+def check_styles(root: Path) -> None:
+    app_digests = app_prompt_digests(root)
+    file_digests = {}
+    for style in STYLES:
+        prompt_file = root / "scripts/scene-trial/prompts" / f"{style}.txt"
+        if not prompt_file.is_file():
+            raise CheckError(f"committed prompt set for scene style '{style}' is missing")
+        digest = hashlib.sha256(prompt_file.read_bytes()).hexdigest()
+        if digest != app_digests[style]:
+            raise CheckError(
+                f"scene style '{style}' committed prompt digest in SceneStyleRelease.swift "
+                f"does not match scripts/scene-trial/prompts/{style}.txt"
+            )
+        file_digests[style] = digest
+
+    records_path = root / "Sources/CamStudio/Resources/StyleReleases.json"
+    if records_path.is_symlink() or not records_path.is_file():
+        raise CheckError("StyleReleases.json must be a regular bundle resource")
+    try:
+        data = json.loads(records_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise CheckError(f"StyleReleases.json is malformed: {error}") from error
+    records = data if isinstance(data, list) else [data]
     released = {style: False for style in STYLES}
     for record in records:
+        if not isinstance(record, dict):
+            raise CheckError("StyleReleases.json contains a malformed record")
+        missing = STYLE_KEYS - record.keys()
+        if missing:
+            raise CheckError("StyleReleases.json record is missing " + ", ".join(sorted(missing)))
+        if record["style"] not in STYLES:
+            raise CheckError(f"StyleReleases.json has unknown style {record['style']!r}")
+        if not isinstance(record["route"], str) or not isinstance(record["promptSetDigest"], str):
+            raise CheckError("StyleReleases.json record has a non-string route or digest")
+        for key in ("prompts", "firstTryValid", "afterFollowUpsValid"):
+            if isinstance(record[key], bool) or not isinstance(record[key], int):
+                raise CheckError(f"StyleReleases.json record has a non-integer {key}")
+        if not isinstance(record["released"], bool):
+            raise CheckError("StyleReleases.json record has a non-boolean released")
         if not record["released"]:
             continue
         style = record["style"]
         problems = []
-        prompt_file = root / "scripts/scene-trial/prompts" / f"{style}.txt"
-        digest = None
-        if prompt_file.is_file():
-            digest = hashlib.sha256(prompt_file.read_bytes()).hexdigest()
-        else:
-            problems.append("committed prompt set is missing")
         if record["route"] not in ELIGIBLE_SCENE_ROUTES:
             problems.append("route is not eligible for scene generation")
         if record["prompts"] != 20:
@@ -83,7 +120,7 @@ def check_styles(root: Path) -> None:
             problems.append("within-cap valid must be 19 to 20 of 20")
         if record["firstTryValid"] > record["afterFollowUpsValid"]:
             problems.append("first-try valid cannot exceed within-cap valid")
-        if digest is not None and record["promptSetDigest"] != digest:
+        if record["promptSetDigest"] != file_digests[style]:
             problems.append("prompt-set digest does not match the committed prompts")
         if problems:
             raise CheckError(
@@ -109,23 +146,15 @@ def valid_provenance_text(text: str) -> bool:
     return "original camstudio work, no third-party source" in lower and "license" in lower
 
 
-def shipped_scene_assets(root: Path) -> list[Path]:
+def shipped_resource_assets(root: Path) -> list[Path]:
     assets: list[Path] = []
-    sources = root / "Sources"
-    if not sources.is_dir():
-        return assets
-    for resources in sources.rglob("Resources"):
-        if not resources.is_dir():
-            continue
-        for child in resources.iterdir():
-            if child.name.lower().startswith("scene"):
-                files = [child] if child.is_file() else sorted(p for p in child.rglob("*") if p.is_file())
-                assets.extend(p for p in files if not is_provenance_record(p))
-    for extra in (sources / "StudioMedia/SceneResources",):
-        if extra.is_dir():
-            assets.extend(
-                p for p in sorted(extra.rglob("*")) if p.is_file() and not is_provenance_record(p)
-            )
+    for candidate in sorted((root / "Sources").rglob("*")):
+        relative = candidate.relative_to(root).as_posix()
+        in_resources = any(part in {"Resources", "SceneResources"} for part in Path(relative).parts[:-1])
+        if candidate.is_symlink() and (in_resources or candidate.name in {"Resources", "SceneResources"}):
+            raise CheckError(f"shipped resource '{relative}' must not be a symlink")
+        if in_resources and candidate.is_file() and relative not in RESOURCE_ALLOWLIST and not is_provenance_record(candidate):
+            assets.append(candidate)
     return assets
 
 
@@ -179,11 +208,11 @@ def check_provenance(root: Path) -> None:
         for _, text, valid in records:
             if not valid:
                 continue
-            if asset.name in text or rel in text:
+            if f"`{rel}`" in text:
                 return True
         return False
 
-    for asset in shipped_rig_assets(root) + shipped_scene_assets(root):
+    for asset in shipped_rig_assets(root) + shipped_resource_assets(root):
         if not recorded(asset):
             rel = asset.relative_to(root).as_posix()
             raise CheckError(f"shipped asset '{rel}' lacks recorded provenance")
@@ -217,8 +246,8 @@ def main() -> int:
         if not root.is_dir():
             raise CheckError(f"check root does not exist: {root}")
         check_styles(root)
-        check_provenance(root)
         check_third_party_packs(root)
+        check_provenance(root)
     except CheckError as error:
         print(f"RELEASE_FAIL: {error}", file=sys.stderr)
         return 1
