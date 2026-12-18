@@ -127,7 +127,7 @@ Freeze Core values and the validator first; other lanes build against them with 
 - [x] T058 [US4] (Media) After T057: add at least 6 poses in `Sources/StudioMedia/CharacterPoses.swift` (FR-016; `Character.poses`).
 - [x] T059 [US4] (Media) After T057: add at least 5 expressions (face set) in `Sources/StudioMedia/CharacterFaces.swift` (FR-016; `Character.expressions`).
 - [x] T060 [US4] (Media) After T058, T059, T025: render the `character` node (reference, pose, expression, position, size) and draw it in all four styles' reference fixtures in `Sources/StudioMedia/SceneRenderer.swift` and `Tests/StudioMediaTests/Fixtures/Scenes/` (FR-016; `character`).
-- [ ] T061 [US4] (Providers) After T055: implement `characterPropose` over the text runner and append it to `contracts/authoring-and-critic.md` in `Sources/StudioProviders/SceneAuthoring.swift` (FR-015).
+- [x] T061 [US4] (Providers) After T055: implement `characterPropose` over the text runner and append it to `contracts/authoring-and-critic.md` in `Sources/StudioProviders/SceneAuthoring.swift` (FR-015).
 - [ ] T062 [US4] (App) After T056, T061: implement character propose, review and approve in the series view with EN and VI strings in `Sources/CamStudio/CharacterCanonView.swift` and `Sources/CamStudio/SeriesView.swift` (FR-015, FR-021).
 - [ ] T063 [US4] (App) Join: after T060 and T062, run T054, T055, T056 and the two-episode check (SC-008). Record the run in `specs/002-scene-dsl/evidence/join-us4.md`.
 
