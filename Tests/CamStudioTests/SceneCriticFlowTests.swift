@@ -1,5 +1,7 @@
+import Darwin
 import Foundation
 import StudioCore
+import StudioMedia
 import Testing
 @testable import StudioProviders
 @testable import CamStudio
@@ -79,8 +81,8 @@ private actor CallCounter {
     func current() -> Int { count }
 }
 
-@Suite @MainActor struct SceneCriticFlowTests {
-    @Test func findingsListShowsEachFindingAndAccessibleDescription() throws {
+@Suite(.serialized) @MainActor struct SceneCriticFlowTests {
+    @Test func findingsListShowsEachFindingAndAccessibleDescription() async throws {
         let model = SceneShotModel(shotID: CriticFlowFixture.shotID,
                                    baseRevisionID: CriticFlowFixture.baseRevisionID, style: .review)
         let scene = CriticFlowFixture.scene()
@@ -102,7 +104,21 @@ private actor CallCounter {
         #expect(model.description(.en).contains("product name"))
         #expect(model.description(.vi).contains("tên sản phẩm"))
 
-        _ = SceneShotView(model: model, language: .en)
+        let englishNodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .en))
+        #expect(englishNodes.contains { $0.identifier == "camstudio.sceneShot.findings" })
+        #expect(englishNodes.contains {
+            $0.identifier == "camstudio.sceneShot.finding.0" && $0.searchableText.contains("Title text is too wide.")
+        })
+        #expect(englishNodes.contains {
+            $0.identifier == "camstudio.sceneShot.finding.1" && $0.searchableText.contains("Heading contrast is low.")
+        })
+        let vietnameseNodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .vi))
+        #expect(vietnameseNodes.contains {
+            $0.identifier == "camstudio.sceneShot.finding.0" && $0.searchableText.contains("Chữ tiêu đề quá rộng.")
+        })
+        #expect(vietnameseNodes.contains {
+            $0.identifier == "camstudio.sceneShot.finding.1" && $0.searchableText.contains("Độ tương phản tiêu đề thấp.")
+        })
     }
 
     @Test func candidateAcceptAndDiscardKeepAcceptedSceneSeparateFromPreview() throws {
@@ -149,16 +165,27 @@ private actor CallCounter {
         #expect(model.previewScene == model.acceptedScene)
         #expect(model.findings.isEmpty)
 
-        _ = try model.present(.init(scene: scene, findings: [CriticFlowFixture.criticFinding], validation: .init()))
-        #expect(model.candidate != nil)
-        #expect(throws: Candidate.Failure.staleBase) {
-            _ = try model.accept(acceptedHead: newHead)
-        }
+        #expect(model.failure == .staleHead)
+        #expect(try model.present(.init(scene: scene, findings: [CriticFlowFixture.criticFinding], validation: .init())) == nil)
         #expect(model.candidate == nil)
         #expect(model.previewScene == model.acceptedScene)
         #expect(model.acceptedScene == nil)
         #expect(model.findings.isEmpty)
         #expect(model.phase == .empty)
+
+        let lateModel = SceneShotModel(shotID: CriticFlowFixture.shotID,
+                                       baseRevisionID: CriticFlowFixture.baseRevisionID, style: .review)
+        _ = try lateModel.present(.init(scene: scene, findings: [CriticFlowFixture.criticFinding], validation: .init()))
+        #expect(lateModel.candidate != nil)
+        #expect(throws: Candidate.Failure.staleBase) {
+            _ = try lateModel.accept(acceptedHead: newHead)
+        }
+        #expect(lateModel.failure == .staleHead)
+        #expect(lateModel.candidate == nil)
+        #expect(lateModel.previewScene == lateModel.acceptedScene)
+        #expect(lateModel.acceptedScene == nil)
+        #expect(lateModel.findings.isEmpty)
+        #expect(lateModel.phase == .empty)
     }
 
     @Test func cancelDuringFollowUpDropsLateResultAndRestoresPreviousPreview() async throws {
@@ -171,6 +198,7 @@ private actor CallCounter {
 
         let draftTask = try #require(model.runCall(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
             try #require(claim.consent.consume(for: claim.operation, executable: executable))
+            claim.consent.reportSpawned()
             return CriticFlowFixture.reply(.init(scene: firstScene, findings: [lint]), claim)
         })
         await draftTask.value
@@ -182,6 +210,7 @@ private actor CallCounter {
         let held = HeldDraft(.init(scene: lateScene, findings: [critic], validation: .init()))
         let followUp = try #require(model.runCall(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
             try #require(claim.consent.consume(for: claim.operation, executable: executable))
+            claim.consent.reportSpawned()
             return CriticFlowFixture.reply(await held.fetch(), claim)
         })
         await held.waitForEntry()
@@ -215,6 +244,7 @@ private actor CallCounter {
         func run() -> Task<Void, Never>? {
             model.runCall(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
                 try #require(claim.consent.consume(for: claim.operation, executable: executable))
+                claim.consent.reportSpawned()
                 await counter.increment()
                 return CriticFlowFixture.reply(.init(scene: scene, findings: [CriticFlowFixture.lintFinding]), claim)
             }
@@ -247,5 +277,170 @@ private actor CallCounter {
         #expect(model.attempt.callsUsed == 3)
         #expect(await counter.current() == 3)
         #expect(model.shownCallCount == 3)
+    }
+
+    /// Review-2 finding 2: a head change revokes an in-flight claim even with no candidate, and the Accept
+    /// button is bound to the live document head rather than the model's original base revision.
+    @Test func headChangeInvalidatesHeldDraftAndAcceptButtonUsesLiveHead() async throws {
+        let (approval, authorization, executable) = try CriticFlowFixture.approval()
+        let model = SceneShotModel(approval: approval)
+        let held = HeldSceneDraft(.init(scene: CriticFlowFixture.scene(titleY: 0.6),
+                                        findings: [CriticFlowFixture.criticFinding], validation: .init()))
+        let pending = try #require(model.runCall(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
+            try #require(claim.consent.consume(for: claim.operation, executable: executable))
+            claim.consent.reportSpawned()
+            return CriticFlowFixture.reply(await held.fetch(), claim)
+        })
+        await held.waitForEntry()
+        #expect(model.phase == .loading)
+        #expect(model.candidate == nil)
+
+        let newHead = UUID()
+        #expect(model.discardStale(acceptedHead: newHead).isEmpty)
+        #expect(model.failure == .staleHead)
+        #expect(model.candidate == nil)
+        #expect(model.phase == .empty)
+        #expect(model.acceptedHead == newHead)
+
+        await held.release()
+        await pending.value
+        #expect(model.candidate == nil)
+        #expect(model.previewScene == nil)
+        #expect(model.acceptedScene == nil)
+        #expect(model.failure == .staleHead)
+        #expect(model.phase == .empty)
+
+        let (liveApproval, _, _) = try CriticFlowFixture.approval()
+        let liveModel = SceneShotModel(approval: liveApproval)
+        let scene = CriticFlowFixture.scene(titleY: 0.5)
+        _ = try liveModel.present(.init(scene: scene, findings: [CriticFlowFixture.lintFinding], validation: .init()))
+        var accepted: [SceneV1] = []
+        let staleHead = UUID()
+        let staleView = SceneShotView(model: liveModel, language: .en,
+                                      acceptedHead: { staleHead },
+                                      onAccept: { accepted.append($0) })
+        staleView.acceptScene()
+        #expect(accepted.isEmpty)
+        #expect(liveModel.candidate == nil)
+        #expect(liveModel.acceptedScene == nil)
+        #expect(liveModel.failure == .staleHead)
+
+        let (currentApproval, _, _) = try CriticFlowFixture.approval()
+        let currentModel = SceneShotModel(approval: currentApproval)
+        _ = try currentModel.present(.init(scene: scene, findings: [CriticFlowFixture.lintFinding], validation: .init()))
+        var currentAccepted: [SceneV1] = []
+        let currentView = SceneShotView(model: currentModel, language: .en,
+                                        acceptedHead: { currentModel.baseRevisionID },
+                                        onAccept: { currentAccepted.append($0) })
+        currentView.acceptScene()
+        #expect(currentAccepted == [scene])
+        #expect(currentModel.acceptedScene == scene)
+        #expect(currentModel.candidate == nil)
+    }
+
+    /// Review-2 finding 3: the batch's local validator disposition gates publication, not Draft's default report.
+    @Test func validatorRefusedReplyDoesNotPublishCandidate() async throws {
+        let route = try #require(ProviderRoute(provider: .claude, capability: .scene))
+        let executable = try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh")))
+        let identity = ProviderCLIIdentity(executable: executable, version: "1.2.3")
+        let request = SceneApprovalRequest(route: route, identity: identity, shotID: UUID(), baseRevisionID: UUID(),
+                                           style: .review, inputs: .init(shotBrief: "Review the Cam Flask."), context: .init())
+        let authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
+                                                  paidFallbackDisabled: true, cliIdentity: identity)
+        let batch = SceneApprovalBatch(approving: request)
+        let model = SceneShotModel(approval: batch)
+        let refusedScene = SceneV1(style: .review, palette: ["#000000"], background: .black,
+                                   nodes: [SceneNode(id: "photo", kind: .image, x: 0, y: 0, w: 1, h: 1,
+                                                     assetDigest: "sha256:not-admitted")])
+        let report = SceneValidator.validate(refusedScene, context: request.context)
+        #expect(!report.isPass)
+        #expect(report.issues.contains(.init(reason: .badReference, path: "nodes[0].assetDigest")))
+
+        let task = try #require(model.runCall(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
+            try #require(claim.consent.consume(for: claim.operation, executable: executable))
+            claim.consent.reportSpawned()
+            return (.init(scene: refusedScene), .init(operationID: claim.operation.id, payload: refusedScene.canonicalBytes))
+        })
+        await task.value
+        #expect(model.candidate == nil)
+        #expect(model.acceptedScene == nil)
+        #expect(model.previewScene == nil)
+        #expect(model.phase == .empty)
+        #expect(model.failure == .refused(report.issues))
+        let repair = try #require(batch.claimCall(shotID: request.shotID, baseRevisionID: request.baseRevisionID,
+                                                   authorization: authorization))
+        #expect(repair.operation.purpose == .sceneRepair)
+        #expect(repair.operation.prompt.contains("badReference"))
+        batch.cancel()
+    }
+
+    /// Review-2 finding 8: the pane preview uses Media's shot-relative SceneMotion per node, including depth parallax.
+    @Test func previewMotionUsesMediaSceneMotionWithDepthAndCX() throws {
+        let moving = SceneNode(id: "moving", kind: .ellipse, depth: 1,
+                               anim: [SceneAnimationTrack(prop: "cx", keys: [
+                                   SceneAnimationKey(t: 0, value: .number(0.2)),
+                                   SceneAnimationKey(t: 1, value: .number(0.4)),
+                               ], ease: .linear)],
+                               cx: 0.2, cy: 0.5, rx: 0.1, ry: 0.1, fill: "#FFFFFF")
+        let still = SceneNode(id: "still", kind: .ellipse, depth: 0,
+                              cx: 0.3, cy: 0.5, rx: 0.1, ry: 0.1, fill: "#FFFFFF")
+        let scene = SceneV1(style: .motion, palette: ["#000000"],
+                            nodes: [still, moving],
+                            camera: [SceneCameraKeyframe(t: 0, scale: 1, x: 0, y: 0, ease: .linear),
+                                     SceneCameraKeyframe(t: 1, scale: 1, x: 1, y: 0, ease: .out)])
+        let stillState = ScenePreviewMotion.state(for: still, in: scene, at: 0.5)
+        let movingState = ScenePreviewMotion.state(for: moving, in: scene, at: 0.5)
+        #expect(stillState.camera == SceneMotion.camera(in: scene, at: 0.5, depth: 0))
+        #expect(movingState.camera == SceneMotion.camera(in: scene, at: 0.5, depth: 1))
+        #expect(stillState.camera.x == 0)
+        #expect(movingState.camera.x == 0.5)
+        #expect(abs(movingState.number("cx", fallback: moving.cx ?? 0) - 0.3) < 1e-9)
+        #expect(movingState.values == SceneMotion.values(for: moving, at: 0.5, palette: scene.palette))
+    }
+
+    /// Review-2 finding 12: a denied/busy spawn burns the one-use consent but does not add a provider call to the pane.
+    @Test func deniedOrBusySpawnLeavesCallCountUnchanged() async throws {
+        let (approval, authorization, executable) = try CriticFlowFixture.approval()
+        let model = SceneShotModel(approval: approval)
+        let scene = CriticFlowFixture.scene()
+        let storage = FileManager.default.temporaryDirectory.appending(path: "SceneBusy-\(UUID().uuidString)",
+                                                                       directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: storage) }
+        let admission = storage.appending(path: "ProviderAdmission", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: admission, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let stateFile = admission.appending(path: "state", directoryHint: .notDirectory)
+        #expect(FileManager.default.createFile(atPath: stateFile.path, contents: Data("R".utf8)))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stateFile.path)
+        let lockFD = open(stateFile.path, O_RDWR)
+        #expect(lockFD >= 0)
+        defer {
+            flock(lockFD, LOCK_UN)
+            close(lockFD)
+        }
+        #expect(flock(lockFD, LOCK_EX | LOCK_NB) == 0)
+
+        let process = ProviderProcess(storage: storage)
+        let command = ProcessCommand(executable: executable, arguments: [])
+        let task = try #require(model.runCall(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
+            let result = await process.run(claim.operation, consent: claim.consent, command: command)
+            switch result {
+            case .success:
+                return CriticFlowFixture.reply(.init(scene: scene), claim)
+            case let .failure(failure):
+                throw failure
+            }
+        })
+        await task.value
+        #expect(model.failure == .failed)
+        #expect(model.actualCallCount == 0)
+        #expect(model.attempt.callsUsed == 0)
+        #expect(model.approval?.callsUsed == 0)
+        let nodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .en))
+        #expect(nodes.contains {
+            $0.identifier == "camstudio.sceneShot.calls" && $0.searchableText.contains("0 of 3")
+        })
     }
 }

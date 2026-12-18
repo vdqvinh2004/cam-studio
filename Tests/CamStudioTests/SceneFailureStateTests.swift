@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import StudioCore
 import StudioMedia
@@ -19,6 +20,23 @@ private enum FailureStateFixture {
         try SceneV1.decode(Data(contentsOf: referenceURL))
     }
 
+    static func validScene() -> SceneV1 {
+        SceneV1(style: .review, palette: ["#FFFFFF"],
+                nodes: [SceneNode(id: "shape", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "#FFFFFF")])
+    }
+
+    static func pixels(of image: CGImage) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let space = CGColorSpaceCreateDeviceRGB()
+        bytes.withUnsafeMutableBytes { raw in
+            guard let context = CGContext(data: raw.baseAddress, width: image.width, height: image.height,
+                                          bitsPerComponent: 8, bytesPerRow: image.width * 4, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        return bytes
+    }
+
     /// An accepted pre-scene cut with one accepted render asset and visible product-card fallback shots.
     static func acceptedPackage() throws -> (package: ProjectPackage, renderBytes: Data, renderDigest: String) {
         let base = try exportFixturePackage(extending: .empty())
@@ -38,29 +56,67 @@ private enum FailureStateFixture {
     }
 }
 
-@Suite @MainActor struct SceneFailureStateTests {
-    /// A refused or failed scene creates no candidate and leaves the prior accepted picture and the visible
-    /// product-card fallback untouched.
-    @Test func refusedOrFailedSceneKeepsAcceptedPictureAndProductCardFallback() throws {
+@Suite(.serialized) @MainActor struct SceneFailureStateTests {
+    /// A held refused reply keeps the prior accepted picture and renders its findings, refusal reason and recovery;
+    /// the accepted document and a real product-card fallback frame remain intact.
+    @Test func refusedOrFailedSceneKeepsAcceptedPictureAndProductCardFallback() async throws {
         let fixture = try FailureStateFixture.acceptedPackage()
         let document = StudioDocument(package: fixture.package)
         let head = try #require(document.head)
         let episode = try #require(document.activeEpisode)
         let shot = episode.shots[0]
         #expect(shot.renderAssetDigest == fixture.renderDigest)
-        let scene = try FailureStateFixture.scene()
 
-        let failedReport = ValidationReport(issues: [.init(reason: .unknownKey, path: "shadow")])
-        #expect(throws: Candidate.Failure.validationFailed) {
-            _ = try Candidate(shotID: shot.id, baseRevisionID: head.id, scene: scene, validation: failedReport)
+        let route = try #require(ProviderRoute(provider: .claude, capability: .scene))
+        let executable = try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh")))
+        let identity = ProviderCLIIdentity(executable: executable, version: "1.2.3")
+        let authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
+                                                  paidFallbackDisabled: true, cliIdentity: identity)
+        let request = SceneApprovalRequest(route: route, identity: identity, shotID: shot.id, baseRevisionID: head.id,
+                                           style: .review, inputs: .init(shotBrief: "Review the Cam Flask."), context: .init())
+        let batch = SceneApprovalBatch(approving: request)
+        let previousScene = FailureStateFixture.validScene()
+        let model = SceneShotModel(approval: batch, acceptedScene: previousScene)
+        #expect(model.previewScene == previousScene)
+        let lint = Finding(source: .lint, kind: .textOverflow, nodeID: "shape",
+                           text: .init(en: "Title text is too wide.", vi: "Chữ tiêu đề quá rộng."))
+        let held = HeldSceneDraft(.init(scene: previousScene, findings: [lint], validation: .init()))
+        let pending = try #require(model.runCall(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
+            try #require(claim.consent.consume(for: claim.operation, executable: executable))
+            claim.consent.reportSpawned()
+            let draft = await held.fetch()
+            return (draft, ProviderSceneReply(operationID: claim.operation.id, payload: Data(#"{"version":2}"#.utf8)))
+        })
+        await held.waitForEntry()
+        #expect(model.phase == .loading)
+        await held.release()
+        await pending.value
+
+        #expect(model.candidate == nil)
+        #expect(model.acceptedScene == previousScene)
+        #expect(model.previewScene == previousScene)
+        #expect(model.phase == .ready)
+        guard case let .refused(issues)? = model.failure else {
+            Issue.record("Expected a refused failure state")
+            return
         }
-
-        var attempt = SceneAttempt(requestID: UUID(), baseRevisionID: head.id, shotID: shot.id, style: .review)
-        try attempt.recordCall()
-        try attempt.finish(.failed)
-        #expect(attempt.isTerminal)
-        #expect(attempt.outcome == .failed)
-        #expect(Candidate.Store().isEmpty)
+        #expect(issues.contains { $0.reason == .unsupportedVersion })
+        let nodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .en))
+        #expect(nodes.contains {
+            $0.identifier == "camstudio.sceneShot.preview"
+                && $0.searchableText.contains(SceneDescription.describe(previousScene)[.en])
+        })
+        #expect(nodes.contains {
+            $0.identifier == "camstudio.sceneShot.finding.0" && $0.searchableText.contains("Title text is too wide.")
+        })
+        #expect(nodes.contains {
+            $0.identifier == "camstudio.sceneShot.failure"
+                && $0.searchableText.contains(SceneRefusalReason.unsupportedVersion.reasonText.en)
+        })
+        #expect(nodes.contains {
+            $0.identifier == "camstudio.sceneShot.failure"
+                && $0.searchableText.contains(SceneRefusalReason.unsupportedVersion.recoveryText.en)
+        })
 
         #expect(document.head?.id == head.id)
         #expect(document.activeEpisode == episode)
@@ -76,55 +132,84 @@ private enum FailureStateFixture {
         let frame = try prepared.frame(at: fallbackShot.range.start)
         #expect(frame.width == ShotRenderer.width)
         #expect(frame.height == ShotRenderer.height)
+        let pixels = FailureStateFixture.pixels(of: frame)
+        var hasBackground = false
+        var hasAccent = false
+        var hasText = false
+        for y in stride(from: 0, to: ShotRenderer.height, by: 4) {
+            for x in stride(from: 0, to: ShotRenderer.width, by: 4) {
+                let base = y * ShotRenderer.width * 4 + x * 4
+                let r = Int(pixels[base]), g = Int(pixels[base + 1]), b = Int(pixels[base + 2])
+                if abs(r - 23) < 8 && abs(g - 56) < 8 && abs(b - 79) < 8 { hasBackground = true }
+                if r > 200 && g > 100 && g < 200 && b < 120 { hasAccent = true }
+                if r > 200 && g > 200 && b > 200 { hasText = true }
+            }
+        }
+        #expect(hasBackground)
+        #expect(hasAccent)
+        #expect(hasText)
     }
 
-    /// A late scene candidate whose base head changed is dropped and cannot replace the accepted cut.
-    @Test func staleOrLateSceneResultIsDropped() throws {
+    /// A held reply whose base head changed is revoked, cannot replace the accepted picture or document cut,
+    /// and renders the stale failure with the preserved picture accessible.
+    @Test func staleOrLateSceneResultIsDropped() async throws {
         let fixture = try FailureStateFixture.acceptedPackage()
         let document = StudioDocument(package: fixture.package)
         let oldHead = try #require(document.head)
         let episode = try #require(document.activeEpisode)
         let shot = episode.shots[0]
-        let scene = try FailureStateFixture.scene()
-        let candidate = try Candidate(shotID: shot.id, baseRevisionID: oldHead.id,
-                                      scene: scene, validation: ValidationReport())
-        var store = Candidate.Store()
-        #expect(store.offer(candidate) == nil)
-        #expect(store.count == 1)
+        let route = try #require(ProviderRoute(provider: .claude, capability: .scene))
+        let executable = try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh")))
+        let identity = ProviderCLIIdentity(executable: executable, version: "1.2.3")
+        let authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
+                                                  paidFallbackDisabled: true, cliIdentity: identity)
+        let request = SceneApprovalRequest(route: route, identity: identity, shotID: shot.id, baseRevisionID: oldHead.id,
+                                           style: .review, inputs: .init(shotBrief: "Review the Cam Flask."), context: .init())
+        let batch = SceneApprovalBatch(approving: request)
+        let previousScene = FailureStateFixture.validScene()
+        let model = SceneShotModel(approval: batch, acceptedScene: previousScene)
+        let held = HeldSceneDraft(.init(scene: previousScene, findings: [], validation: .init()))
+        let pending = try #require(model.runCall(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
+            try #require(claim.consent.consume(for: claim.operation, executable: executable))
+            claim.consent.reportSpawned()
+            let draft = await held.fetch()
+            return (draft, ProviderSceneReply(operationID: claim.operation.id, payload: draft.scene.canonicalBytes))
+        })
+        await held.waitForEntry()
 
         try document.accept(appendingRevision(to: document.package), undoManager: UndoManager())
         let newHead = try #require(document.head)
         #expect(newHead.id != oldHead.id)
+        #expect(model.discardStale(acceptedHead: newHead.id).isEmpty)
+        #expect(model.acceptedHead == newHead.id)
+        #expect(model.failure == .staleHead)
+        await held.release()
+        await pending.value
 
-        #expect(store.discardStale(acceptedHead: newHead.id) == [candidate])
-        #expect(store.isEmpty)
+        #expect(model.candidate == nil)
+        #expect(model.acceptedScene == previousScene)
+        #expect(model.previewScene == previousScene)
+        #expect(model.failure == .staleHead)
+        let nodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .en))
+        #expect(nodes.contains {
+            $0.identifier == "camstudio.sceneShot.preview"
+                && $0.searchableText.contains(SceneDescription.describe(previousScene)[.en])
+        })
+        #expect(nodes.contains {
+            $0.identifier == "camstudio.sceneShot.failure"
+                && $0.searchableText.contains(SceneFailure.staleHead.reasonText.en)
+        })
+        #expect(nodes.contains {
+            $0.identifier == "camstudio.sceneShot.failure"
+                && $0.searchableText.contains(SceneFailure.staleHead.recoveryText.en)
+        })
+        #expect(document.activeEpisode == episode)
+        #expect(document.activeEpisode?.shots[0].renderAssetDigest == fixture.renderDigest)
+        #expect(document.package.media[fixture.renderDigest] == fixture.renderBytes)
         #expect(throws: Candidate.Failure.staleBase) {
-            _ = try candidate.accept(acceptedHead: newHead.id)
+            _ = try Candidate(shotID: shot.id, baseRevisionID: oldHead.id, scene: previousScene,
+                              validation: ValidationReport()).accept(acceptedHead: newHead.id)
         }
-        #expect(document.activeEpisode == episode)
-        #expect(document.activeEpisode?.shots[0].renderAssetDigest == fixture.renderDigest)
-        #expect(document.package.media[fixture.renderDigest] == fixture.renderBytes)
-    }
-
-    @Test func refusedSceneReportCannotBecomeCandidateAndKeepsAcceptedShot() throws {
-        let fixture = try FailureStateFixture.acceptedPackage()
-        let document = StudioDocument(package: fixture.package)
-        let head = try #require(document.head)
-        let episode = try #require(document.activeEpisode)
-        let scene = try FailureStateFixture.scene()
-        let report = SceneValidator.validate(try Data(contentsOf: FailureStateFixture.badReplyURL), mode: .draft)
-        #expect(!report.isPass)
-        #expect(report.issues.first?.reason == .unknownKey)
-        #expect(report.issues.first?.path == "shadow")
-
-        #expect(throws: Candidate.Failure.validationFailed) {
-            _ = try Candidate(shotID: episode.shots[0].id, baseRevisionID: head.id,
-                              scene: scene, validation: report)
-        }
-        #expect(document.head?.id == head.id)
-        #expect(document.activeEpisode == episode)
-        #expect(document.activeEpisode?.shots[0].renderAssetDigest == fixture.renderDigest)
-        #expect(document.package.media[fixture.renderDigest] == fixture.renderBytes)
     }
 
     @Test(.disabled("T029 pending (also needs T017): scene renderer and shot dispatch are not implemented; a prior accepted scene picture cannot be kept yet"))

@@ -1,6 +1,7 @@
 import CamKit
 import Foundation
 import StudioCore
+import StudioMedia
 import StudioProviders
 import SwiftUI
 
@@ -156,6 +157,7 @@ private enum SceneLocalization {
     let baseRevisionID: UUID
     let style: SceneStyle
     let approval: SceneApprovalBatch?
+    private(set) var acceptedHead: UUID
     private(set) var attempt: SceneAttempt
     private(set) var phase: Phase = .empty
     private(set) var previewScene: SceneV1?
@@ -167,23 +169,31 @@ private enum SceneLocalization {
     @ObservationIgnored private var activeTicket: UUID?
     @ObservationIgnored private var activeSnapshot: Snapshot?
 
-    init(approval: SceneApprovalBatch) {
+    init(approval: SceneApprovalBatch, acceptedScene: SceneV1? = nil) {
         let request = approval.request
         let sceneStyle = SceneStyle(rawValue: request.style.rawValue) ?? .review
         shotID = request.shotID
         baseRevisionID = request.baseRevisionID
+        acceptedHead = request.baseRevisionID
         style = sceneStyle
         self.approval = approval
         attempt = SceneAttempt(requestID: request.id, baseRevisionID: request.baseRevisionID,
                                shotID: request.shotID, style: sceneStyle)
+        self.acceptedScene = acceptedScene
+        previewScene = acceptedScene
+        phase = acceptedScene == nil ? .empty : .ready
     }
 
-    init(shotID: UUID, baseRevisionID: UUID, style: SceneStyle) {
+    init(shotID: UUID, baseRevisionID: UUID, style: SceneStyle, acceptedScene: SceneV1? = nil) {
         self.shotID = shotID
         self.baseRevisionID = baseRevisionID
+        acceptedHead = baseRevisionID
         self.style = style
         approval = nil
         attempt = SceneAttempt(requestID: UUID(), baseRevisionID: baseRevisionID, shotID: shotID, style: style)
+        self.acceptedScene = acceptedScene
+        previewScene = acceptedScene
+        phase = acceptedScene == nil ? .empty : .ready
     }
 
     var shownCallCount: Int { approval == nil ? attempt.callCap : SceneApprovalBatch.callCap }
@@ -197,6 +207,15 @@ private enum SceneLocalization {
 
     @discardableResult
     func present(_ draft: Draft) throws -> Candidate? {
+        guard acceptedHead == baseRevisionID else {
+            candidate = nil
+            previewScene = acceptedScene
+            findings = []
+            phase = acceptedScene == nil ? .empty : .ready
+            failure = .staleHead
+            approval?.cancel()
+            return nil
+        }
         findings = draft.findings
         guard draft.validation.isPass else {
             candidate = nil
@@ -227,6 +246,17 @@ private enum SceneLocalization {
 
     func accept(acceptedHead: UUID) throws -> SceneV1 {
         guard let candidate else { throw Issue.noCandidate }
+        guard acceptedHead == baseRevisionID, acceptedHead == self.acceptedHead else {
+            if acceptedHead != baseRevisionID { self.acceptedHead = acceptedHead }
+            self.candidate = nil
+            previewScene = acceptedScene
+            findings = []
+            phase = acceptedScene == nil ? .empty : .ready
+            failure = .staleHead
+            approval?.cancel()
+            if !attempt.isTerminal { try? attempt.finish(.cancelled) }
+            throw Candidate.Failure.staleBase
+        }
         do {
             let scene = try candidate.accept(acceptedHead: acceptedHead)
             approval?.cancel()
@@ -243,6 +273,8 @@ private enum SceneLocalization {
             findings = []
             phase = acceptedScene == nil ? .empty : .ready
             failure = .staleHead
+            approval?.cancel()
+            if !attempt.isTerminal { try? attempt.finish(.cancelled) }
             throw Candidate.Failure.staleBase
         } catch {
             self.candidate = nil
@@ -254,15 +286,28 @@ private enum SceneLocalization {
         }
     }
 
+    /// A head change revokes the active candidate and any in-flight claim; a late reply cannot be published.
     @discardableResult
     func discardStale(acceptedHead: UUID) -> [Candidate] {
-        guard let candidate, candidate.baseRevisionID != acceptedHead else { return [] }
+        guard acceptedHead != baseRevisionID else { return [] }
+        self.acceptedHead = acceptedHead
+        let discarded = candidate.map { [$0] } ?? []
+        approval?.cancel()
+        if phase == .loading || activeTicket != nil {
+            runTask?.cancel()
+            runTask = nil
+            activeTicket = nil
+            let snapshot = activeSnapshot
+            activeSnapshot = nil
+            if let snapshot { restore(snapshot) }
+            if !attempt.isTerminal { try? attempt.finish(.cancelled) }
+        }
         self.candidate = nil
         previewScene = acceptedScene
         findings = []
         phase = acceptedScene == nil ? .empty : .ready
         failure = .staleHead
-        return [candidate]
+        return discarded
     }
 
     /// Claims one call against the shown batch and the attempt cap, then awaits the provider operation.
@@ -299,10 +344,23 @@ private enum SceneLocalization {
         syncCallCount()
         do {
             try Task.checkCancellation()
+            guard acceptedHead == baseRevisionID else {
+                approval.cancel()
+                restore(snapshot)
+                failure = .staleHead
+                if !attempt.isTerminal { try? attempt.finish(.cancelled) }
+                return
+            }
             let (draft, reply) = try result.get()
-            guard (!draft.validation.isPass || (try? SceneV1.decode(reply.payload)) == draft.scene),
-                  approval.recordReply(reply, lint: draft.findings) else { throw Issue.replyMismatch }
-            _ = try present(draft)
+            guard let disposition = approval.recordReply(reply, lint: draft.findings) else { throw Issue.replyMismatch }
+            guard disposition.validation.isPass else {
+                restore(snapshot)
+                findings = draft.findings
+                failure = .refused(disposition.validation.issues)
+                return
+            }
+            guard let scene = disposition.scene, scene == draft.scene else { throw Issue.replyMismatch }
+            _ = try present(Draft(scene: scene, findings: draft.findings, validation: disposition.validation))
         } catch {
             approval.cancel()
             restore(snapshot)
@@ -347,14 +405,17 @@ private enum SceneLocalization {
 struct SceneShotView: View {
     let model: SceneShotModel
     let language: EditionLanguage
+    let acceptedHead: (() -> UUID)?
     let onAccept: (SceneV1) -> Void
     let resolveText: (SceneTextSlot, EditionLanguage) -> String
 
     init(model: SceneShotModel, language: EditionLanguage = .en,
+         acceptedHead: (() -> UUID)? = nil,
          onAccept: @escaping (SceneV1) -> Void = { _ in },
          resolveText: @escaping (SceneTextSlot, EditionLanguage) -> String = SceneShotView.defaultSlotText) {
         self.model = model
         self.language = language
+        self.acceptedHead = acceptedHead
         self.onAccept = onAccept
         self.resolveText = resolveText
     }
@@ -463,7 +524,7 @@ struct SceneShotView: View {
                 .accessibilityLabel(studioText("Discard scene candidate"))
                 .accessibilityIdentifier("camstudio.sceneShot.discard")
                 Spacer()
-                Button(studioText("Accept Scene")) { accept() }
+                Button(studioText("Accept Scene")) { acceptScene() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityLabel(studioText("Accept scene candidate"))
@@ -525,9 +586,9 @@ struct SceneShotView: View {
         "\(failure.reasonText[language]) \(failure.recoveryText[language])"
     }
 
-    private func accept() {
+    func acceptScene() {
         do {
-            let scene = try model.accept(acceptedHead: model.baseRevisionID)
+            let scene = try model.accept(acceptedHead: acceptedHead?() ?? model.acceptedHead)
             onAccept(scene)
         } catch {
             // The model keeps the accepted picture and exposes the distinct failure state.
@@ -540,6 +601,29 @@ struct SceneShotView: View {
             return String(format: studioText("%@ on %@: %@"), source, nodeID, finding.text[language])
         }
         return String(format: studioText("%@: %@"), source, finding.text[language])
+    }
+}
+
+/// Motion state for one preview node, derived only from StudioMedia's shot-relative SceneMotion evaluator.
+struct ScenePreviewNodeMotion: Equatable, Sendable {
+    let camera: SceneMotion.Camera
+    let values: [String: SceneAnimationValue]
+
+    func number(_ prop: String, fallback: Double) -> Double {
+        if case let .number(value) = values[prop] { return value }
+        return fallback
+    }
+
+    func color(_ prop: String) -> String? {
+        if case let .color(value) = values[prop] { return value }
+        return nil
+    }
+}
+
+enum ScenePreviewMotion {
+    static func state(for node: SceneNode, in scene: SceneV1, at time: Double) -> ScenePreviewNodeMotion {
+        ScenePreviewNodeMotion(camera: SceneMotion.camera(in: scene, at: time, depth: node.depth),
+                               values: SceneMotion.values(for: node, at: time, palette: scene.palette))
     }
 }
 
@@ -579,67 +663,56 @@ private struct SceneMotionPreview: View {
                      with: .linearGradient(Gradient(colors: [top, bottom]), startPoint: .zero,
                                            endPoint: CGPoint(x: 0, y: size.height)))
 
-        let camera = camera(at: time)
-        var sceneContext = context
-        sceneContext.translateBy(x: size.width / 2 + camera.x * size.width, y: size.height / 2 + camera.y * size.height)
-        sceneContext.scaleBy(x: camera.scale, y: camera.scale)
-        sceneContext.translateBy(x: -size.width / 2, y: -size.height / 2)
         for node in scene.nodes {
-            draw(node: node, scene: scene, time: time, language: language, in: &sceneContext, size: size)
-        }
-    }
-
-    private func camera(at time: Double) -> (scale: Double, x: Double, y: Double) {
-        guard let first = scene.camera.first else { return (1, 0, 0) }
-        if time <= first.t { return (first.scale, first.x, first.y) }
-        for index in 1..<scene.camera.count {
-            let before = scene.camera[index - 1], after = scene.camera[index]
-            if time <= after.t {
-                let raw = (time - before.t) / max(1e-9, after.t - before.t)
-                let t = ease(after.ease, raw)
-                return (before.scale + (after.scale - before.scale) * t,
-                        before.x + (after.x - before.x) * t,
-                        before.y + (after.y - before.y) * t)
+            let state = ScenePreviewMotion.state(for: node, in: scene, at: time)
+            var nodeContext = context
+            let camera = state.camera
+            if camera.scale != 1 || camera.x != 0 || camera.y != 0 {
+                nodeContext.translateBy(x: size.width / 2 + CGFloat(camera.x) * size.width,
+                                        y: size.height / 2 + CGFloat(camera.y) * size.height)
+                nodeContext.scaleBy(x: CGFloat(camera.scale), y: CGFloat(camera.scale))
+                nodeContext.translateBy(x: -size.width / 2, y: -size.height / 2)
             }
+            draw(node: node, state: state, time: time, scene: scene, language: language, in: &nodeContext, size: size)
         }
-        let last = scene.camera[scene.camera.count - 1]
-        return (last.scale, last.x, last.y)
     }
 
-    private func draw(node: SceneNode, scene: SceneV1, time: Double, language: EditionLanguage,
-                      in context: inout GraphicsContext, size: CGSize) {
-        let opacity = numericTrack(node, "opacity", at: time) ?? 1
+    private func draw(node: SceneNode, state: ScenePreviewNodeMotion, time: Double, scene: SceneV1,
+                      language: EditionLanguage, in context: inout GraphicsContext, size: CGSize) {
+        let opacity = state.number("opacity", fallback: 1)
         guard opacity > 0.001 else { return }
-        let rotation = numericTrack(node, "rotation", at: time) ?? 0
-        let scale = numericTrack(node, "scale", at: time) ?? 1
+        let rotation = state.number("rotation", fallback: 0)
+        let scale = state.number("scale", fallback: 1)
         var nodeContext = context
         nodeContext.opacity = opacity
         if rotation != 0 || scale != 1 {
-            let center = nodeCenter(node, size: size, time: time)
+            let center = nodeCenter(node, size: size, state: state)
             nodeContext.translateBy(x: center.x, y: center.y)
             nodeContext.rotate(by: .radians(rotation))
             nodeContext.scaleBy(x: scale, y: scale)
             nodeContext.translateBy(x: -center.x, y: -center.y)
         }
+        let fillToken = state.color("fill") ?? node.fill
         switch node.kind {
         case .rect:
-            let rect = animatedRect(node, size: size, time: time)
+            let rect = animatedRect(node, size: size, state: state)
             let path = node.radius.map { Path(roundedRect: rect, cornerRadius: CGFloat($0) * size.width) } ?? Path(rect)
-            fill(path, node.fill, scene.palette, in: &nodeContext)
+            fill(path, fillToken, scene.palette, in: &nodeContext)
             stroke(path, node.stroke, node.strokeW, scene.palette, in: &nodeContext, size: size)
         case .gradient:
-            let rect = animatedRect(node, size: size, time: time)
+            let rect = animatedRect(node, size: size, state: state)
             let top = ScenePreviewColor.resolve(node.top, palette: scene.palette) ?? Color(nsColor: .windowBackgroundColor)
             let bottom = ScenePreviewColor.resolve(node.bottom, palette: scene.palette) ?? top
             nodeContext.fill(Path(rect), with: .linearGradient(Gradient(colors: [top, bottom]),
                                                                startPoint: CGPoint(x: rect.midX, y: rect.minY),
                                                                endPoint: CGPoint(x: rect.midX, y: rect.maxY)))
         case .ellipse:
-            let x = (numericTrack(node, "x", at: time) ?? node.cx ?? 0) * size.width
-            let y = (numericTrack(node, "y", at: time) ?? node.cy ?? 0) * size.height
-            let rx = (node.rx ?? 0) * size.width, ry = (node.ry ?? 0) * size.height
+            let x = state.number("cx", fallback: node.cx ?? 0) * size.width
+            let y = state.number("cy", fallback: node.cy ?? 0) * size.height
+            let rx = state.number("rx", fallback: node.rx ?? 0) * size.width
+            let ry = state.number("ry", fallback: node.ry ?? 0) * size.height
             let path = Path(ellipseIn: CGRect(x: x - rx, y: y - ry, width: rx * 2, height: ry * 2))
-            fill(path, node.fill, scene.palette, in: &nodeContext)
+            fill(path, fillToken, scene.palette, in: &nodeContext)
             stroke(path, node.stroke, node.strokeW, scene.palette, in: &nodeContext, size: size)
         case .poly:
             guard let pts = node.pts, pts.count > 2 else { return }
@@ -649,16 +722,16 @@ private struct SceneMotionPreview: View {
                 path.addLine(to: CGPoint(x: point.x * size.width, y: point.y * size.height))
             }
             path.closeSubpath()
-            fill(path, node.fill, scene.palette, in: &nodeContext)
+            fill(path, fillToken, scene.palette, in: &nodeContext)
             stroke(path, node.stroke, node.strokeW, scene.palette, in: &nodeContext, size: size)
         case .path:
             let path = pathPath(node.d ?? [], size: size)
-            fill(path, node.fill, scene.palette, in: &nodeContext)
+            fill(path, fillToken, scene.palette, in: &nodeContext)
             stroke(path, node.stroke, node.strokeW, scene.palette, in: &nodeContext, size: size)
         case .text:
-            let x = (numericTrack(node, "x", at: time) ?? node.x ?? 0) * size.width
-            let y = (numericTrack(node, "y", at: time) ?? node.y ?? 0) * size.height
-            let fontSize = max(6, CGFloat(node.size ?? 0.04) * size.height)
+            let x = state.number("x", fallback: node.x ?? 0) * size.width
+            let y = state.number("y", fallback: node.y ?? 0) * size.height
+            let fontSize = max(6, CGFloat(state.number("size", fallback: node.size ?? 0.04)) * size.height)
             let color = ScenePreviewColor.resolve(node.color, palette: scene.palette) ?? Color.primary
             let text = Text(resolveText(node.slot ?? .productName, language))
                 .font(.system(size: fontSize, weight: node.weight == .bold ? .bold : .regular))
@@ -670,7 +743,7 @@ private struct SceneMotionPreview: View {
             }
             nodeContext.draw(text, at: CGPoint(x: x, y: y), anchor: anchor)
         case .pixelGrid:
-            let rect = animatedRect(node, size: size, time: time)
+            let rect = animatedRect(node, size: size, state: state)
             let rows = node.rows ?? []
             let colors = node.colors ?? [:]
             let cells = rows.count * (rows.map(\.count).max() ?? 0)
@@ -693,17 +766,17 @@ private struct SceneMotionPreview: View {
                 }
             }
         case .particles:
-            let rect = animatedRect(node, size: size, time: time)
+            let rect = animatedRect(node, size: size, state: state)
             let count = min(max(0, node.count ?? 0), 200)
             guard count > 0 else { return }
             let color = ScenePreviewColor.resolve(node.color, palette: scene.palette) ?? Color.secondary
-            let dot = CGFloat(node.size ?? 0.01) * size.width
-            var state = UInt64(bitPattern: Int64(node.seed ?? 1)) &+ 0x9E37_79B9_7F4A_7C15
+            let dot = CGFloat(state.number("size", fallback: node.size ?? 0.01)) * size.width
+            var stateBits = UInt64(bitPattern: Int64(node.seed ?? 1)) &+ 0x9E37_79B9_7F4A_7C15
             for index in 0..<count {
-                state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-                let fx = Double((state >> 16) & 0xFFFF) / 65_535
-                state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-                let fy = Double((state >> 16) & 0xFFFF) / 65_535
+                stateBits = stateBits &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                let fx = Double((stateBits >> 16) & 0xFFFF) / 65_535
+                stateBits = stateBits &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                let fy = Double((stateBits >> 16) & 0xFFFF) / 65_535
                 let drift = sin(time * 2 * .pi + Double(index)) * 0.004
                 let center = CGPoint(x: rect.minX + CGFloat((fx + drift).truncatingRemainder(dividingBy: 1)) * rect.width,
                                      y: rect.minY + CGFloat(fy) * rect.height)
@@ -712,13 +785,13 @@ private struct SceneMotionPreview: View {
                                  with: .color(color))
             }
         case .image:
-            let rect = animatedRect(node, size: size, time: time)
+            let rect = animatedRect(node, size: size, state: state)
             let path = Path(roundedRect: rect, cornerRadius: 6)
             nodeContext.stroke(path, with: .color(.secondary.opacity(0.7)), lineWidth: 1.5)
         case .character:
-            let x = (numericTrack(node, "x", at: time) ?? node.x ?? 0) * size.width
-            let y = (numericTrack(node, "y", at: time) ?? node.y ?? 0) * size.height
-            let height = CGFloat(node.size ?? 0.4) * size.height
+            let x = state.number("x", fallback: node.x ?? 0) * size.width
+            let y = state.number("y", fallback: node.y ?? 0) * size.height
+            let height = CGFloat(state.number("size", fallback: node.size ?? 0.4)) * size.height
             let body = CGRect(x: x - height * 0.2, y: y, width: height * 0.4, height: height)
             let head = CGRect(x: x - height * 0.14, y: y - height * 0.34, width: height * 0.28, height: height * 0.28)
             nodeContext.fill(Path(roundedRect: body, cornerRadius: height * 0.12), with: .color(.secondary.opacity(0.55)))
@@ -726,23 +799,25 @@ private struct SceneMotionPreview: View {
         }
     }
 
-    private func nodeCenter(_ node: SceneNode, size: CGSize, time: Double) -> CGPoint {
+    private func nodeCenter(_ node: SceneNode, size: CGSize, state: ScenePreviewNodeMotion) -> CGPoint {
         switch node.kind {
         case .ellipse:
-            return CGPoint(x: (node.cx ?? 0) * size.width, y: (node.cy ?? 0) * size.height)
+            return CGPoint(x: state.number("cx", fallback: node.cx ?? 0) * size.width,
+                           y: state.number("cy", fallback: node.cy ?? 0) * size.height)
         case .text, .character:
-            return CGPoint(x: (node.x ?? 0) * size.width, y: (node.y ?? 0) * size.height)
+            return CGPoint(x: state.number("x", fallback: node.x ?? 0) * size.width,
+                           y: state.number("y", fallback: node.y ?? 0) * size.height)
         default:
-            let rect = animatedRect(node, size: size, time: time)
+            let rect = animatedRect(node, size: size, state: state)
             return CGPoint(x: rect.midX, y: rect.midY)
         }
     }
 
-    private func animatedRect(_ node: SceneNode, size: CGSize, time: Double) -> CGRect {
-        let x = (numericTrack(node, "x", at: time) ?? node.x ?? 0) * size.width
-        let y = (numericTrack(node, "y", at: time) ?? node.y ?? 0) * size.height
-        let w = (numericTrack(node, "w", at: time) ?? node.w ?? 1) * size.width
-        let h = (numericTrack(node, "h", at: time) ?? node.h ?? 1) * size.height
+    private func animatedRect(_ node: SceneNode, size: CGSize, state: ScenePreviewNodeMotion) -> CGRect {
+        let x = state.number("x", fallback: node.x ?? 0) * size.width
+        let y = state.number("y", fallback: node.y ?? 0) * size.height
+        let w = state.number("w", fallback: node.w ?? 1) * size.width
+        let h = state.number("h", fallback: node.h ?? 1) * size.height
         return CGRect(x: x, y: y, width: w, height: h)
     }
 
@@ -777,35 +852,6 @@ private struct SceneMotionPreview: View {
                         in context: inout GraphicsContext, size: CGSize) {
         guard let color = ScenePreviewColor.resolve(value, palette: palette) else { return }
         context.stroke(path, with: .color(color), lineWidth: max(1, CGFloat(width ?? 0.004) * size.width))
-    }
-
-    private func numericTrack(_ node: SceneNode, _ prop: String, at time: Double) -> Double? {
-        guard let track = node.anim.first(where: { $0.prop == prop }), !track.keys.isEmpty else { return nil }
-        func number(_ value: SceneAnimationValue) -> Double? {
-            if case let .number(number) = value { return number }
-            return nil
-        }
-        if time <= track.keys[0].t { return number(track.keys[0].value) }
-        if let last = track.keys.last, time >= last.t { return number(last.value) }
-        for index in 1..<track.keys.count {
-            let before = track.keys[index - 1], after = track.keys[index]
-            if time <= after.t, let a = number(before.value), let b = number(after.value) {
-                let raw = (time - before.t) / max(1e-9, after.t - before.t)
-                let t = ease(track.ease, raw)
-                return a + (b - a) * t
-            }
-        }
-        return nil
-    }
-
-    private func ease(_ ease: SceneEase, _ progress: Double) -> Double {
-        let t = min(1, max(0, progress))
-        switch ease {
-        case .linear: return t
-        case .easeIn: return t * t
-        case .out: return 1 - (1 - t) * (1 - t)
-        case .inOut: return t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
-        }
     }
 }
 

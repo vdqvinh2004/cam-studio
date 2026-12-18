@@ -62,6 +62,7 @@ final class SceneApprovalBatch: Sendable {
         var callsUsed = 0
         var pending: UUID?
         var active: UUID?
+        var launched: Set<UUID> = []
         var next: FollowUp?
         var closed = false
 
@@ -130,27 +131,48 @@ final class SceneApprovalBatch: Sendable {
             let operation = ProviderOperation(id: id, baseRevisionID: request.baseRevisionID, route: request.route,
                                               purpose: purpose, prompt: prompt)
             state.pending = id
-            let consent = ProviderConsent(approvingScene: operation, identity: request.identity) { [owner = request.owner] in
-                owner.withLock { state in
-                    guard state.isOpen, state.pending == id else { return false }
-                    state.pending = nil
-                    state.active = id
-                    state.callsUsed += 1
-                    return true
-                }
-            }
+            let consent = ProviderConsent(
+                approvingScene: operation, identity: request.identity,
+                start: { [owner = request.owner] in
+                    owner.withLock { state in
+                        guard state.isOpen, state.pending == id else { return false }
+                        state.pending = nil
+                        state.active = id
+                        return true
+                    }
+                },
+                spawned: { [owner = request.owner] in
+                    owner.withLock { state in
+                        guard state.active == id, state.launched.insert(id).inserted else { return }
+                        state.callsUsed += 1
+                    }
+                },
+                notStarted: { [owner = request.owner] in
+                    owner.withLock { state in
+                        guard state.active == id, !state.launched.contains(id) else { return }
+                        state.active = nil
+                    }
+                })
             return Claim(operation: operation, consent: consent, authorization: authorization)
         }
     }
 
+    struct ReplyDisposition: Equatable, Sendable {
+        let validation: ValidationReport
+        let scene: SceneV1?
+    }
+
     /// Feed only the settled reply for this claim. Failures with uncertain completion cancel the batch instead.
+    /// The returned disposition is the one local validation result used both to queue repair and to gate candidate publication.
     @discardableResult
-    func recordReply(_ reply: ProviderSceneReply, lint: [Finding] = []) -> Bool {
+    func recordReply(_ reply: ProviderSceneReply, lint: [Finding] = []) -> ReplyDisposition? {
         let data = reply.payload
+        let scene: SceneV1?
+        let report: ValidationReport
         let followUp: FollowUp?
         if data.count <= SceneLimits.maxInputBytes, let text = String(data: data, encoding: .utf8) {
-            let scene = try? SceneV1.decode(data)
-            let report = scene.map { SceneValidator.validate($0, context: request.context) }
+            scene = try? SceneV1.decode(data)
+            report = scene.map { SceneValidator.validate($0, context: request.context) }
                 ?? SceneValidator.validate(data, context: request.context)
             if !report.isPass {
                 followUp = .repair(previousScene: text, report: report)
@@ -161,14 +183,17 @@ final class SceneApprovalBatch: Sendable {
                 followUp = targets.isEmpty ? nil : .revise(previousScene: text, findings: Array(targets))
             }
         } else {
+            scene = nil
+            report = SceneValidator.validate(data, context: request.context)
             followUp = nil
         }
-        return request.owner.withLock { state in
+        let settled = request.owner.withLock { state -> Bool in
             guard state.isOpen, state.active == reply.operationID else { return false }
             state.active = nil
             state.next = followUp
             return true
         }
+        return settled ? ReplyDisposition(validation: report, scene: scene) : nil
     }
 
     func cancel() { request.owner.withLock { $0.closed = true } }
