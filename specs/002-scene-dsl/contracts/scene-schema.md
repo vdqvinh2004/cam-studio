@@ -48,7 +48,7 @@ list (position, size, opacity, rotation of whole node, fill). `ease`: `linear|in
 | Grid | 128x128 per grid, 20,000 cells per scene |
 | Particles / effects | 2,000 / 6 |
 | Text | from slots only; label list fixed |
-| Draw allowance | 1 s per node, 5 s per frame, 30 s per shot |
+| Draw allowance (hard) | 1 s per node, 5 s per frame, 90 s per shot (60 s export is a typical target, not a cap) |
 | Cost estimate | Over budget refuses before drawing (see render contract) |
 
 ## Refusal reasons (closed list)

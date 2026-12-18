@@ -19,7 +19,7 @@ data from the network or a path, and never executes anything from a scene.
 
 - Before drawing, the cost estimate (points x covered area plus effect weights) must be within budget; else
   `costOverBudget` and nothing is drawn.
-- Allowances: 1 s per node, 5 s per frame, 30 s per shot. Drawing runs on a cancellable worker; on expiry the
+- Allowances (hard limits): 1 s per node, 5 s per frame, 90 s per shot. The 90 s shot limit is a coordinator decision (2026-12-18): a 5 s shot is 150 frames and the measured per-frame base is 80-130 ms ([R-03](../evidence/R-03-worst-node.md)). The 60 s export time in SC-004 is the typical-case target, not a cap. Drawing runs on a cancellable worker; on expiry the
   result is discarded and the issue `deadlineExceeded(node)` is returned; the UI stays responsive.
 - Core Graphics calls are not interruptible, so the caps must bound the worst legal node; this is measured
   (research R-03). A killable helper process is the fallback if measurement fails.
