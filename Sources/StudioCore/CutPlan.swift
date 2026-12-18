@@ -246,6 +246,88 @@ public struct Episode: Codable, Equatable, Sendable {
 
     public func edition(_ language: EditionLanguage) -> CutEdition? { editions.first { $0.language == language } }
 
+    /// Pairs script lines across language editions by line ID, fact ID and product-name position so a scene
+    /// can reference one script line identity and resolve the matching translation in either edition.
+    public var sceneLineTexts: [String: LocalizedText] { sceneScriptLinePairing.texts }
+
+    /// Script line IDs a scene may reference for one edition, including paired IDs from other editions.
+    public func sceneLineIDs(for language: EditionLanguage) -> [String] {
+        sceneScriptLinePairing.idsByLanguage[language, default: []].sorted()
+    }
+
+    private struct SceneScriptLinePairing {
+        let texts: [String: LocalizedText]
+        let idsByLanguage: [EditionLanguage: Set<String>]
+    }
+
+    private var sceneScriptLinePairing: SceneScriptLinePairing {
+        let occurrences = editions.flatMap { edition in
+            edition.script.enumerated().map { (language: edition.language, index: $0.offset, line: $0.element) }
+        }
+        guard !occurrences.isEmpty else { return .init(texts: [:], idsByLanguage: [:]) }
+        var parent = Array(occurrences.indices)
+        func find(_ index: Int) -> Int {
+            var current = index
+            while parent[current] != current { current = parent[current] }
+            var cursor = index
+            while parent[cursor] != current {
+                let next = parent[cursor]
+                parent[cursor] = current
+                cursor = next
+            }
+            return current
+        }
+        func union(_ lhs: Int, _ rhs: Int) {
+            let left = find(lhs), right = find(rhs)
+            if left != right { parent[right] = left }
+        }
+        var firstByID: [UUID: Int] = [:]
+        for (index, occurrence) in occurrences.enumerated() {
+            if let existing = firstByID[occurrence.line.id] {
+                union(index, existing)
+            } else {
+                firstByID[occurrence.line.id] = index
+            }
+        }
+        let english = occurrences.indices.filter { occurrences[$0].language == .en }
+        let vietnamese = occurrences.indices.filter { occurrences[$0].language == .vi }
+        var pairedVietnamese = Set<Int>()
+        for enIndex in english {
+            guard let factID = occurrences[enIndex].line.factID else { continue }
+            if let viIndex = vietnamese.first(where: {
+                !pairedVietnamese.contains($0) && occurrences[$0].line.factID == factID && find($0) != find(enIndex)
+            }) {
+                union(enIndex, viIndex)
+                pairedVietnamese.insert(viIndex)
+            }
+        }
+        for enIndex in english where occurrences[enIndex].line.factID == nil {
+            if let viIndex = vietnamese.first(where: {
+                !pairedVietnamese.contains($0) && occurrences[$0].line.factID == nil
+                    && occurrences[$0].index == occurrences[enIndex].index
+            }) {
+                union(enIndex, viIndex)
+                pairedVietnamese.insert(viIndex)
+            }
+        }
+        var groups: [Int: [Int]] = [:]
+        for index in occurrences.indices { groups[find(index), default: []].append(index) }
+        var texts: [String: LocalizedText] = [:]
+        var idsByLanguage: [EditionLanguage: Set<String>] = [:]
+        for indices in groups.values {
+            var byLanguage: [EditionLanguage: String] = [:]
+            for index in indices where byLanguage[occurrences[index].language] == nil {
+                byLanguage[occurrences[index].language] = occurrences[index].line.text
+            }
+            let fallback = byLanguage[.en] ?? byLanguage[.vi] ?? occurrences[indices[0]].line.text
+            let paired = LocalizedText(en: byLanguage[.en] ?? fallback, vi: byLanguage[.vi] ?? fallback)
+            let ids = indices.map { occurrences[$0].line.id.uuidString }
+            for index in indices { texts[occurrences[index].line.id.uuidString] = paired }
+            for language in byLanguage.keys { idsByLanguage[language, default: []].formUnion(ids) }
+        }
+        return .init(texts: texts, idsByLanguage: idsByLanguage)
+    }
+
     public func record(revisionID: UUID) -> EpisodeRecord {
         let visuals = shots.flatMap { shot in
             shot.visual.layers.flatMap { layer -> [String] in
@@ -369,15 +451,13 @@ public struct Episode: Codable, Equatable, Sendable {
         }
         let factIDs = facts.keys.map(\.uuidString).sorted()
         let factTexts = facts.reduce(into: [String: LocalizedText]()) { $0[$1.key.uuidString] = $1.value }
+        let lineTexts = sceneLineTexts
         let editionsToCheck: [CutEdition?] = editions.isEmpty ? [nil] : editions.map(Optional.some)
         return editionsToCheck.map { edition in
-            let lines = edition?.script.map { $0.id.uuidString } ?? []
-            let lineTexts = (edition?.script ?? []).reduce(into: [String: LocalizedText]()) {
-                $0[$1.id.uuidString] = LocalizedText(en: $1.text, vi: $1.text)
-            }
-            return SceneValidationContext(lines: lines, facts: factIDs, characters: [:], assets: assetInfo,
-                                          releasedStyles: nil, productName: productName,
-                                          lineTexts: lineTexts, factTexts: factTexts)
+            SceneValidationContext(lines: edition.map { sceneLineIDs(for: $0.language) } ?? [],
+                                   facts: factIDs, characters: [:], assets: assetInfo,
+                                   releasedStyles: nil, productName: productName,
+                                   lineTexts: lineTexts, factTexts: factTexts)
         }
     }
 }

@@ -197,10 +197,26 @@ struct SceneShotPlanTests {
             }
         }
 
-        // The same scene must resolve in every edition; a slot missing from VI is refused.
-        let missingVietnameseLine = fixture.episode(visuals: [product, sceneVisual, product], viLineID: UUID())
+        // Distinct EN/VI script line IDs pair across editions, so either edition's line ID resolves in both.
+        let viLineID = UUID()
+        let distinct = fixture.episode(visuals: [product, sceneVisual, product], viLineID: viLineID)
+        try distinct.validatePlan(expectedBrief: fixture.brief, assets: fixture.assets)
+        let viVisual = fixture.sceneVisual(try fixture.scene(slots: [
+            SceneShotFixture.textNode(id: "line", slot: ["slot": "line", "id": viLineID.uuidString]),
+        ]))
+        try fixture.episode(visuals: [product, viVisual, product], viLineID: viLineID)
+            .validatePlan(expectedBrief: fixture.brief, assets: fixture.assets)
+
+        // A line ID with no counterpart in the other edition still fails that edition's validation.
+        let englishOnlyScene = fixture.sceneVisual(try fixture.scene())
+        let englishOnly = Episode(id: fixture.episodeID, brief: fixture.brief, canonRevisionID: fixture.canonID,
+                                  shots: fixture.episode(visuals: [product, englishOnlyScene, product]).shots,
+                                  editions: [
+                                      .init(language: .en, script: [.init(id: fixture.lineID, text: fixture.fact.text.en, factID: fixture.factID)]),
+                                      .init(language: .vi, script: [.init(id: UUID(), text: fixture.brief.productName)]),
+                                  ])
         #expect(throws: CutPlanError.invalidVisual) {
-            try missingVietnameseLine.validatePlan(expectedBrief: fixture.brief, assets: fixture.assets)
+            try englishOnly.validatePlan(expectedBrief: fixture.brief, assets: fixture.assets)
         }
     }
 

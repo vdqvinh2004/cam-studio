@@ -94,22 +94,11 @@ public enum ReviewExport {
 
     static func sceneTextSlots(for episode: Episode, approvedFacts: [ProductFact])
         -> (lines: [String: LocalizedText], facts: [String: LocalizedText]) {
-        var lines: [String: LocalizedText] = [:]
-        for edition in episode.editions {
-            for line in edition.script {
-                let id = line.id.uuidString
-                let existing = lines[id] ?? LocalizedText(en: line.text, vi: line.text)
-                switch edition.language {
-                case .en: lines[id] = LocalizedText(en: line.text, vi: existing.vi)
-                case .vi: lines[id] = LocalizedText(en: existing.en, vi: line.text)
-                }
-            }
-        }
         var facts: [String: LocalizedText] = [:]
         for fact in episode.brief.facts + approvedFacts {
             facts[fact.id.uuidString] = fact.text
         }
-        return (lines, facts)
+        return (episode.sceneLineTexts, facts)
     }
 
     /// Produce an independently reusable, video-only shot. Uses the same renderer and format as final export.
