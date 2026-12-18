@@ -463,30 +463,31 @@ public struct SceneAuthoring: Sendable {
     }
 }
 
-/// The one shown, capped scene batch approval. Freezes its draft operation, route, base revision
-/// and CLI identity, and derives one-use `ProviderConsent` tokens only through its own admission.
+/// The one shown, capped scene batch approval. Freezes its approved prompt context, draft operation, route,
+/// base revision and CLI identity, and derives one-use `ProviderConsent` tokens only through its own admission.
 public struct SceneBatchDescriptor: Sendable {
     public let batchID: UUID
     public let baseRevisionID: UUID
     public let route: ProviderRoute
     public let identity: ProviderCLIIdentity
+    public let promptContext: ScenePromptContext
     public let draftOperation: ProviderOperation
     public let callCap: Int
     public let validFor: Duration
 
-    public init?(batchID: UUID = UUID(), draftOperation: ProviderOperation, identity: ProviderCLIIdentity,
+    public init?(batchID: UUID = UUID(), baseRevisionID: UUID, route: ProviderRoute,
+                 promptContext: ScenePromptContext, identity: ProviderCLIIdentity,
                  callCap: Int = 3, validFor: Duration = .seconds(900)) {
         guard (1...3).contains(callCap), validFor > .zero,
-              draftOperation.purpose == .sceneDraft,
-              draftOperation.followUpBinding == nil,
-              draftOperation.route.capability == .scene,
-              draftOperation.attachmentDigests.isEmpty,
-              (1...65_536).contains(draftOperation.prompt.utf8.count) else { return nil }
+              route.capability == .scene,
+              let prompt = ScenePromptBuilder.draftPrompt(context: promptContext) else { return nil }
         self.batchID = batchID
-        baseRevisionID = draftOperation.baseRevisionID
-        route = draftOperation.route
+        self.baseRevisionID = baseRevisionID
+        self.route = route
         self.identity = identity
-        self.draftOperation = draftOperation
+        self.promptContext = promptContext
+        draftOperation = ProviderOperation(id: UUID(), baseRevisionID: baseRevisionID, route: route,
+                                           purpose: .sceneDraft, prompt: prompt)
         self.callCap = callCap
         self.validFor = min(validFor, .seconds(900))
     }
@@ -494,6 +495,12 @@ public struct SceneBatchDescriptor: Sendable {
 
 /// Shared three-call budget for one approved scene batch: one draft and at most two follow-ups.
 public final class ProviderBatchConsent: Sendable {
+    private struct DueFollowUp: Sendable {
+        let operationID: UUID
+        let purpose: ProviderPurpose
+        let prompt: String
+    }
+
     private struct State: Sendable {
         let expires: ContinuousClock.Instant
         var callsUsed = 0
@@ -505,7 +512,9 @@ public final class ProviderBatchConsent: Sendable {
         var settledReplies: [UUID: ProviderSceneReply] = [:]
         var lastOperationID: UUID?
         var lastReplyDigest: String?
+        var lastReplyText: String?
         var lastAnswerFailed = false
+        var dueFollowUp: DueFollowUp?
     }
 
     public let descriptor: SceneBatchDescriptor
@@ -531,13 +540,51 @@ public final class ProviderBatchConsent: Sendable {
         owner.withLock { $0.settledReplies[operationID] }
     }
 
-    /// Binding a follow-up must present: it references the exact prior reply and the frozen draft approval.
-    package var expectedFollowUpBinding: SceneFollowUpBinding? {
-        owner.withLock { state in
+    /// Constructs the only repair operation admissible for this batch. Its prompt is derived from the frozen
+    /// approved context, the exact settled prior reply, and the due validation report; no prompt text is caller-supplied.
+    public func repairOperation(report: ValidationReport) -> ProviderOperation? {
+        guard !report.isPass else { return nil }
+        return owner.withLock { state in
             guard !state.closed, ContinuousClock.now < state.expires,
-                  let operationID = state.lastOperationID, let digest = state.lastReplyDigest else { return nil }
-            return SceneFollowUpBinding(priorOperationID: operationID, priorReplyDigest: digest,
-                                        draftOperationID: descriptor.draftOperation.id)
+                  state.pending == nil, state.active == nil,
+                  state.callsUsed < descriptor.callCap, state.draftAdmitted,
+                  let priorID = state.lastOperationID, let digest = state.lastReplyDigest,
+                  let previous = state.lastReplyText,
+                  let prompt = ScenePromptBuilder.repairPrompt(context: descriptor.promptContext,
+                                                                previousScene: previous, report: report) else {
+                return nil
+            }
+            let binding = SceneFollowUpBinding(priorOperationID: priorID, priorReplyDigest: digest,
+                                               draftOperationID: descriptor.draftOperation.id)
+            let operation = ProviderOperation(id: UUID(), baseRevisionID: descriptor.baseRevisionID,
+                                              route: descriptor.route, purpose: .sceneRepair, prompt: prompt,
+                                              followUpBinding: binding)
+            state.dueFollowUp = DueFollowUp(operationID: operation.id, purpose: .sceneRepair, prompt: prompt)
+            return operation
+        }
+    }
+
+    /// Constructs the only revision operation admissible for this batch. Only lint findings from a valid
+    /// settled draft may schedule it, and the prompt is derived by the batch from frozen and settled state.
+    public func reviseOperation(findings: [SceneFollowUpFinding]) -> ProviderOperation? {
+        guard !findings.isEmpty, findings.count <= SceneLimits.maxNodes else { return nil }
+        return owner.withLock { state in
+            guard !state.closed, ContinuousClock.now < state.expires,
+                  state.pending == nil, state.active == nil,
+                  state.callsUsed < descriptor.callCap, state.draftAdmitted, !state.lastAnswerFailed,
+                  let priorID = state.lastOperationID, let digest = state.lastReplyDigest,
+                  let previous = state.lastReplyText,
+                  let prompt = ScenePromptBuilder.revisePrompt(context: descriptor.promptContext,
+                                                                previousScene: previous, findings: findings) else {
+                return nil
+            }
+            let binding = SceneFollowUpBinding(priorOperationID: priorID, priorReplyDigest: digest,
+                                               draftOperationID: descriptor.draftOperation.id)
+            let operation = ProviderOperation(id: UUID(), baseRevisionID: descriptor.baseRevisionID,
+                                              route: descriptor.route, purpose: .sceneRevise, prompt: prompt,
+                                              followUpBinding: binding)
+            state.dueFollowUp = DueFollowUp(operationID: operation.id, purpose: .sceneRevise, prompt: prompt)
+            return operation
         }
     }
 
@@ -579,7 +626,10 @@ public final class ProviderBatchConsent: Sendable {
                                                                         priorReplyDigest: priorDigest,
                                                                         draftOperationID: descriptor.draftOperation.id),
                       operation.purpose == purpose, state.draftAdmitted,
-                      !state.launched.contains(operation.id), operation.id != descriptor.draftOperation.id else {
+                      !state.launched.contains(operation.id), operation.id != descriptor.draftOperation.id,
+                      let due = state.dueFollowUp,
+                      due.operationID == operation.id, due.purpose == purpose,
+                      operation.prompt.utf8.elementsEqual(due.prompt.utf8) else {
                     state.closed = true
                     return .failure(.denied)
                 }
@@ -587,6 +637,7 @@ public final class ProviderBatchConsent: Sendable {
                     state.closed = true
                     return .failure(.denied)
                 }
+                state.dueFollowUp = nil
             default:
                 return .failure(.denied)
             }
@@ -628,6 +679,7 @@ public final class ProviderBatchConsent: Sendable {
         owner.withLock { state in
             if state.pending == operationID { state.pending = nil }
             if state.active == operationID { state.active = nil }
+            state.dueFollowUp = nil
             let payload: Data
             let failed: Bool
             switch result {
@@ -643,9 +695,14 @@ public final class ProviderBatchConsent: Sendable {
                 payload = reply
                 failed = true
             }
+            guard let text = String(data: payload, encoding: .utf8) else {
+                state.closed = true
+                return
+            }
             state.settledReplies[operationID] = ProviderSceneReply(operationID: operationID, payload: payload)
             state.lastOperationID = operationID
             state.lastReplyDigest = Asset.sha256(of: payload)
+            state.lastReplyText = text
             state.lastAnswerFailed = failed
         }
     }

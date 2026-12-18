@@ -236,16 +236,6 @@ private enum SceneFlowFixture {
             let shot = try #require(episode.shots.first)
             let workspace = ReviewWorkspace()
             let session = ReviewSession()
-            let route = try #require(ProviderRoute(provider: .claude, capability: .scene))
-            let identity = ProviderCLIIdentity(executable: try SceneFlowFixture.executable(), version: "1.2.3")
-            let proposal = try workspace.prepareScene(shotID: shot.id, via: route, identity: identity,
-                                                      style: .review, in: document, session: session)
-            #expect(workspace.sceneShotID == shot.id)
-            #expect(workspace.sceneStyle == .review)
-            #expect(proposal.request.baseRevisionID == base.id)
-            #expect(proposal.request.shotID == shot.id)
-            #expect(proposal.request.callCap == 3)
-
             let scene = SceneV1(style: .review, palette: ["#101010", "#F0F0F0"],
                                 background: .init(top: "p0", bottom: "p0"),
                                 nodes: [
@@ -260,43 +250,34 @@ private enum SceneFlowFixture {
                                     .init(id: "title", kind: .text, x: 0.5, y: 0.2, slot: .productName,
                                           size: 0.08, color: "#FFFFFF", align: .center, weight: .bold),
                                   ])
+            let fixture = try await OfflineSceneCLI.make(
+                draft: String(decoding: scene.canonicalBytes, as: UTF8.self),
+                revise: String(decoding: revised.canonicalBytes, as: UTF8.self))
+            defer { fixture.clean() }
+            let route = fixture.route
+            let identity = fixture.identity
+            let proposal = try workspace.prepareScene(shotID: shot.id, via: route, identity: identity,
+                                                      style: .review, in: document, session: session)
+            #expect(workspace.sceneShotID == shot.id)
+            #expect(workspace.sceneStyle == .review)
+            #expect(proposal.request.baseRevisionID == base.id)
+            #expect(proposal.request.shotID == shot.id)
+            #expect(proposal.request.callCap == 3)
+
             let report = SceneValidator.validate(scene, context: proposal.request.context, mode: .draft)
             #expect(report.isPass)
-            final class Recorder: @unchecked Sendable {
-                private let lock = NSLock()
-                private var values: [ProviderPurpose] = []
-                func add(_ purpose: ProviderPurpose) { lock.lock(); values.append(purpose); lock.unlock() }
-                var purposes: [ProviderPurpose] { lock.lock(); defer { lock.unlock() }; return values }
-            }
-            let recorder = Recorder()
-            let request = proposal.request
-            let authorization = SceneFlowFixture.authorization(request)
-            let client = ReviewProviderClient(
-                plan: { _, _, _, _, _ in .failure(.denied) },
-                still: { _, _, _, _ in .failure(.denied) },
-                sceneDraft: { operation, batch, auth, _ in
-                    recorder.add(operation.purpose)
-                    guard batch.descriptor.draftOperation.id == operation.id, auth == authorization else {
-                        return .failure(.denied)
-                    }
-                    return .success(scene)
-                },
-                sceneRepair: { operation, _, _, _ in
-                    recorder.add(operation.purpose)
-                    return .success(scene)
-                },
-                sceneRevise: { operation, _, _, _ in
-                    recorder.add(operation.purpose)
-                    return .success(revised)
-                })
+            let log = Review4OperationLog()
+            let authorization = fixture.authorization
+            let client = fixture.client(log)
             let confirmed = session.confirmScene(proposal, in: document, client: client,
                                                  activity: ProviderActivity(),
                                                  authorize: { $0 == route ? authorization : nil })
             let job = try #require(confirmed)
             await job.value
-            #expect(recorder.purposes == [.sceneDraft])
+            #expect(log.operations.map(\.purpose) == [.sceneDraft])
             #expect(session.sceneStatus == .ready)
-            #expect(session.sceneCallsUsed == 0)
+            #expect(session.sceneCallsUsed == 1)
+            #expect(fixture.sceneCallCount() == 1)
             let firstCandidate = try #require(session.sceneCandidate)
             #expect(firstCandidate.scene == scene)
             #expect(!firstCandidate.findings.isEmpty)
@@ -308,13 +289,14 @@ private enum SceneFlowFixture {
                                                            in: document, client: client, activity: ProviderActivity(),
                                                            authorize: { $0 == route ? authorization : nil })
             #expect(unsolicited == nil)
-            #expect(recorder.purposes == [.sceneDraft])
+            #expect(log.operations.map(\.purpose) == [.sceneDraft])
             let revise = session.followUpScene(proposal, in: document, client: client, activity: ProviderActivity(),
                                                authorize: { $0 == route ? authorization : nil })
             let reviseJob = try #require(revise)
             await reviseJob.value
-            #expect(recorder.purposes == [.sceneDraft, .sceneRevise])
-            #expect(session.sceneCallsUsed == 0)
+            #expect(log.operations.map(\.purpose) == [.sceneDraft, .sceneRevise])
+            #expect(session.sceneCallsUsed == 2)
+            #expect(fixture.sceneCallCount() == 2)
             #expect(session.sceneStatus == .ready)
             #expect(session.sceneFollowUpKind == nil)
             #expect(!session.canFollowUpScene)

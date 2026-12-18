@@ -6,20 +6,6 @@ import Testing
 @testable import StudioProviders
 @testable import CamStudio
 
-private final class Review4OperationLog: @unchecked Sendable {
-    private let lock = NSLock()
-    private var values: [ProviderOperation] = []
-
-    func add(_ operation: ProviderOperation) {
-        lock.lock(); values.append(operation); lock.unlock()
-    }
-
-    var operations: [ProviderOperation] {
-        lock.lock(); defer { lock.unlock() }
-        return values
-    }
-}
-
 private enum Review4SceneFixture {
     static func cleanScene() -> SceneV1 {
         SceneV1(style: .review, palette: ["#101010", "#F0F0F0"],
@@ -54,109 +40,6 @@ private enum Review4SceneFixture {
                       as: UTF8.self)
     }
 
-    static func codexEnvelope(_ text: String) throws -> String {
-        func record(_ fields: [String: Any]) throws -> String {
-            let data = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])
-            return String(decoding: data, as: UTF8.self) + "\n"
-        }
-        return try record(["type": "thread.started", "thread_id": "fixture-thread"])
-            + record(["type": "turn.started"])
-            + record(["type": "item.completed", "item": ["id": "1", "type": "agent_message", "text": text]])
-            + record(["type": "turn.completed",
-                      "usage": ["input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 1]])
-    }
-}
-
-private struct OfflineSceneCLI {
-    let root: URL
-    let process: ProviderProcess
-    let authoring: SceneAuthoring
-    let route: ProviderRoute
-    let identity: ProviderCLIIdentity
-    let authorization: ProviderAuthorization
-    let countURL: URL
-
-    static func make(draft: String, repair: String? = nil, revise: String? = nil) async throws -> OfflineSceneCLI {
-        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        do {
-            let count = root.appending(path: "scene-calls")
-            let probe = root.appending(path: "probe.jsonl")
-            let draftReply = root.appending(path: "draft.jsonl")
-            let repairReply = root.appending(path: "repair.jsonl")
-            let reviseReply = root.appending(path: "revise.jsonl")
-            let clean = Review4SceneFixture.json(Review4SceneFixture.cleanScene())
-            try Data(try Review4SceneFixture.codexEnvelope(ProviderQualificationService.probeSceneJSON).utf8).write(to: probe)
-            try Data(try Review4SceneFixture.codexEnvelope(draft).utf8).write(to: draftReply)
-            try Data(try Review4SceneFixture.codexEnvelope(repair ?? clean).utf8).write(to: repairReply)
-            try Data(try Review4SceneFixture.codexEnvelope(revise ?? clean).utf8).write(to: reviseReply)
-            let scriptPath = root.appending(path: "fake-scene-cli")
-            let script = """
-            #!/bin/sh
-            prompt=$(/bin/cat)
-            case "$prompt" in
-              *"Return exactly this JSON object"*) /bin/cat '\(probe.path)' ;;
-              *"Repair the previous scene"*)
-                printf 'repair\\n' >> '\(count.path)'
-                /bin/cat '\(repairReply.path)'
-                ;;
-              *"Revise the previous scene"*)
-                printf 'revise\\n' >> '\(count.path)'
-                /bin/cat '\(reviseReply.path)'
-                ;;
-              *"You write ONE SceneV1"*)
-                printf 'draft\\n' >> '\(count.path)'
-                /bin/cat '\(draftReply.path)'
-                ;;
-              *) exit 1 ;;
-            esac
-            """
-            try Data((script + "\n").utf8).write(to: scriptPath)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptPath.path)
-            let child = try #require(ExecutableIdentity.inspect(scriptPath))
-            let process = ProviderProcess(storage: root)
-            let service = ProviderQualificationService(process: process, testExecutable: child, version: "0.179.0")
-            let route = try #require(ProviderRoute(provider: .codex, capability: .scene))
-            let base = ProviderAuthorization(route: route, termsRead: true, enabled: true, paidFallbackDisabled: true)
-            let request = try await service.prepare(route, authorization: base).get()
-            _ = try await service.qualify(request, authorization: base,
-                                          consent: ProviderConsent(approving: request.operation)).get()
-            let authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
-                                                      paidFallbackDisabled: true, cliIdentity: request.identity)
-            let authoring = SceneAuthoring(process: process, testExecutable: child, version: "0.179.0")
-            return OfflineSceneCLI(root: root, process: process, authoring: authoring, route: route,
-                                   identity: request.identity, authorization: authorization, countURL: count)
-        } catch {
-            try? FileManager.default.removeItem(at: root)
-            throw error
-        }
-    }
-
-    func clean() { try? FileManager.default.removeItem(at: root) }
-
-    func sceneCallCount() -> Int {
-        guard let text = try? String(contentsOf: countURL, encoding: .utf8) else { return 0 }
-        return text.split(separator: "\n").count
-    }
-
-    func client(_ log: Review4OperationLog? = nil) -> ReviewProviderClient {
-        let authoring = self.authoring
-        return ReviewProviderClient(
-            plan: { _, _, _, _, _ in .failure(.denied) },
-            still: { _, _, _, _ in .failure(.denied) },
-            sceneDraft: { operation, batch, authorization, progress in
-                log?.add(operation)
-                return await authoring.sceneDraft(operation, batch: batch, authorization: authorization, progress: progress)
-            },
-            sceneRepair: { operation, batch, authorization, progress in
-                log?.add(operation)
-                return await authoring.sceneRepair(operation, batch: batch, authorization: authorization, progress: progress)
-            },
-            sceneRevise: { operation, batch, authorization, progress in
-                log?.add(operation)
-                return await authoring.sceneRevise(operation, batch: batch, authorization: authorization, progress: progress)
-            })
-    }
 }
 
 @MainActor
@@ -178,53 +61,22 @@ private func review4Setup(_ fixture: OfflineSceneCLI) throws
     try review4Setup(route: fixture.route, identity: fixture.identity)
 }
 
-@MainActor
-private func review4StubSetup() throws
-    -> (document: StudioDocument, session: ReviewSession, proposal: ReviewSession.SceneProposal, shotID: UUID) {
-    let route = try #require(ProviderRoute(provider: .codex, capability: .scene))
-    let executable = try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh")))
-    let identity = ProviderCLIIdentity(executable: executable, version: "1.2.3")
-    return try review4Setup(route: route, identity: identity)
-}
-
-private func review4StubClient(_ log: Review4OperationLog, draft: SceneV1,
-                               repair: SceneV1) -> ReviewProviderClient {
-    ReviewProviderClient(
-        plan: { _, _, _, _, _ in .failure(.denied) },
-        still: { _, _, _, _ in .failure(.denied) },
-        sceneDraft: { operation, _, _, _ in
-            log.add(operation)
-            return .success(draft)
-        },
-        sceneRepair: { operation, _, _, _ in
-            log.add(operation)
-            return .success(repair)
-        },
-        sceneRevise: { operation, _, _, _ in
-            log.add(operation)
-            return .success(draft)
-        })
-}
-
-private func review4Authorization(_ proposal: ReviewSession.SceneProposal) -> ProviderAuthorization {
-    ProviderAuthorization(route: proposal.request.route, termsRead: true, enabled: true,
-                          paidFallbackDisabled: true, cliIdentity: proposal.request.identity)
-}
-
 @Suite @MainActor struct Review4FollowUpTests {
     /// Finding 6: a module-visible follow-up call cannot send unsolicited repair text or substitute the prior reply.
     @Test func unsolicitedAndSubstitutedFollowUpsNeverReachTheRunner() async throws {
         try await StyleRelease.$override.withValue([.review: true]) {
             let clean = Review4SceneFixture.cleanScene()
 
-            let firstSetup = try review4StubSetup()
+            let cleanFixture = try await OfflineSceneCLI.make(draft: Review4SceneFixture.json(clean))
+            defer { cleanFixture.clean() }
+            let firstSetup = try review4Setup(cleanFixture)
             let firstLog = Review4OperationLog()
-            let firstClient = review4StubClient(firstLog, draft: clean, repair: clean)
-            let firstAuthorization = review4Authorization(firstSetup.proposal)
-            let firstRoute = firstSetup.proposal.request.route
+            let firstClient = cleanFixture.client(firstLog)
+            let firstAuthorization = firstSetup.proposal.batch.descriptor.route == cleanFixture.route
+                ? cleanFixture.authorization : nil
             let firstTask = firstSetup.session.confirmScene(firstSetup.proposal, in: firstSetup.document,
                                                             client: firstClient, activity: ProviderActivity(),
-                                                            authorize: { $0 == firstRoute ? firstAuthorization : nil })
+                                                            authorize: { _ in firstAuthorization })
             let first = try #require(firstTask)
             await first.value
             #expect(firstSetup.session.sceneStatus == .ready)
@@ -234,23 +86,26 @@ private func review4Authorization(_ proposal: ReviewSession.SceneProposal) -> Pr
                                                                       previousScene: "unapproved extra project text",
                                                                       in: firstSetup.document, client: firstClient,
                                                                       activity: ProviderActivity(),
-                                                                      authorize: { $0 == firstRoute ? firstAuthorization : nil })
+                                                                      authorize: { _ in firstAuthorization })
             #expect(unsolicited == nil)
             #expect(firstSetup.session.followUpScene(firstSetup.proposal, in: firstSetup.document, client: firstClient,
                                                       activity: ProviderActivity(),
-                                                      authorize: { $0 == firstRoute ? firstAuthorization : nil }) == nil)
+                                                      authorize: { _ in firstAuthorization }) == nil)
             #expect(firstLog.operations.map(\.purpose) == [.sceneDraft])
+            #expect(cleanFixture.sceneCallCount() == 1)
 
             // A locally invalid draft makes repair due, but a substituted previous reply is still refused.
-            let secondSetup = try review4StubSetup()
-            let secondLog = Review4OperationLog()
             let invalid = Review4SceneFixture.invalidScene()
-            let secondClient = review4StubClient(secondLog, draft: invalid, repair: clean)
-            let secondAuthorization = review4Authorization(secondSetup.proposal)
-            let secondRoute = secondSetup.proposal.request.route
+            let invalidFixture = try await OfflineSceneCLI.make(draft: Review4SceneFixture.json(invalid),
+                                                                 repair: Review4SceneFixture.json(clean))
+            defer { invalidFixture.clean() }
+            let secondSetup = try review4Setup(invalidFixture)
+            let secondLog = Review4OperationLog()
+            let secondClient = invalidFixture.client(secondLog)
+            let secondAuthorization = invalidFixture.authorization
             let secondDraftTask = secondSetup.session.confirmScene(secondSetup.proposal, in: secondSetup.document,
                                                                     client: secondClient, activity: ProviderActivity(),
-                                                                    authorize: { $0 == secondRoute ? secondAuthorization : nil })
+                                                                    authorize: { _ in secondAuthorization })
             let secondDraft = try #require(secondDraftTask)
             await secondDraft.value
             #expect(secondSetup.session.sceneFollowUpKind == .repair)
@@ -258,13 +113,13 @@ private func review4Authorization(_ proposal: ReviewSession.SceneProposal) -> Pr
                                                                        previousScene: "unapproved extra project text",
                                                                        in: secondSetup.document, client: secondClient,
                                                                        activity: ProviderActivity(),
-                                                                       authorize: { $0 == secondRoute ? secondAuthorization : nil })
+                                                                       authorize: { _ in secondAuthorization })
             #expect(substituted == nil)
             #expect(secondLog.operations.map(\.purpose) == [.sceneDraft])
 
             let repairTask = secondSetup.session.followUpScene(secondSetup.proposal, in: secondSetup.document,
                                                                client: secondClient, activity: ProviderActivity(),
-                                                               authorize: { $0 == secondRoute ? secondAuthorization : nil })
+                                                               authorize: { _ in secondAuthorization })
             let repair = try #require(repairTask)
             await repair.value
             #expect(secondSetup.session.sceneStatus == .ready)
@@ -275,7 +130,11 @@ private func review4Authorization(_ proposal: ReviewSession.SceneProposal) -> Pr
                 priorOperationID: draftOperation.id,
                 priorReplyDigest: Asset.sha256(of: invalid.canonicalBytes),
                 draftOperationID: secondSetup.proposal.batch.descriptor.draftOperation.id))
+            let encodedPrevious = String(decoding: try JSONEncoder().encode(Review4SceneFixture.json(invalid)),
+                                         as: UTF8.self)
+            #expect(repairOperation.prompt.contains(encodedPrevious))
             #expect(repairOperation.prompt.contains("unapproved extra project text") == false)
+            #expect(invalidFixture.sceneCallCount() == 2)
         }
     }
 
