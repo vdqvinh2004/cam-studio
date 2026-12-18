@@ -36,6 +36,18 @@ request; the last valid candidate, if any, stays a candidate. Each call re-check
 qualification and billing guards; any failure ends the request with a distinct reason. 001 single text calls are a
 batch of one. The exact wording is confirmed against the 001 provider contract (research R-04, T003, T004).
 
+Confirmed approval wording (English; Vietnamese copy in [R-04-consent](../evidence/R-04-consent.md)):
+"Generate a scene for this shot using **{vendor} — {text route}**? Allow **up to 3 calls per shot**: one draft and up to
+two follow-up calls to fix validation errors or revise the scene using text feedback. CamStudio sends the shot brief,
+selected approved facts, approved character names and permitted pose/expression IDs, and, for follow-ups, the previous
+scene and validation findings or text feedback. No images or attachments are sent. Calls may use your included
+subscription quota; no paid credits or extra usage are authorized. You can cancel at any time to stop further calls.
+Nothing is applied until you accept a valid scene."
+
+Output: Claude uses `--json-schema` (`structured_output` field only); Codex uses `--output-schema`, and its final text
+must parse as one JSON object. Neither needs fence stripping. Scene deadline: 240 s is not reachable through
+`ProviderProcess` (text capability is 120 s); owner choice pending, see [R-04-structured-output](../evidence/R-04-structured-output.md).
+
 ## Request flow
 
 1. Style must be released (OD-3). 2. User approves. 3. `sceneDraft`. 4. Core validates; on a validation refusal (not an uncertain outcome such as timeout or lost response) and calls left,
