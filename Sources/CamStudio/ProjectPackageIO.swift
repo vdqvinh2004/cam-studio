@@ -98,14 +98,15 @@ enum ProjectPackageIO {
 
     @discardableResult
     static func save(_ package: ProjectPackage, to url: URL, expecting token: UUID?,
-                     beforePublish: () throws -> Void = {}) throws -> ProjectPackage {
+                     beforePublish: () throws -> Void = {},
+                     onAssetWrite: ((String) throws -> Void)? = nil) throws -> ProjectPackage {
         let coordinator = NSFileCoordinator()
         var coordinationError: NSError?
         var result: Result<ProjectPackage, any Error>?
         coordinator.coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { url in
             result = Result {
                 try saveCoordinated(package, to: url, original: url, expecting: token, publicationToken: UUID(),
-                                    beforePublish: beforePublish)
+                                    beforePublish: beforePublish, onAssetWrite: onAssetWrite)
             }
         }
         if let coordinationError { throw coordinationError }
@@ -114,6 +115,10 @@ enum ProjectPackageIO {
     }
 
     static func readCoordinated(from url: URL) throws -> ProjectPackage {
+        try readCoordinated(from: url, includingMedia: true)
+    }
+
+    private static func readCoordinated(from url: URL, includingMedia: Bool) throws -> ProjectPackage {
         try withDirectory(path: url.path) { root in
             let files = try scan(root)
             let decoder = JSONDecoder()
@@ -159,6 +164,16 @@ enum ProjectPackageIO {
                                      episodes: episodes.map { $0.value.record(revisionID: $0.key.revisionID) },
                                      canonRevisionIDs: canon.map(\.id), assets: assets)
             try ProjectPackage(graph: graph, media: [:], episodes: episodes, canon: canon).validate()
+            guard includingMedia else {
+                var expected = consumed
+                for asset in assets {
+                    let path = try asset.relativePath()
+                    guard let size = files[path], size > 0 else { throw Issue.invalidLayout }
+                    expected.insert(path)
+                }
+                guard expected.count == files.count else { throw Issue.invalidLayout }
+                return ProjectPackage(graph: graph, media: [:], episodes: episodes, canon: canon)
+            }
             var media: [String: Data] = [:]
             for asset in assets {
                 let path = try asset.relativePath()
@@ -173,7 +188,8 @@ enum ProjectPackageIO {
     }
 
     static func saveCoordinated(_ package: ProjectPackage, to destination: URL, original: URL?, expecting token: UUID?,
-                                publicationToken: UUID, beforePublish: () throws -> Void = {}) throws -> ProjectPackage {
+                                publicationToken: UUID, beforePublish: () throws -> Void = {},
+                                onAssetWrite: ((String) throws -> Void)? = nil) throws -> ProjectPackage {
         let target = destination.standardizedFileURL
         let base = original?.standardizedFileURL
         let manager = FileManager.default
@@ -182,14 +198,18 @@ enum ProjectPackageIO {
         let staging = target.deletingLastPathComponent().appending(path: ".camstudio-\(UUID().uuidString).tmp")
         try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: staging) }
-        try write(next, to: staging)
+        var previous: ProjectPackage?
+        if token != nil, let base, try entryExists(at: base) {
+            previous = try readCoordinated(from: base, includingMedia: false)
+        }
+        try write(next, to: staging, base: base, previous: previous, onAssetWrite: onAssetWrite)
         try beforePublish()
 
         // Compare after staging, under SwiftUI's (or the standalone caller's) write coordination.
         if let token, let base {
-            let disk = try readCoordinated(from: base)
-            guard disk.graph.project.saveToken == token else { throw Issue.saveConflict }
-            try next.validate(extending: disk)
+            guard try manifestCoordinated(at: base).saveToken == token else { throw Issue.saveConflict }
+            guard let previous else { throw Issue.saveConflict }
+            try next.validate(extending: previous)
         } else if token != nil {
             throw Issue.saveConflict
         }
@@ -206,16 +226,19 @@ enum ProjectPackageIO {
         return next
     }
 
-    private static func write(_ snapshot: ProjectPackage, to root: URL) throws {
+    private static func write(_ snapshot: ProjectPackage, to root: URL, base: URL?,
+                              previous: ProjectPackage?, onAssetWrite: ((String) throws -> Void)?) throws {
         let manager = FileManager.default
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         var budget = Budget()
-        func put(_ path: String, _ bytes: Data) throws {
-            try budget.add(size: bytes.count, path: path)
-            let url = root.appending(path: path)
+        func writeBytes(_ bytes: Data, to url: URL) throws {
             try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try bytes.write(to: url, options: .withoutOverwriting)
+        }
+        func put(_ path: String, _ bytes: Data) throws {
+            try budget.add(size: bytes.count, path: path)
+            try writeBytes(bytes, to: root.appending(path: path))
         }
         let graph = snapshot.graph
         try put("manifest.json", encoder.encode(graph.project))
@@ -229,13 +252,35 @@ enum ProjectPackageIO {
         for (reference, episode) in snapshot.episodes {
             try put(episodePath(reference), encoder.encode(episode))
         }
+        let previousAssets = previous.map { package in
+            Dictionary(uniqueKeysWithValues: package.graph.assets.map { ($0.digest, $0) })
+        } ?? [:]
         guard snapshot.media.count == graph.assets.count else { throw Issue.invalidLayout }
         for asset in graph.assets {
             guard let bytes = snapshot.media[asset.digest] else { throw ProjectValidationError.missingAsset }
             guard bytes.count <= mediaLimit else { throw Issue.boundsExceeded }
-            try validateMedia(asset, bytes: bytes)
-            try put(asset.relativePath(), bytes)
+            let path = try asset.relativePath()
+            try budget.add(size: bytes.count, path: path)
+            if let base, previousAssets[asset.digest] == asset {
+                try cloneReusedAsset(at: base.appending(path: path), to: root.appending(path: path))
+            } else {
+                try validateMedia(asset, bytes: bytes)
+                try writeBytes(bytes, to: root.appending(path: path))
+                try onAssetWrite?(path)
+            }
         }
+    }
+
+    private static func cloneReusedAsset(at source: URL, to destination: URL) throws {
+        let manager = FileManager.default
+        try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if clonefile(source.path, destination.path, 0) == 0 { return }
+        let cloneErrno = errno
+        guard cloneErrno == EXDEV || cloneErrno == ENOTSUP else {
+            throw POSIXError(POSIXErrorCode(rawValue: cloneErrno) ?? .EIO)
+        }
+        if copyfile(source.path, destination.path, nil, copyfile_flags_t(COPYFILE_DATA)) == 0 { return }
+        throw posixError()
     }
 
     private static func validateMedia(_ asset: Asset, bytes: Data) throws {

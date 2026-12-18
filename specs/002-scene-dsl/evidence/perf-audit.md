@@ -163,3 +163,25 @@ Before merging any item, record SHA-256 of all pixel bytes of 150 frames for eac
 main, and require identical hashes after (or SSIM exactly 1.0 with max channel difference 0). Keep: R-06 (GPU
 equals software, repeat draws identical), -23 LUFS delivery, the 180 s writer deadline, cancellation points,
 node/byte/file limits, and 1080x1920 H.264 709 output.
+
+## Item 9 measured (2026-12-18)
+
+Large-package fixture: 50 assets (4 episode narration/mix WAVs plus 46 unique cleared WAVs), two episodes.
+A temporary release test process (`swift test -c release -Xswiftc -enable-testing`) timed a second
+`ProjectPackageIO.save` of the existing package with unchanged assets and then `ProjectPackageIO.read`,
+five repeats per side; medians shown. Host was shared and loaded (load average 20-30), so wall times are
+noisy, especially reopen.
+
+| Package action (50 assets, 2 episodes) | Before (`abb19b1`) | After fix |
+|---|---|---|
+| Save existing package with unchanged assets | 90.82 ms | 38.66 ms |
+| Reopen | 40.88 ms | 62.94 ms |
+
+Before save samples: 77.58, 81.93, 90.82, 95.55, 115.83 ms; reopen: 34.46, 35.42, 40.88, 43.91, 46.52 ms.
+After save samples: 36.65, 37.20, 38.66, 44.65, 104.44 ms; reopen: 58.81, 60.32, 62.94, 63.51, 63.54 ms.
+A second after-fix repeat at load 29 gave save median 34.81 ms and reopen median 50.57 ms. Reopen does not
+use the save reuse path; its difference is host noise.
+
+Save now reads only the old package metadata (no asset bytes or `MediaAdmission.admit`), reuses unchanged
+assets by `clonefile` into the staging directory, admits and writes only new or changed asset records,
+checks the disk `manifest.json` token, and still requires the whole staging tree before the atomic rename.

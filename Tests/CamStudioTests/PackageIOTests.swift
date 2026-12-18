@@ -210,6 +210,58 @@ import Testing
         }
     }
 
+    @Test func secondSaveWithNoChangesWritesNoAssets() throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Review.camstudio")
+            let first = try reviewFixture(in: .empty())
+            let saved = try ProjectPackageIO.save(first, to: url, expecting: nil)
+            var writes: [String] = []
+            let resaved = try ProjectPackageIO.save(saved, to: url, expecting: saved.graph.project.saveToken,
+                                                    onAssetWrite: { writes.append($0) })
+            #expect(writes.isEmpty)
+            #expect(resaved.graph.project.saveToken != saved.graph.project.saveToken)
+            let reopened = try ProjectPackageIO.read(from: url)
+            #expect(reopened.graph.project == resaved.graph.project)
+            #expect(reopened.media == first.media)
+        }
+    }
+
+    @Test func assetFailureMidSaveLeavesOldPackageIntact() throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Review.camstudio")
+            let first = try reviewFixture(in: .empty())
+            let saved = try ProjectPackageIO.save(first, to: url, expecting: nil)
+            let manifest = url.appending(path: "manifest.json")
+            let oldManifest = try Data(contentsOf: manifest)
+            let bytes = fixtureToneWAV(frequency: 1_234, frames: 4_800)
+            let extra = Asset(digest: Asset.sha256(of: bytes), kind: .music, format: .wav,
+                              provenance: .init(origin: .userImport, source: "Test", rights: "Original"),
+                              exportUse: .cleared)
+            var media = saved.media
+            media[extra.digest] = bytes
+            let withExtra = ProjectPackage(
+                graph: PackageGraph(project: saved.graph.project, revisions: saved.graph.revisions,
+                                    episodes: saved.graph.episodes, canonRevisionIDs: saved.graph.canonRevisionIDs,
+                                    assets: saved.graph.assets + [extra]),
+                media: media, episodes: saved.episodes, canon: saved.canon)
+            let next = try appendingRevision(to: withExtra)
+            var writes = 0
+            #expect(throws: CancellationError.self) {
+                try ProjectPackageIO.save(next, to: url, expecting: saved.graph.project.saveToken,
+                                          onAssetWrite: { _ in
+                                              writes += 1
+                                              throw CancellationError()
+                                          })
+            }
+            #expect(writes == 1)
+            #expect(try Data(contentsOf: manifest) == oldManifest)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == [url.lastPathComponent])
+            let reopened = try ProjectPackageIO.read(from: url)
+            #expect(reopened.graph.project == saved.graph.project)
+            #expect(reopened.media == saved.media)
+        }
+    }
+
     @Test func nativeWriterChecksOriginalBeforeWritingToAnEmptyReplacementDirectory() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
