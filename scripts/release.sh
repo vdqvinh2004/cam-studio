@@ -39,14 +39,19 @@ case "$music_out" in /*) ;; *) music_out=$root/$music_out ;; esac
 subset_programs=0,32,48,73
 
 voice_name=camstudio-voice-runtime-arm64.tar.gz
-voice_bytes=75377130
-voice_sha=24787a05221e3c7333605fcb7a8143adbde1e6c462c0c43e99d46f296fc179b6
+# The voice helper is signed with codesign, which embeds the current signing time (and changes
+# the CMS signature bytes), so its signed archive bytes vary clean to clean. Pin the composite
+# inputs hash and the unsigned payload hash (Mach-O signatures stripped) instead; both are
+# deterministic across clean builds. The music packs contain no signed binaries, so their
+# deterministic archive sizes and SHA-256 values are pinned exactly.
+voice_payload_sha=6d999616908c94c8f6543984ca129b7eebffb78171f51da790342dd92000637e
+voice_inputs_sha=71b7c0d1a2c08217157b87220d09a1f4544172e1e973d5e714fa8d2ad949afd3
 subset_name=camstudio-fluidr3-gm-subset-0-32-48-73.tar.gz
-subset_bytes=14237906
-subset_sha=451b7335ff4fbd82188082f3d4fede23ab3f0846995f6ee1ee906e2d3f290867
+subset_bytes=14237704
+subset_sha=71ff7d7bdbc1678b5f8069bb1ca89262a064ff0b1b7a166c4ea4f11acd5057d2
 full_name=camstudio-fluidr3-gm-pack.tar.gz
-full_bytes=131823867
-full_sha=c702eeb3b4b6dcb2fbb85e943b359524a685b05b3586f1c1c0bf0b94abd660dd
+full_bytes=131822967
+full_sha=2d33ad556b82581530868cc3ecedc8ac3bbcc09d79ce935f99122982c7cf6c7e
 
 check_pin() { # dir name bytes sha256: exact archive pin and a matching .sha256 sidecar
     f="$1/$2"
@@ -64,9 +69,12 @@ camkit_checks() { # label app
 
 # Helper and pack: the Media scripts verify structure and signing; the pins above verify identity.
 VOICE_RUNTIME_OUT="$voice_out" sh scripts/build-voice-runtime.sh --verify-only >/dev/null || fail "voice helper verification failed"
+voice_inputs=$(sh scripts/build-voice-runtime.sh --inputs-digest) || fail "voice helper inputs digest failed"
+[ "$voice_inputs" = "$voice_inputs_sha" ] || fail "voice helper inputs do not match their pin"
+voice_payload=$(sh scripts/build-voice-runtime.sh --payload-digest "$voice_out/$voice_name") || fail "voice helper payload digest failed"
+[ "$voice_payload" = "$voice_payload_sha" ] || fail "voice helper unsigned payload does not match its pin"
 MUSIC_PACK_OUT="$music_out" sh scripts/fetch-music-pack.sh --verify-only --subset "$subset_programs" || fail "subset music pack verification failed"
 MUSIC_PACK_OUT="$music_out" sh scripts/fetch-music-pack.sh --verify-only || fail "full music pack verification failed"
-check_pin "$voice_out" "$voice_name" "$voice_bytes" "$voice_sha"
 check_pin "$music_out" "$subset_name" "$subset_bytes" "$subset_sha"
 check_pin "$music_out" "$full_name" "$full_bytes" "$full_sha"
 

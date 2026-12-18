@@ -2,6 +2,10 @@
 # Fetch the pinned FluidR3 GM 3.1 bank by exact HTTPS URL + SHA-256, carry
 # Frank Wen's MIT notice, optionally derive a valid SF2 subset for selected GM
 # programs, and publish a pack tar.gz + manifest + SHA-256 in build/.
+# Archives are deterministic: sorted file list, uid/gid 0, empty owner names,
+# fixed 0644/0755 modes, pinned mtime (SOURCE_DATE_EPOCH), no xattrs or
+# AppleDouble, and gzip -n; the pinned full and subset archive hashes below are
+# updated only after two clean builds in separate empty output dirs match.
 #
 # Usage:
 #   sh scripts/fetch-music-pack.sh [--verify-only] [--subset PROGRAM[,PROGRAM...]]
@@ -43,6 +47,13 @@ case "$out" in /*) ;; *) out=$root/$out ;; esac
 cache_dir="$out/cache"
 bank_cache="$cache_dir/FluidR3_GM.sf2"
 full_archive_name=camstudio-fluidr3-gm-pack.tar.gz
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1767225600}
+archive_stamp=$(TZ=UTC date -u -r "$SOURCE_DATE_EPOCH" +%Y%m%d%H%M.%S)
+subset_archive_name=camstudio-fluidr3-gm-subset-0-32-48-73.tar.gz
+subset_archive_bytes=14237704
+subset_archive_sha=71ff7d7bdbc1678b5f8069bb1ca89262a064ff0b1b7a166c4ea4f11acd5057d2
+full_archive_bytes=131822967
+full_archive_sha=2d33ad556b82581530868cc3ecedc8ac3bbcc09d79ce935f99122982c7cf6c7e
 
 fail() { printf >&2 'MUSIC_PACK_FAIL: %s\n' "$*"; exit 1; }
 note() { printf 'MUSIC_PACK: %s\n' "$*"; }
@@ -773,12 +784,38 @@ PY
 verify_internal_manifest "$pack_root"
 verify_pack_contents "$pack_root" "$subset"
 
-note "creating pack archive"
+note "creating pack archive (reproducible)"
+# Normalize permissions and timestamps so two clean builds yield identical bytes.
+chmod 0755 "$tmp/root" "$pack_root"
+find "$pack_root" -type f -exec chmod 0644 {} +
+find "$pack_root" ! -type d -exec touch -h -t "$archive_stamp" {} +
+find "$pack_root" -type d | LC_ALL=C sort -r | while IFS= read -r _d; do
+    touch -t "$archive_stamp" "$_d"
+done
 tmp_archive="$out/.$archive_name.$$"
-rm -f "$tmp_archive"
-COPYFILE_DISABLE=1 tar --no-xattrs -czf "$tmp_archive" -C "$tmp/root" "$pack_dir_name" \
-    || { rm -f "$tmp_archive"; fail "pack tar failed"; }
+tmp_tar="$out/.$archive_name.$$.tar"
+rm -f "$tmp_archive" "$tmp_tar"
+(
+    cd "$tmp/root"
+    find "$pack_dir_name" -print | LC_ALL=C sort | \
+        COPYFILE_DISABLE=1 tar --no-recursion --uid 0 --gid 0 --uname "" --gname "" \
+            --no-xattrs --no-mac-metadata --no-acls --no-fflags \
+            -cf "$tmp_tar" -T -
+) || { rm -f "$tmp_tar" "$tmp_archive"; fail "pack tar failed"; }
+gzip -n -c "$tmp_tar" > "$tmp_archive" || { rm -f "$tmp_tar" "$tmp_archive"; fail "pack gzip failed"; }
+rm -f "$tmp_tar"
+archive_bytes=$(wc -c < "$tmp_archive" | tr -d '[:space:]')
 archive_sha=$(shasum -a 256 "$tmp_archive" | awk '{ print $1 }')
+case "$archive_name" in
+    "$full_archive_name")
+        [ "$archive_bytes" = "$full_archive_bytes" ] || { rm -f "$tmp_archive"; fail "$archive_name size does not match its pin"; }
+        [ "$archive_sha" = "$full_archive_sha" ] || { rm -f "$tmp_archive"; fail "$archive_name SHA-256 does not match its pin"; }
+        ;;
+    "$subset_archive_name")
+        [ "$archive_bytes" = "$subset_archive_bytes" ] || { rm -f "$tmp_archive"; fail "$archive_name size does not match its pin"; }
+        [ "$archive_sha" = "$subset_archive_sha" ] || { rm -f "$tmp_archive"; fail "$archive_name SHA-256 does not match its pin"; }
+        ;;
+esac
 printf '%s  %s\n' "$archive_sha" "$archive_name" > "$sha_file.tmp.$$"
 mv "$tmp_archive" "$archive"
 mv "$sha_file.tmp.$$" "$sha_file"

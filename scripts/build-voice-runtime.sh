@@ -3,8 +3,20 @@
 # Mach-O, carry wheel/model notices, and produce a verified tar.gz + SHA-256.
 # Build-time downloads are limited to exact pinned URLs; runtime installs nothing.
 #
+# Reproducibility: the archive is deterministic (sorted entries, uid/gid 0, empty owner names,
+# fixed permissions and pinned mtime, no xattrs or AppleDouble, gzip -n), and console scripts
+# and RECORD hashes are normalized to remove the staging path. Mach-O inputs are signed with
+# codesign --timestamp=none, but codesign still embeds the current signing time (and changes the
+# RSA CMS signature bytes), so the signed archive bytes cannot be identical between runs.
+# Instead the script pins the hash of the pinned inputs and the hash of the unsigned payload
+# (all payload files with Mach-O LC_CODE_SIGNATURE blobs stripped and normalized modes);
+# both are stable across clean builds and are checked by this script and scripts/release.sh.
+# The actual signed archive SHA-256 is recorded in its .sha256 sidecar for publication.
+#
 # Usage:
 #   sh scripts/build-voice-runtime.sh [--verify-only] [--app APP] [--identity ID]
+#   sh scripts/build-voice-runtime.sh --inputs-digest
+#   sh scripts/build-voice-runtime.sh --payload-digest ARCHIVE
 #   VOICE_RUNTIME_OUT=build/voice-runtime VOICE_RUNTIME_CACHE=... (optional)
 set -eu
 
@@ -13,15 +25,21 @@ root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 cd "$root"
 
 usage() {
-    printf >&2 'Usage: %s [--verify-only] [--app CAMSTUDIO_APP] [--identity CODESIGN_IDENTITY]\n' "$0"
+    printf >&2 'Usage: %s [--verify-only] [--app CAMSTUDIO_APP] [--identity CODESIGN_IDENTITY] [--inputs-digest | --payload-digest ARCHIVE]\n' "$0"
 }
 
 verify_only=0
 app=${CAMSTUDIO_APP:-$root/.build/app/CamStudio.app}
 identity=${CODESIGN_IDENTITY:-${CAMSTUDIO_SIGN_IDENTITY:-}}
+digest_mode=""
+payload_archive=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --verify-only) verify_only=1 ;;
+        --inputs-digest) digest_mode=inputs ;;
+        --payload-digest)
+            [ "$#" -ge 2 ] || { usage; exit 2; }
+            payload_archive=$2; shift ;;
         --app)
             [ "$#" -ge 2 ] || { usage; exit 2; }
             app=$2; shift ;;
@@ -44,6 +62,14 @@ runtime="$stage_root/voice-runtime"
 archive="$out/camstudio-voice-runtime-arm64.tar.gz"
 archive_name=camstudio-voice-runtime-arm64.tar.gz
 sha_file="$archive.sha256"
+# Reproducible archive: sorted entries, uid/gid 0, empty owner names, fixed permissions/mtime,
+# no xattrs or AppleDouble and gzip -n.
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1767225600}
+archive_stamp=$(TZ=UTC date -u -r "$SOURCE_DATE_EPOCH" +%Y%m%d%H%M.%S)
+# Pins: composite hash of the pinned input manifests/sources and unsigned payload hash.
+# Updated only after two clean builds in separate empty output dirs match.
+voice_inputs_sha=71b7c0d1a2c08217157b87220d09a1f4544172e1e973d5e714fa8d2ad949afd3
+voice_payload_sha=6d999616908c94c8f6543984ca129b7eebffb78171f51da790342dd92000637e
 kit="$root/.build/checkouts/cam-kit"
 lock="$root/Sources/StudioMedia/VoiceRuntime/python-arm64.lock"
 requirements="$root/Sources/StudioMedia/VoiceRuntime/requirements-arm64.lock"
@@ -59,6 +85,106 @@ verify_pin() { # path bytes sha256
     digest=$(shasum -a 256 < "$1") || return 1
     [ "${digest%% *}" = "$3" ]
 }
+
+inputs_digest() { # composite SHA-256 of the pinned input manifests and local sources
+    python3 - "$root" <<'PY'
+import hashlib
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+paths = [
+    "Sources/StudioMedia/VoiceRuntime/python-arm64.lock",
+    "Sources/StudioMedia/VoiceRuntime/requirements-arm64.lock",
+    "Sources/StudioMedia/VoiceRuntime/wheelhouse-arm64.tsv",
+    "Sources/StudioMedia/VoiceRuntime/render.py",
+    "Sources/StudioMedia/VoiceRuntime/COPYING.FluidR3",
+]
+digest = hashlib.sha256()
+for rel in paths:
+    path = root / rel
+    if not path.is_file():
+        raise SystemExit(f"missing pinned input: {rel}")
+    digest.update(rel.encode("utf-8") + b"\0" + hashlib.sha256(path.read_bytes()).hexdigest().encode("ascii") + b"\n")
+print(digest.hexdigest())
+PY
+}
+
+payload_digest() { # runtime-root: SHA-256 of unsigned payload (Mach-O signatures stripped, fixed modes)
+    python3 - "$1" <<'PY'
+import hashlib
+from pathlib import Path
+import struct
+import sys
+import unicodedata
+
+root = Path(sys.argv[1])
+
+def strip_signature(data):
+    if len(data) < 32 or data[:4] != b"\xcf\xfa\xed\xfe":
+        return data
+    ncmds = struct.unpack_from("<I", data, 16)[0]
+    pos = 32
+    for _ in range(ncmds):
+        if pos + 8 > len(data):
+            raise SystemExit("truncated Mach-O load command")
+        cmd, cmdsize = struct.unpack_from("<II", data, pos)
+        if cmdsize < 8 or pos + cmdsize > len(data):
+            raise SystemExit("bad Mach-O load command")
+        if cmd == 0x1d:
+            dataoff, datasize = struct.unpack_from("<II", data, pos + 8)
+            if dataoff > len(data) or dataoff + datasize > len(data):
+                raise SystemExit("bad Mach-O code signature range")
+            return data[:dataoff]
+        pos += cmdsize
+    return data
+
+entries = []
+for path in root.rglob("*"):
+    if path.is_symlink() or not path.is_file():
+        continue
+    rel = unicodedata.normalize("NFD", path.relative_to(root).as_posix())
+    if rel == "MANIFEST.sha256":
+        continue
+    entries.append((rel, path))
+digest = hashlib.sha256()
+for rel, path in sorted(entries, key=lambda item: item[0]):
+    mode = "755" if (path.stat().st_mode & 0o111) else "644"
+    body = strip_signature(path.read_bytes())
+    digest.update(f"{rel}\0{mode}\0{hashlib.sha256(body).hexdigest()}\n".encode("utf-8"))
+print(digest.hexdigest())
+PY
+}
+
+verify_gzip_stream() { # archive: single gzip stream with normalized (zero) header mtime and no trailing data
+    python3 - "$1" <<'PY'
+import sys
+import zlib
+data = open(sys.argv[1], "rb").read()
+if len(data) < 10 or data[:2] != b"\x1f\x8b" or data[4:8] != b"\x00\x00\x00\x00":
+    raise SystemExit("archive gzip header is missing or not normalized")
+stream = zlib.decompressobj(16 + zlib.MAX_WBITS)
+stream.decompress(data)
+stream.flush()
+if not stream.eof or stream.unused_data:
+    raise SystemExit("archive is not one complete gzip stream")
+PY
+}
+
+if [ "$digest_mode" = "inputs" ]; then
+    inputs_digest
+    exit 0
+fi
+if [ -n "$payload_archive" ]; then
+    [ -f "$payload_archive" ] && [ ! -L "$payload_archive" ] || fail "missing archive: $payload_archive"
+    verify_gzip_stream "$payload_archive" || fail "archive gzip stream is corrupt or has trailing data"
+    _pd=$(mktemp -d "${TMPDIR:-/tmp}/camstudio-voice-payload.XXXXXXXX") || fail "cannot create digest directory"
+    tar -xzf "$payload_archive" -C "$_pd" >/dev/null 2>&1 || { rm -rf "$_pd"; fail "cannot extract archive for payload digest"; }
+    _result=$(payload_digest "$_pd/voice-runtime") || { rm -rf "$_pd"; fail "cannot compute payload digest"; }
+    rm -rf "$_pd"
+    printf '%s\n' "$_result"
+    exit 0
+fi
 
 fetch_pinned() { # path bytes sha256 url
     _file=$1; _bytes=$2; _sha=$3; _url=$4
@@ -218,6 +344,7 @@ verify_archive() { # phase runs inside callers
     [ "$_expected_name" = "$archive_name" ] || fail "SHA-256 manifest names the wrong archive"
     _actual_sha=$(shasum -a 256 < "$archive")
     [ "${_actual_sha%% *}" = "$_expected_sha" ] || fail "archive SHA-256 mismatch"
+    verify_gzip_stream "$archive" || fail "archive gzip stream is corrupt or has trailing data"
 
     _v=$(mktemp -d "${TMPDIR:-/tmp}/camstudio-voice-verify.XXXXXXXX") || fail "cannot create verify directory"
     if ! (
@@ -228,6 +355,8 @@ verify_archive() { # phase runs inside callers
         verify_runtime_files "$_r"
         verify_macho "$_r" "$_v"
         verify_manifest "$_r"
+        _payload=$(payload_digest "$_r")
+        [ "$_payload" = "$voice_payload_sha" ] || { echo "unsigned payload does not match its pin" >&2; exit 1; }
         smoke_test "$_r" "$_v/smoke"
         note "archive verification passed: $_expected_sha"
     ); then
@@ -247,6 +376,7 @@ if [ "$verify_only" = 1 ]; then
 fi
 
 # Build mode: determine signing identity before touching outputs.
+[ "$(inputs_digest)" = "$voice_inputs_sha" ] || fail "pinned voice inputs do not match their pin"
 if [ -z "$identity" ] && /usr/bin/security find-identity -v -p codesigning 2>/dev/null \
         | grep -q F13E5527F7F83774C9AB9F60534DBEF7F2A2892B; then
     identity=F13E5527F7F83774C9AB9F60534DBEF7F2A2892B
@@ -328,6 +458,51 @@ rm -rf "$site/pip" "$site"/pip-*.dist-info "$site/README.txt" \
 find "$runtime" -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
 find "$runtime" -type f -name '*.pyc' -delete 2>/dev/null || true
 find "$runtime" -type l -delete 2>/dev/null || true
+
+# Console entry-point shebangs embed the absolute staging path; rewrite them to a relocatable
+# relative interpreter path and refresh their RECORD hashes so separate build dirs match.
+"$runtime/bin/python3.12" -I -B - "$runtime" <<'PY'
+import base64
+import hashlib
+from pathlib import Path
+import sys
+
+runtime = Path(sys.argv[1])
+site = runtime / "lib/python3.12/site-packages"
+shebang = (
+    "#!/bin/sh\n"
+    "'''exec' \"$(dirname \"$0\")/../../../../bin/python3.12\" \"$0\" \"$@\"\n"
+    "' '''\n"
+).encode("utf-8")
+changed = {}
+bin_dir = site / "bin"
+if bin_dir.is_dir():
+    for path in sorted(bin_dir.iterdir()):
+        if not path.is_file() or path.is_symlink():
+            continue
+        data = path.read_bytes()
+        first, sep, rest = data.partition(b"\n")
+        if first.startswith(b"#!") and b"/bin/python3.12" in first and bytes(runtime) in first:
+            updated = shebang + rest
+            path.write_bytes(updated)
+            changed[path.relative_to(site).as_posix()] = updated
+for record in sorted(site.glob("*.dist-info/RECORD")):
+    original = record.read_text(encoding="utf-8")
+    lines = original.splitlines()
+    updated_lines = []
+    dirty = False
+    for line in lines:
+        name = line.split(",", 1)[0]
+        if name in changed:
+            data = changed[name]
+            digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode("ascii")
+            updated_lines.append(f"{name},sha256={digest},{len(data)}")
+            dirty = True
+        else:
+            updated_lines.append(line)
+    if dirty:
+        record.write_text("\n".join(updated_lines) + ("\n" if original.endswith("\n") else ""), encoding="utf-8")
+PY
 
 cp "$render" "$runtime/render.py"
 mkdir -p "$runtime/Licenses"
@@ -706,11 +881,30 @@ mv "$work/MANIFEST.sha256" "$runtime/MANIFEST.sha256"
 run_camkit "before archive"
 verify_manifest "$runtime"
 
-note "creating archive"
+note "creating archive (reproducible)"
+# Normalize permissions and timestamps so two clean builds yield identical bytes.
+chmod 0755 "$stage_root" "$runtime"
+find "$runtime" -type d -exec chmod 0755 {} +
+find "$runtime" -type f | while IFS= read -r _f; do
+    if [ -x "$_f" ]; then chmod 0755 "$_f"; else chmod 0644 "$_f"; fi
+done
+find "$runtime" ! -type d -exec touch -h -t "$archive_stamp" {} +
+find "$runtime" -type d | LC_ALL=C sort -r | while IFS= read -r _d; do
+    touch -t "$archive_stamp" "$_d"
+done
+[ "$(payload_digest "$runtime")" = "$voice_payload_sha" ] || fail "unsigned payload does not match its pin"
 tmp_archive="$out/.$archive_name.$$"
-rm -f "$tmp_archive"
-COPYFILE_DISABLE=1 tar --no-xattrs -czf "$tmp_archive" -C "$stage_root" voice-runtime \
-    || { rm -f "$tmp_archive"; fail "tar failed"; }
+tmp_tar="$out/.$archive_name.$$.tar"
+rm -f "$tmp_archive" "$tmp_tar"
+(
+    cd "$stage_root"
+    find voice-runtime -print | LC_ALL=C sort | \
+        COPYFILE_DISABLE=1 tar --no-recursion --uid 0 --gid 0 --uname "" --gname "" \
+            --no-xattrs --no-mac-metadata --no-acls --no-fflags \
+            -cf "$tmp_tar" -T -
+) || { rm -f "$tmp_tar" "$tmp_archive"; fail "tar failed"; }
+gzip -n -c "$tmp_tar" > "$tmp_archive" || { rm -f "$tmp_tar" "$tmp_archive"; fail "gzip failed"; }
+rm -f "$tmp_tar"
 archive_sha=$(shasum -a 256 "$tmp_archive" | awk '{ print $1 }')
 printf '%s  %s\n' "$archive_sha" "$archive_name" > "$sha_file.tmp.$$"
 mv "$tmp_archive" "$archive"
