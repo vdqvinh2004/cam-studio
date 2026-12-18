@@ -1,5 +1,6 @@
 import Foundation
 import StudioCore
+import StudioMedia
 import Testing
 @testable import CamStudio
 
@@ -61,5 +62,33 @@ import Testing
         #expect(throws: ScopedEditError.noChange) {
             try session.prepareEdit(.gradeScene(shotID: shot, grade: document.activeEpisode!.shots[0].visual.grade), in: document)
         }
+    }
+
+    @Test func commitReusesIdenticalAssetRecordAndRefusesADifferentRecordForTheSameHash() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let document = try await ReviewFixture.makeProject(in: root).document
+        let episode = try #require(document.activeEpisode)
+        let stored = try #require(document.package.graph.assets.first)
+        let bytes = try #require(document.package.media[stored.digest])
+        let session = ReviewSession()
+        let undo = UndoManager()
+
+        let different = Asset(digest: stored.digest, kind: stored.kind, format: stored.format,
+                              provenance: .init(origin: .userImport, source: "Other source", rights: "Other rights"),
+                              exportUse: stored.exportUse)
+        #expect(different != stored)
+        let before = document.package.graph.assets
+        #expect(throws: (any Error).self) {
+            try session.commit(episode, adding: [try MediaAdmission.admit(different, bytes: bytes)], in: document, undo: undo)
+        }
+        #expect(document.package.graph.assets == before)
+
+        let headBefore = document.head?.id
+        try session.commit(episode, adding: [try MediaAdmission.admit(stored, bytes: bytes)], in: document, undo: undo)
+        #expect(document.head?.id != headBefore)
+        #expect(document.package.graph.assets == before)
+        #expect(document.package.graph.assets.filter { $0.digest == stored.digest } == [stored])
     }
 }

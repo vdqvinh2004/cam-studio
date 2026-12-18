@@ -302,7 +302,7 @@ struct ReviewProviderClient: Sendable {
         return Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID, shots: shots, editions: episode.editions)
     }
 
-    private func commit(_ episode: Episode, adding created: [MediaAdmission.Admitted], in document: StudioDocument, undo: UndoManager) throws {
+    func commit(_ episode: Episode, adding created: [MediaAdmission.Admitted], in document: StudioDocument, undo: UndoManager) throws {
         let package = document.package
         guard let base = document.head, let index = base.snapshot.episodes.firstIndex(where: { $0.episodeID == episode.id }) else {
             throw ProjectPackageIO.Issue.saveConflict
