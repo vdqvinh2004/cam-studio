@@ -24,7 +24,7 @@ import StudioProviders
 
     init(defaults: UserDefaults, discover: @escaping @Sendable () async -> [ProviderRouteStatus] = { await ProviderDetection().discover() },
          storage: URL = URL.applicationSupportDirectory.appending(path: "CamStudio", directoryHint: .isDirectory),
-         qualificationClient: QualificationClient? = nil) {
+         qualificationClient: QualificationClient? = nil, client: ReviewProviderClient? = nil) {
         self.defaults = defaults
         self.discover = discover
         self.storage = storage
@@ -34,7 +34,7 @@ import StudioProviders
         })
         enabled = Set(defaults.stringArray(forKey: "studio.enabledProviderRoutes") ?? [])
         billingAttestations = Set(ProviderVendor.allCases.filter { defaults.bool(forKey: Self.billingAttestationKey($0)) })
-        client = .installed(storage: storage)
+        self.client = client ?? .installed(storage: storage)
     }
 
     func refresh() async {
@@ -97,7 +97,8 @@ import StudioProviders
             return
         }
         qualifications[route] = (request.identity, .running)
-        let authorization = ProviderAuthorization(route: route, termsRead: termsRead, enabled: isEnabled(route), paidFallbackDisabled: billingAttested)
+        let authorization = ProviderAuthorization(route: route, termsRead: termsRead, enabled: isEnabled(route),
+                                                  paidFallbackDisabled: billingAttested, cliIdentity: request.identity)
         switch await qualificationClient.run(request, authorization, ProviderConsent(approving: request.operation)) {
         case .success:
             qualifications[route] = (request.identity, .passed)

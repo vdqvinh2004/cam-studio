@@ -157,7 +157,9 @@ private let planContext = ProviderPlanContext(episodeID: episodeID, canonRevisio
     let adapter = TextPlanning(storage: files.root)
     for vendor in ProviderVendor.allCases {
         let operation = planOperation(vendor)
-        let result = await adapter.plan(operation, consent: ProviderConsent(approving: operation), context: planContext)
+        let disabled = ProviderAuthorization(route: operation.route, termsRead: true, enabled: false, paidFallbackDisabled: true)
+        let result = await adapter.plan(operation, consent: ProviderConsent(approving: operation), context: planContext,
+                                        authorization: disabled)
         #expect(result.failure == .denied)
     }
     #expect(try FileManager.default.contentsOfDirectory(atPath: files.root.path).isEmpty)

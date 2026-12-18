@@ -45,7 +45,7 @@ public struct TextPlanning: Sendable {
     }
 
     public func plan(_ operation: ProviderOperation, consent: ProviderConsent, context: ProviderPlanContext,
-                     authorization: ProviderAuthorization? = nil, explicitChoice: URL? = nil,
+                     authorization: ProviderAuthorization, explicitChoice: URL? = nil,
                      progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in }) async -> Result<Episode, ProviderFailure> {
         guard operation.purpose == .plan else { return .failure(.denied) }
         return await run(operation, consent: consent, authorization: authorization, explicitChoice: explicitChoice,
@@ -55,7 +55,7 @@ public struct TextPlanning: Sendable {
     }
 
     public func edit(_ operation: ProviderOperation, consent: ProviderConsent, context: ProviderEditContext,
-                     authorization: ProviderAuthorization? = nil, explicitChoice: URL? = nil,
+                     authorization: ProviderAuthorization, explicitChoice: URL? = nil,
                      progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in }) async -> Result<EditIntent, ProviderFailure> {
         guard operation.purpose == .edit else { return .failure(.denied) }
         return await run(operation, consent: consent, authorization: authorization, explicitChoice: explicitChoice,
@@ -65,7 +65,7 @@ public struct TextPlanning: Sendable {
     }
 
     private func run<Candidate: Sendable>(_ operation: ProviderOperation, consent: ProviderConsent,
-                                          authorization: ProviderAuthorization?, explicitChoice: URL?, shape: ProviderShape,
+                                          authorization: ProviderAuthorization, explicitChoice: URL?, shape: ProviderShape,
                                           progress: @escaping @Sendable (ProviderProgress) -> Void,
                                           decode: @escaping @Sendable ([String: Any]) -> Result<Candidate, ProviderFailure>) async
         -> Result<Candidate, ProviderFailure> {

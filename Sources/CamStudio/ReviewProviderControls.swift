@@ -93,8 +93,7 @@ struct ReviewProviderControls: View {
                         .keyboardShortcut(.cancelAction)
                     Button(studioText("Send This Request")) {
                         guard let undoManager else { return }
-                        session.confirm(request, in: document, undo: undoManager, client: settings.providers.client,
-                                        activity: settings.providers.activity, authorize: authorization)
+                        session.confirm(request, in: document, undo: undoManager, settings: settings)
                         proposal = nil
                     }
                     .buttonStyle(.borderedProminent)
@@ -109,11 +108,7 @@ struct ReviewProviderControls: View {
     private var blocked: Bool { undoManager == nil || settings.providers.activity.busy }
 
     private func canUse(_ route: ProviderRoute) -> Bool {
-        authorization(route) != nil
-    }
-
-    private func authorization(_ route: ProviderRoute) -> ProviderAuthorization? {
-        settings.providers.authorization(for: route, termsRead: !settings.showsTermsNotice)
+        settings.providerAuthorization(for: route) != nil
     }
 
     private func stage(_ prepare: () throws -> ReviewSession.Proposal) {
