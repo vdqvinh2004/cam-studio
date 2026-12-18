@@ -190,18 +190,48 @@ enum PortraitMovie {
         while nextFrame < frameCount || nextAudio < audioFrames {
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline, writer.status == .writing else { throw Issue.encodeFailed }
-            if nextFrame < frameCount {
-                if stagedFrame == nil {
-                    do { stagedFrame = try await source.frame(in: pool) }
-                    catch let error as CVError where error.rawValue == CVError.wouldExceedAllocationThreshold.rawValue {
-                        // Pool momentarily full while the writer holds buffers; wait before retrying.
-                        try await Task.sleep(for: .milliseconds(2))
-                    }
+            if nextFrame < frameCount, stagedFrame == nil {
+                do { stagedFrame = try await source.frame(in: pool) }
+                catch let error as CVError where error.rawValue == CVError.wouldExceedAllocationThreshold.rawValue {
+                    // Pool momentarily full while the writer holds buffers; wait before retrying.
+                    try await Task.sleep(for: .milliseconds(2))
                 }
+            }
+            var pendingAudio: (count: Int, sample: CMReadySampleBuffer<CMSampleBuffer.DynamicContent>)?
+            if let audio, let pcmFormat, nextAudio < audioFrames {
+                let count = min(4096, audioFrames - nextAudio)
+                pendingAudio = (count, try autoreleasepool {
+                    try pcmBuffer(audio, start: nextAudio, count: count, format: pcmFormat)
+                })
+            }
+            if let frame = stagedFrame, let pendingAudio, let sound {
+                // Video and audio appends must run together: the writer may hold either input until the other has data.
+                let pixelsBox = UncheckedSendable(value: pixels)
+                let soundBox = UncheckedSendable(value: sound)
+                let frameBox = UncheckedSendable(value: frame)
+                let sampleBox = UncheckedSendable(value: pendingAudio.sample)
+                let time = CMTime(value: Int64(nextFrame), timescale: fps)
+                try await withThrowingTaskGroup(of: Void.self) { group in
+                    group.addTask { try await pixelsBox.value.append(frameBox.value, with: time) }
+                    group.addTask { try await soundBox.value.append(sampleBox.value) }
+                    try await group.waitForAll()
+                }
+                stagedFrame = nil
+                nextFrame += 1
+                try autoreleasepool {
+                    progress(nextFrame)
+                    if nextFrame.isMultiple(of: Int(fps)),
+                       let fileSize = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                       fileSize > ReviewExport.maximumMovieBytes { throw Issue.outputLimit }
+                }
+                if nextFrame == frameCount { pixels.finish() }
+                nextAudio += pendingAudio.count
+                if nextAudio == audioFrames { sound.finish() }
+            } else {
                 if let frame = stagedFrame {
                     try await pixels.append(frame, with: CMTime(value: Int64(nextFrame), timescale: fps))
-                    nextFrame += 1
                     stagedFrame = nil
+                    nextFrame += 1
                     try autoreleasepool {
                         progress(nextFrame)
                         if nextFrame.isMultiple(of: Int(fps)),
@@ -210,15 +240,11 @@ enum PortraitMovie {
                     }
                     if nextFrame == frameCount { pixels.finish() }
                 }
-            }
-            if let audio, let sound, let pcmFormat, nextAudio < audioFrames {
-                let count = min(4096, audioFrames - nextAudio)
-                let sample = try autoreleasepool {
-                    try pcmBuffer(audio, start: nextAudio, count: count, format: pcmFormat)
+                if let sound, let pendingAudio {
+                    try await sound.append(pendingAudio.sample)
+                    nextAudio += pendingAudio.count
+                    if nextAudio == audioFrames { sound.finish() }
                 }
-                try await sound.append(sample)
-                nextAudio += count
-                if nextAudio == audioFrames { sound.finish() }
             }
         }
         watchdog.cancel()

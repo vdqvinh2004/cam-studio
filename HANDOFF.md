@@ -15,6 +15,10 @@ Lane: `Sources/StudioMedia/SceneEffects.swift` and export loop (`Sources/StudioM
 - [ ] Append numbers to perf-audit.md; remove temp PerfAuditTests.swift; full build+test; final push main
 - [ ] Full `swift build` + `swift test` foreground, push main
 
+## Deadlock fix found during full test
+Sequential async video append then audio append deadlocked exports with audio. Fixed by appending pending video frame and
+audio chunk concurrently in a task group each loop iteration (`PortraitMovie.write`); focused export test passes.
+
 ## Next step
 Run `sh prototypes/scene-dsl/tests/measurements/frame-draw.sh` and `sh prototypes/scene-dsl/tests/measurements/shot-export.sh review en`, compare 150-frame hashes using temp harness (restore from `a4b161d`, then delete), append numbers to perf-audit.md.
 
