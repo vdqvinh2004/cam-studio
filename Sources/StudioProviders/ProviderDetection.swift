@@ -72,14 +72,13 @@ public struct ProviderDetection: Sendable {
             case .other: return make(.unsupported, .unsupportedArchitecture, version)
             case .arm64: break
             }
-            guard let version else { return make(.detected, .versionUnverified) }
             let baseline = route.provider.reviewedVersion
-            if version.compare(baseline, options: .numeric) == .orderedAscending {
+            if let version, version.compare(baseline, options: .numeric) == .orderedAscending {
                 return make(.unsupported, .unsupportedVersion, version)
             }
-            // OpenCode reads a piped prompt, but detection never queries accounts and no Go sign-in is verified; keep off
-            // until a containment profile and Go sign-in exist. Argv prompts are never allowed.
+            // The OpenCode config is offline-only. Do not consult its account/session database in discovery.
             if route.provider == .opencode { return make(.notCleared, .vendorSignInRequired, version) }
+            guard let version else { return make(.detected, .versionUnverified) }
             if store?.contains(route: route, version: version, executable: binary) == true {
                 return make(.ready, .none, version)
             }

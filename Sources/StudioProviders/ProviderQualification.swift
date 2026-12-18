@@ -44,7 +44,9 @@ public struct ProviderQualificationService: Sendable {
                         explicitChoice: URL? = nil) async -> Result<ProviderQualificationRequest, ProviderFailure> {
         if let failure = authorization.failure(for: route) { return .failure(failure) }
         guard route.capability == .text else { return .failure(.unsupported) }
-        guard case .success(let installed) = await installation(route, explicitChoice: explicitChoice) else {
+        let result = await installation(route, explicitChoice: explicitChoice)
+        guard case .success(let installed) = result else {
+            if case .failure(.signInNeeded) = result { return .failure(.signInNeeded) }
             return .failure(.notCleared)
         }
         let operation = ProviderOperation(id: UUID(), baseRevisionID: UUID(), route: route, purpose: .qualification, prompt: Self.prompt)
@@ -158,6 +160,9 @@ struct RuntimeInstallation: Equatable, Sendable {
 
     static func resolve(_ route: ProviderRoute, explicitChoice: URL?) -> Result<Self, ProviderFailure> {
         let vendor = route.provider
+        // V2 sign-in lives in the session database, and its standalone server leaves our process group.
+        // Do not open the user's database or run a server until both boundaries are qualified.
+        guard vendor != .opencode else { return .failure(.signInNeeded) }
         let detection = ProviderDetection()
         switch detection.locate(vendor, explicit: explicitChoice) {
         case .missing: return .failure(.missing)
@@ -191,7 +196,7 @@ private extension ExecutableIdentity {
 struct RuntimeQualificationStore: Sendable {
     let storage: URL
     private let builtIns: [Record]
-    // Rotate on any change to commands, containment or terminal/schema checks.
+    // Rotate when a qualified route's commands, containment or terminal/schema checks change.
     static let policyRevision = 1
 
     struct Record: Codable, Equatable, Sendable {
@@ -207,6 +212,9 @@ struct RuntimeQualificationStore: Sendable {
     static let builtIn: [Record] = [
         Record(vendor: "claude", capability: "text", version: "2.1.351",
                binarySHA256: "d316f1795018b33bfe2eac19fc06fce658b99e8ac23a5615faae97c934c6d6a4",
+               policyRevision: 1),
+        Record(vendor: "codex", capability: "text", version: "0.178.0",
+               binarySHA256: "0c74a23811249746933bfb63fa345d14486cd88f199701b600ea503466e27532",
                policyRevision: 1),
     ]
 

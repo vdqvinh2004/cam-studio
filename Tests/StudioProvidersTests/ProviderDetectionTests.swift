@@ -119,6 +119,10 @@ private struct FakeInstallations {
         vendor: "claude", capability: "text", version: "2.1.351",
         binarySHA256: "d316f1795018b33bfe2eac19fc06fce658b99e8ac23a5615faae97c934c6d6a4",
         policyRevision: RuntimeQualificationStore.policyRevision)))
+    #expect(RuntimeQualificationStore.builtIn.contains(RuntimeQualificationStore.Record(
+        vendor: "codex", capability: "text", version: "0.178.0",
+        binarySHA256: "0c74a23811249746933bfb63fa345d14486cd88f199701b600ea503466e27532",
+        policyRevision: RuntimeQualificationStore.policyRevision)))
     let root = files.folder.root.appending(path: "builtin-storage")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     let defaultStore = RuntimeQualificationStore(storage: root)
@@ -188,13 +192,27 @@ private struct FakeInstallations {
     #expect(!FileManager.default.fileExists(atPath: marker.path))
 }
 
-@Test func openCodeStaysOffUntilGoSignInAndProfileExist() async throws {
+@Test func openCodeStaysOffEvenWithOfflineProfileAndAnExactRecord() async throws {
     let files = try FakeInstallations()
     defer { files.folder.clean() }
-    _ = try files.install(.opencode, version: "2.5.1")
-    let route = await files.detection.discover().first { $0.route.provider == .opencode }
-    #expect(route?.version == "2.5.1")
-    #expect(route?.availability == .notCleared)
-    #expect(route?.reason == .vendorSignInRequired)
-    #expect(NativeCLIProfile.forRoute(try #require(ProviderRoute(provider: .opencode, capability: .text))) == nil)
+    let binary = try files.install(.opencode, version: "2.5.1")
+    let route = try #require(ProviderRoute(provider: .opencode, capability: .text))
+    let executable = try #require(ExecutableIdentity.inspect(binary))
+    let record = try #require(RuntimeQualificationStore.record(for: route, version: "2.5.1", executable: executable))
+    let store = RuntimeQualificationStore(storage: files.folder.root, builtIns: [record])
+    let detection = ProviderDetection(home: files.home, installerPrefixes: [files.prefix], store: store)
+    let statuses = await detection.discover()
+    let status = try #require(statuses.first { $0.route == route })
+    #expect(status.version == "2.5.1")
+    #expect(status.availability == .notCleared)
+    #expect(status.reason == .vendorSignInRequired)
+
+    let standard = files.home.appending(path: ".opencode/bin/opencode")
+    try FileManager.default.createDirectory(at: standard.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.copyItem(at: binary, to: standard)
+    let localStatuses = await detection.discover()
+    let local = try #require(localStatuses.first { $0.route == route })
+    #expect(local.version == nil)
+    #expect(local.availability == .notCleared)
+    #expect(local.reason == .vendorSignInRequired)
 }

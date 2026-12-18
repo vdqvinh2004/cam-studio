@@ -54,6 +54,94 @@ import Testing
     try data.write(to: URL(filePath: output))
 }
 
+/// Independent still attempt; cannot install a qualification or authorize export.
+@Test func liveCodexStillProbe() async throws {
+    guard let output = ProcessInfo.processInfo.environment["CAMSTUDIO_LIVE_CODEX_STILL_EVIDENCE"] else { return }
+    let text = ProviderRoute(provider: .codex, capability: .text)!
+    let installed = try RuntimeInstallation.resolve(text, explicitChoice: nil).get()
+    let digest = RuntimeQualificationStore.digest(installed.executable)
+    try #require(installed.version == "0.178.0" && digest == "0c74a23811249746933bfb63fa345d14486cd88f199701b600ea503466e27532")
+    let root = FileManager.default.temporaryDirectory.appending(path: "camstudio-still-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let operation = CodexStills.operation(id: UUID(), baseRevisionID: UUID(),
+                                         prompt: "One small square PNG of a blue circle on white. No text or lettering.", references: [])
+    let authorization = ProviderAuthorization(route: operation.route, termsRead: true, enabled: true, paidFallbackDisabled: true)
+    try #require(authorization.failure(for: operation.route) == nil)
+    let consent = ProviderConsent(approving: operation)
+    var argv = TextCLICommand.codexRestrictedArgs + ["--enable", "image_generation"]
+    for feature in ["plugins", "remote_plugin", "browser_use", "computer_use", "goals", "model_catalog_lookup",
+                    "tool_suggest", "skill_mcp_dependency_install", "system_proxy_fallback"] {
+        argv += ["--disable", feature]
+    }
+    argv += ["-"]
+    let command = ProcessCommand(executable: installed.executable, arguments: argv, native: .codex)
+    let started = ContinuousClock.now
+    let result = await ProviderProcess(storage: root).run(operation, consent: consent, command: command, timeout: .seconds(110),
+        progress: { _ in }, prepare: { scratch in
+            do {
+                for name in [".codex", "output"] {
+                    try FileManager.default.createDirectory(at: scratch.appending(path: name), withIntermediateDirectories: false,
+                                                            attributes: [.posixPermissions: 0o700])
+                }
+                let home = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath()
+                try FileManager.default.createSymbolicLink(at: scratch.appending(path: ".codex/auth.json"),
+                                                           withDestinationURL: home.appending(path: ".codex/auth.json"))
+                return nil
+            } catch { return .providerUnavailable }
+        }, finish: { transcript, scratch in
+            .success(StillProbeTrace(transcript, scratch: scratch))
+        })
+    let elapsed = (ContinuousClock.now - started).components
+    var report: [String: Any] = ["route": "codex/still", "version": installed.version, "binarySHA256": digest,
+                                 "argv": argv, "durationMs": Int(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000),
+                                 "apiKeyEnvInherited": false, "liveCalls": 1, "qualificationRecorded": false]
+    switch result {
+    case .failure(let failure): report["failure"] = "\(failure)"
+    case .success(let trace):
+        report["eventTypes"] = trace.events
+        report["exitStatus"] = trace.exitStatus
+        report["stdoutBytes"] = trace.stdoutBytes
+        report["imageOnlyTerminal"] = trace.imageOnlyTerminal
+        report["handoffDimensions"] = trace.handoffDimensions as Any? ?? NSNull()
+        report["nativePNGDimensions"] = trace.nativePNGDimensions as Any? ?? NSNull()
+    }
+    try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: URL(filePath: output))
+}
+
+private struct StillProbeTrace: Sendable {
+    let events: [String]
+    let exitStatus: Int32
+    let stdoutBytes: Int
+    let imageOnlyTerminal: Bool
+    let handoffDimensions: [Int]?
+    let nativePNGDimensions: [Int]?
+
+    init(_ transcript: ProviderTranscript, scratch: URL) {
+        exitStatus = transcript.exitStatus
+        stdoutBytes = transcript.stdout.count
+        imageOnlyTerminal = (try? ProviderTerminal.codex(transcript, still: true))?.imageCalls == 1
+        events = ((try? ProviderTerminal.records(transcript)) ?? []).map { record in
+            let type = record["type"] as? String ?? "?"
+            guard let item = record["item"] as? [String: Any], let kind = item["type"] as? String else { return type }
+            return kind == "tool_call" ? "\(type):\(kind):\(item["tool"] as? String ?? "?")" : "\(type):\(kind)"
+        }
+        handoffDimensions = StillPNG.readOutput(in: scratch).flatMap { StillPNG.dimensions($0) }.map { [$0, $1] }
+        // Diagnostic only. Never use the vendor directory as the production handoff or expose its paths.
+        let files = FileManager.default.enumerator(at: scratch.appending(path: ".codex/generated_images"),
+                                                  includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles])
+        var native: [[Int]] = []
+        for _ in 0..<16 {
+            guard let file = files?.nextObject() as? URL else { break }
+            guard file.pathExtension == "png", let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  info.isRegularFile == true, let size = info.fileSize, (1...StillPNG.byteLimit).contains(size),
+                  let bytes = try? Data(contentsOf: file), let (width, height) = StillPNG.dimensions(bytes) else { continue }
+            native.append([width, height])
+        }
+        nativePNGDimensions = native.count == 1 ? native.first : nil
+    }
+}
+
 private final class Box: @unchecked Sendable {
     private let lock = NSLock()
     private var value: ProviderProbeObservation?

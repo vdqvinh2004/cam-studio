@@ -102,7 +102,7 @@ public struct CodexStills: Sendable {
     }
 }
 
-private enum StillPNG {
+enum StillPNG {
     static let byteLimit = 20 * 1024 * 1024
 
     static func readOutput(in scratch: URL) -> Data? {

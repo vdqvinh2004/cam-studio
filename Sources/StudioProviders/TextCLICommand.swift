@@ -4,6 +4,14 @@ import Foundation
 enum TextCLICommand {
     static let codexBaseArgs = ["--ask-for-approval", "never", "-c", "web_search=\"disabled\"", "exec", "--json", "--color", "never",
                                 "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules"]
+    static let codexRestrictedArgs = codexBaseArgs + [
+        "--sandbox", "read-only", "-c", "forced_login_method=\"chatgpt\"", "-c", "model_provider=\"openai\"",
+        "-c", "tools.update_plan.enabled=false", "-c", "tools.experimental_request_user_input.enabled=false",
+        "-c", "project_doc_max_bytes=0", "-c", "check_for_update_on_startup=false",
+        "--disable", "shell_tool", "--disable", "shell_snapshot", "--disable", "view_image", "--disable", "sleep_tool",
+        "--disable", "code_mode", "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "apps",
+        "--disable", "hooks"
+    ]
 
     static func run<Candidate: Sendable>(_ process: ProviderProcess, installed: RuntimeInstallation, operation: ProviderOperation,
                                          consent: ProviderConsent, shape: ProviderShape, timeout: Duration? = nil,
@@ -18,6 +26,7 @@ enum TextCLICommand {
         let command = ProcessCommand(executable: installed.executable, arguments: arguments(for: provider, schema: schema),
                                      native: installed.native)
         return await process.run(operation, consent: consent, command: command, timeout: timeout, progress: progress, prepare: { scratch in
+            if provider == .opencode { return OpenCodeProfile.prepare(scratch) }
             guard provider == .codex else { return nil }
             do {
                 try schema.write(to: scratch.appending(path: "schema.json"), options: .withoutOverwriting)
@@ -48,15 +57,8 @@ enum TextCLICommand {
              "{\"forceLoginMethod\":\"claudeai\",\"disableAllHooks\":true,\"disableClaudeAiConnectors\":true}",
              "--json-schema", String(decoding: schema, as: UTF8.self)]
         case .codex:
-            codexBaseArgs + ["--sandbox", "read-only", "-c", "forced_login_method=\"chatgpt\"", "-c", "model_provider=\"openai\"",
-                             "-c", "tools.update_plan.enabled=false", "-c", "tools.experimental_request_user_input.enabled=false",
-                             "-c", "project_doc_max_bytes=0", "-c", "check_for_update_on_startup=false",
-                             "--disable", "shell_tool", "--disable", "shell_snapshot", "--disable", "view_image", "--disable", "sleep_tool",
-                             "--disable", "code_mode", "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "apps",
-                             "--disable", "hooks", "--disable", "image_generation", "--output-schema", "schema.json", "-"]
-        case .opencode:
-            ["run", "--standalone", "--format", "json", "--model", "opencode-go/kimi-k3", "--agent", "camstudio",
-             "--title", "CamStudio", "--archived"]
+            codexRestrictedArgs + ["--disable", "image_generation", "--output-schema", "schema.json", "-"]
+        case .opencode: OpenCodeProfile.arguments
         }
     }
 

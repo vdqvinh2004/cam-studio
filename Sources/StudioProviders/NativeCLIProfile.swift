@@ -2,14 +2,14 @@ import Foundation
 
 /// Process containment is independent of CLI flags; a successful small probe alone grants no policy exemption.
 enum NativeCLIProfile: Equatable, Sendable {
-    case claude, codex
+    case claude, codex, opencode
 
     static func forRoute(_ route: ProviderRoute) -> Self? {
         switch (route.provider, route.capability) {
         case (.claude, .text): .claude
         case (.codex, .text): .codex
+        case (.opencode, .text): .opencode
         // Codex stills need a separate built-in-only ingress, not text proof.
-        // OpenCode stays off until OpenCode Go sign-in and a containment profile exist (stdin prompt works).
         default: nil
         }
     }
@@ -49,6 +49,12 @@ enum NativeCLIProfile: Equatable, Sendable {
             }
             // A fresh state directory avoids touching user history; prepare links only the CLI's own auth file in place.
             environment = ["HOME=\(scratchPath)", "CODEX_HOME=\(scratchPath)/.codex"]
+        case .opencode:
+            context = scratchPath
+            authenticationFile = scratchPath
+            bundleFiles = executable.path
+            // Setting the global config dir to cwd also stops V2's ancestor config walk.
+            environment = ["HOME=\(scratchPath)", "OPENCODE_CONFIG_DIR=\(scratchPath)", "OPENCODE_DISABLE_FREE_MODELS=1"]
         }
         guard ![home, context, bundleFiles, authenticationFile, scratchPath].contains(where: { $0.contains("\u{0}") }) else { return nil }
         return ("/usr/bin/sandbox-exec", ["-D", "CAM_EXEC=\(executable.path)", "-D", "CAM_BUNDLE=\(bundleFiles)",
@@ -92,6 +98,7 @@ enum NativeCLIProfile: Equatable, Sendable {
         switch profile {
         case .claude: claudeSandbox
         case .codex: ""
+        case .opencode: "\n(deny process-fork)"
         }
     }
 }
