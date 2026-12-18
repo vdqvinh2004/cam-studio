@@ -1,7 +1,16 @@
+import CamKit
 import Foundation
 import StudioCore
+import StudioProviders
 import Testing
+@testable import StudioProviders
 @testable import CamStudio
+
+private actor CharacterProposeLog {
+    private(set) var operations: [ProviderOperation] = []
+    func record(_ operation: ProviderOperation) { operations.append(operation) }
+    func count() -> Int { operations.count }
+}
 
 private enum CanonFlowFixture {
     static let palette = ["accent": "#F5A623", "hair": "#3B2A20", "skin": "#E0B48C", "top": "#1E3A5F", "trousers": "#222222"]
@@ -132,13 +141,165 @@ private enum CanonFlowFixture {
         #expect(pinnedOne?.productName == nil)
     }
 
-    @Test(.disabled("T061: characterPropose is not implemented in StudioProviders/SceneAuthoring.swift yet"))
-    func proposedCharacterComesFromProviderWithSeparateApproval() {
-        Issue.record("Enable this flow when T061 characterPropose and T062 character propose/review UI land.")
+    @Test func proposedCharacterComesFromProviderWithSeparateApproval() async throws {
+        let fixture = try reviewFixture(in: .empty())
+        let document = StudioDocument(package: fixture)
+        let episodeOne = try #require(document.activeEpisode)
+        let rootCanonID = episodeOne.canonRevisionID
+        let firstRef = try #require(document.head?.snapshot.episodes.first)
+        let undo = UndoManager()
+        let baseReview = try SeriesStore.reviewActiveEpisode(in: document)
+        try SeriesStore.approve(baseReview, confirming: [], in: document, undoManager: undo)
+        let baseCanon = try #require(SeriesStore.currentCanon(in: document))
+        let route = try #require(ProviderRoute(provider: .codex, capability: .text))
+        let identity = ProviderCLIIdentity(executable: try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh"))),
+                                           version: "1.2.3")
+        let authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
+                                                  paidFallbackDisabled: true, cliIdentity: identity)
+        let definition = CanonFlowFixture.character()
+        let log = CharacterProposeLog()
+        let client = CharacterProposeClient(run: { operation, consent, auth, _ in
+            await log.record(operation)
+            guard auth.route == operation.route, consent.consume(for: operation) else { return .failure(.denied) }
+            return .success(definition)
+        })
+        let activity = ProviderActivity()
+        let model = CharacterCanonModel()
+
+        let proposal = try #require(model.prepare(route: route, in: document))
+        #expect(proposal.route == route)
+        #expect(proposal.operation.purpose == .characterPropose)
+        #expect(proposal.operation.attachmentDigests.isEmpty)
+        #expect(proposal.operation.prompt.contains("Base character: host-v1"))
+        #expect(proposal.operation.prompt.contains("headScale: 0.9...1.1"))
+        #expect(proposal.operation.prompt.contains("jacket"))
+        #expect(proposal.operation.prompt.contains("idle"))
+        #expect(await log.count() == 0)
+
+        // Declining the shown approval sends nothing and changes no canon.
+        model.decline()
+        let declined = model.confirm(proposal, in: document, client: client, activity: activity,
+                                     authorize: { _ in authorization })
+        #expect(declined == nil)
+        #expect(await log.count() == 0)
+        #expect(SeriesStore.currentCanon(in: document) == baseCanon)
+
+        let approvedProposal = try #require(model.prepare(route: route, in: document))
+        let confirmed = model.confirm(approvedProposal, in: document, client: client,
+                                      activity: activity, authorize: { _ in authorization })
+        let task = try #require(confirmed)
+        await task.value
+        #expect(await log.count() == 1)
+        #expect(model.phase == .review)
+        let reviewed = try #require(model.pendingReview)
+        #expect(reviewed.definition == definition)
+        #expect(reviewed.conflicts.isEmpty)
+        #expect(CharacterDisplay.poses(reviewed.definition).allSatisfy(CharacterBase.host.poses.contains))
+        #expect(CharacterDisplay.expressions(reviewed.definition).allSatisfy(CharacterBase.host.expressions.contains))
+        #expect(CharacterDisplay.outfitText(reviewed.definition).contains("top: jacket"))
+
+        // The proposal is only a review until the separate approval button is pressed.
+        #expect(SeriesStore.currentCanon(in: document) == baseCanon)
+        #expect(try baseCanon.approved(assets: document.package.graph.assets).characters.isEmpty)
+
+        try model.approve(confirming: [], in: document, undoManager: undo)
+        #expect(model.pendingReview == nil)
+        #expect(model.phase == .idle)
+        let updated = try #require(SeriesStore.currentCanon(in: document))
+        #expect(updated.id != baseCanon.id)
+        let approved = try updated.approved(assets: document.package.graph.assets)
+        #expect(approved.characters["mika"] == definition)
+        let approvedFact = try #require(updated.facts.first { fact in
+            if case let .character(value) = fact.value { return value == definition }
+            return false
+        })
+        #expect(approvedFact.status == .approved)
+        #expect(episodeOne.canonRevisionID == rootCanonID)
+        #expect(document.package.episodes[firstRef] == episodeOne)
     }
 
-    @Test(.disabled("T062: CharacterCanonView and series view character approval UI are not implemented yet"))
-    func characterReviewSurfaceRejectsAndApprovesProposals() {
-        Issue.record("Enable this flow when T062 CharacterCanonView and SeriesView character actions land.")
+    @Test func characterReviewRejectsProposalAndRefusesValuesOutsideBoundedChoices() async throws {
+        let fixture = try reviewFixture(in: .empty())
+        let document = StudioDocument(package: fixture)
+        let undo = UndoManager()
+        let baseReview = try SeriesStore.reviewActiveEpisode(in: document)
+        try SeriesStore.approve(baseReview, confirming: [], in: document, undoManager: undo)
+        let baseCanon = try #require(SeriesStore.currentCanon(in: document))
+        let route = try #require(ProviderRoute(provider: .codex, capability: .text))
+        let identity = ProviderCLIIdentity(executable: try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh"))),
+                                           version: "1.2.3")
+        let authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
+                                                  paidFallbackDisabled: true, cliIdentity: identity)
+        let activity = ProviderActivity()
+
+        let bad = CanonFlowFixture.character(proportions: ["headScale": 1.5, "legLength": 1, "shoulderWidth": 1])
+        let badCalls = CharacterProposeLog()
+        let badClient = CharacterProposeClient(run: { operation, consent, auth, _ in
+            await badCalls.record(operation)
+            guard auth.route == operation.route, consent.consume(for: operation) else { return .failure(.denied) }
+            return .success(bad)
+        })
+        let model = CharacterCanonModel()
+        let badProposal = try #require(model.prepare(route: route, in: document))
+        let badConfirmed = model.confirm(badProposal, in: document, client: badClient,
+                                         activity: activity, authorize: { _ in authorization })
+        let badTask = try #require(badConfirmed)
+        await badTask.value
+        #expect(await badCalls.count() == 1)
+        #expect(model.phase == .idle)
+        #expect(model.issue == .invalidProposal)
+        #expect(model.pendingReview == nil)
+        #expect(SeriesStore.currentCanon(in: document) == baseCanon)
+        #expect(try baseCanon.approved(assets: document.package.graph.assets).characters.isEmpty)
+
+        let definition = CanonFlowFixture.character(name: "ken")
+        let okCalls = CharacterProposeLog()
+        let okClient = CharacterProposeClient(run: { operation, consent, auth, _ in
+            await okCalls.record(operation)
+            guard auth.route == operation.route, consent.consume(for: operation) else { return .failure(.denied) }
+            return .success(definition)
+        })
+        let proposal = try #require(model.prepare(route: route, in: document))
+        let confirmed = model.confirm(proposal, in: document, client: okClient,
+                                      activity: activity, authorize: { _ in authorization })
+        let task = try #require(confirmed)
+        await task.value
+        #expect(await okCalls.count() == 1)
+        #expect(model.pendingReview?.definition == definition)
+        model.reject()
+        #expect(model.pendingReview == nil)
+        #expect(model.phase == .idle)
+        #expect(SeriesStore.currentCanon(in: document) == baseCanon)
+        #expect(try baseCanon.approved(assets: document.package.graph.assets).characters.isEmpty)
+    }
+
+    @Test func characterApprovalAndReviewStringsCoverBothLanguages() throws {
+        let name = "CamStudio.CharacterCanonStrings.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = StudioSettings(defaults: defaults, discover: { [] })
+        let document = StudioDocument(package: try reviewFixture(in: .empty()))
+        let client = CharacterProposeClient(run: { _, _, _, _ in .failure(.denied) })
+        _ = CharacterCanonView(document: document, settings: settings, client: client)
+
+        CamLanguage.$override.withValue(false) {
+            #expect(studioText("Propose a character?") == "Propose a character?")
+            #expect(studioText("One characterPropose call. There are no follow-up calls.") ==
+                    "One characterPropose call. There are no follow-up calls.")
+            #expect(studioText("Approve One Character Call") == "Approve One Character Call")
+            #expect(studioText("Nothing is added to the series canon until you approve a proposed character.") ==
+                    "Nothing is added to the series canon until you approve a proposed character.")
+        }
+        CamLanguage.$override.withValue(true) {
+            #expect(studioText("Propose a character?") == "Đề xuất một nhân vật?")
+            #expect(studioText("One characterPropose call. There are no follow-up calls.") ==
+                    "Một lượt gọi characterPropose. Không có lượt gọi tiếp theo.")
+            #expect(studioText("Approve One Character Call") == "Duyệt một lượt gọi nhân vật")
+            #expect(studioText("Approve Character") == "Duyệt nhân vật")
+            #expect(studioText("Nothing is added to the series canon until you approve a proposed character.") ==
+                    "Không có gì được thêm vào kinh điển của loạt video cho đến khi bạn duyệt nhân vật được đề xuất.")
+            #expect(studioText("Only approval adds this character to the series canon. Earlier episodes keep their original canon versions.") ==
+                    "Chỉ khi bạn duyệt thì nhân vật này mới được thêm vào kinh điển của loạt video. Các tập trước vẫn giữ nguyên phiên bản kinh điển ban đầu.")
+        }
     }
 }
