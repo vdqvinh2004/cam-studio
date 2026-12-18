@@ -2,11 +2,11 @@ import Foundation
 import StudioCore
 import Testing
 
-// T011 (002-scene-dsl). These are the red tests for the future Core values:
+// T011 (002-scene-dsl).
 // - ValidationReport comes with T014 (gated by SCENE_VALIDATOR until then).
-// - SceneAttempt and Finding come with T018 (gated by SCENE_ATTEMPT until then).
-// - Candidate comes with T018 and needs ValidationReport from T014 (gated by both).
-// The implementers remove the corresponding flag and disabled traits when the values land.
+// - SceneAttempt and Finding are enabled with T018.
+// - Candidate comes with T018 and needs SceneV1 from T012 and ValidationReport from T014
+//   (gated by SCENE_VALIDATOR until then).
 
 #if SCENE_VALIDATOR
 @Suite("Validation report content (T011)")
@@ -52,11 +52,9 @@ struct ValidationReportContentTests {
 }
 #endif
 
-#if SCENE_ATTEMPT
 @Suite("Scene attempt and finding values (T011)")
 struct SceneAttemptTests {
-    @Test("scene attempt cap is three and calls used stays in zero through three",
-          .disabled("T012/T018 pending: SceneAttempt and SceneV1 are not implemented"))
+    @Test("scene attempt cap is three and calls used stays in zero through three")
     func callsAreCappedAtThree() throws {
         var attempt = SceneAttempt(requestID: UUID(), baseRevisionID: UUID(), shotID: UUID(), style: .review)
         #expect(attempt.callCap == 3)
@@ -73,8 +71,7 @@ struct SceneAttemptTests {
         #expect(attempt.callsUsed == 3)
     }
 
-    @Test("scene attempt records every call count with a terminal outcome",
-          .disabled("T012/T018 pending: SceneAttempt and SceneV1 are not implemented"))
+    @Test("scene attempt records every call count with a terminal outcome")
     func terminalOutcomesCoverZeroThroughThreeCalls() throws {
         for calls in 0...3 {
             var attempt = SceneAttempt(requestID: UUID(), baseRevisionID: UUID(), shotID: UUID(), style: .review)
@@ -97,8 +94,7 @@ struct SceneAttemptTests {
         }
     }
 
-    @Test("terminal scene attempts cannot make another call or change outcome",
-          .disabled("T012/T018 pending: SceneAttempt and SceneV1 are not implemented"))
+    @Test("terminal scene attempts cannot make another call or change outcome")
     func terminalOutcomeIsFinal() throws {
         var attempt = SceneAttempt(requestID: UUID(), baseRevisionID: UUID(), shotID: UUID(), style: .review)
         try attempt.recordCall()
@@ -111,8 +107,7 @@ struct SceneAttemptTests {
         #expect(attempt.outcome == .candidate)
     }
 
-    @Test("finding carries closed source and kind, target node and EN/VI plain text",
-          .disabled("T018 pending: Finding is not implemented"))
+    @Test("finding carries closed source and kind, target node and EN/VI plain text")
     func findingShape() throws {
         let bilingual = LocalizedText(en: "Text is too close to the edge.", vi: "Chữ quá sát mép khung.")
         let finding = Finding(source: .lint, kind: .textOverflow, nodeID: "title", text: bilingual)
@@ -138,9 +133,8 @@ struct SceneAttemptTests {
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(Finding.self, from: badKind) }
     }
 }
-#endif
 
-#if SCENE_ATTEMPT && SCENE_VALIDATOR
+#if SCENE_VALIDATOR
 // Candidate tests need SceneV1 (T012), ValidationReport (T014) and Candidate (T018).
 @Suite("Candidate values (T011)")
 struct SceneCandidateTests {
