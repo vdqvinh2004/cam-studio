@@ -443,6 +443,52 @@ private enum CanonFlowFixture {
         #expect(pinned.characters["mira"]?.outfit["top"] == "apron")
     }
 
+    @Test func preplannedEpisodeTwoRejectsUnpairedSceneEditions() throws {
+        let fixture = try reviewFixture(in: .empty())
+        let document = StudioDocument(package: fixture)
+        let undo = UndoManager()
+        let baseReview = try SeriesStore.reviewActiveEpisode(in: document)
+        try SeriesStore.approve(baseReview, confirming: [], in: document, undoManager: undo)
+        let baseCanon = try #require(SeriesStore.currentCanon(in: document))
+        let mira = CanonFlowFixture.character(name: "mira", outfit: ["top": "apron", "bottom": "trousers"],
+                                              poses: ["carry", "idle", "point", "sit", "think", "walk"],
+                                              expressions: ["focused", "happy", "neutral", "sad", "surprised"])
+        let review = try SeriesStore.review(.init(baseRevisionID: baseCanon.id,
+                                                 facts: [CanonFlowFixture.draft(.character(mira))]), in: document)
+        try SeriesStore.approve(review, confirming: [], in: document, undoManager: undo)
+        let approvedCanon = try #require(SeriesStore.currentCanon(in: document))
+
+        let brief = ProductBrief(text: "Review the lamp", productName: "Đèn Mini")
+        let planned = ReviewFixture.plan(for: brief, episodeID: UUID(), canonRevisionID: approvedCanon.id)
+        let scene = SceneV1(style: .review, nodes: [
+            .init(id: "bg", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "#101010"),
+            .init(id: "hero", kind: .character, x: 0.26, y: 0.16, size: 0.48,
+                  ref: "mira", pose: "point", expression: "happy"),
+        ])
+        var shots = planned.shots.map { shot in
+            Shot(id: shot.id, range: shot.range,
+                 visual: ShotVisual(template: shot.visual.template, palette: .neutral,
+                                    layers: shot.visual.layers, keyframes: shot.visual.keyframes))
+        }
+        shots[0] = Shot(id: shots[0].id, range: shots[0].range,
+                        visual: ShotVisual(template: .scene, palette: .neutral, layers: [.scene(scene)]),
+                        sceneValidation: .init())
+        let editions = planned.editions.map { edition in
+            guard edition.language == .vi else { return edition }
+            var script = edition.script
+            script[0] = ScriptLine(id: UUID(), text: script[0].text, factID: script[0].factID)
+            return CutEdition(language: edition.language, script: script, voice: edition.voice,
+                              captions: edition.captions, mixAssetDigest: edition.mixAssetDigest)
+        }
+        let episodeTwo = Episode(id: planned.id, brief: planned.brief, canonRevisionID: approvedCanon.id,
+                                 shots: shots, editions: editions)
+        #expect(throws: CutPlanError.invalidEditions) {
+            try SeriesStore.startEpisodeTwo(episodeTwo, in: document, undoManager: undo)
+        }
+        #expect(!document.package.graph.project.episodeIDs.contains(episodeTwo.id))
+        #expect(document.activeEpisode?.id != episodeTwo.id)
+    }
+
     @Test func characterApprovalAndReviewStringsCoverBothLanguages() throws {
         let name = "CamStudio.CharacterCanonStrings.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))

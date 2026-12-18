@@ -187,8 +187,9 @@ public struct CanonRevision: Codable, Equatable, Sendable {
         guard canon.productName.map({ $0.utf8.elementsEqual(episode.brief.productName.utf8) }) != false,
               canon.palette.map({ palette in episode.shots.allSatisfy { $0.visual.palette == palette } }) != false
         else { throw CanonError.continuityMismatch }
+        // New scene admissions require paired editions; legacy package reads and re-saves stay relaxed.
         try episode.validateDraft(expectedBrief: episode.brief, approvedFacts: canon.productFacts, assets: graph.assets,
-                                  characters: canon.characters, requirePairedScriptLines: false)
+                                  characters: canon.characters, requirePairedScriptLines: episode.hasSceneShot)
         let record = episode.record(revisionID: revisionID)
         let photos = Set(episode.shots.flatMap { shot in
             shot.visual.layers.compactMap { layer -> String? in
