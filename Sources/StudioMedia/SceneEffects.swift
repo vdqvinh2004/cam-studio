@@ -32,15 +32,20 @@ enum SceneEffects {
         }
         let originX = CGFloat(node.x ?? 0) * width
         let originY = CGFloat(node.y ?? 0) * height
-        let cell = CGFloat(node.w ?? 0.1) * width / CGFloat(first.count)
-        let expansion: CGFloat = width >= CGFloat(SceneRenderer.width) ? 0.6 : 0
+        let columns = first.count
+        let cell = CGFloat(node.w ?? 0.1) * width / CGFloat(columns)
+        let columnEdges = (0...columns).map { (originX + CGFloat($0) * cell).rounded() }
+        let rowEdges = (0...rows.count).map { (originY + CGFloat($0) * cell).rounded() }
         for (rowIndex, row) in rows.enumerated() {
             for (columnIndex, character) in row.enumerated() {
                 guard let token = colors[String(character)] else { continue }
+                let left = columnEdges[columnIndex]
+                let right = columnEdges[columnIndex + 1]
+                let top = rowEdges[rowIndex]
+                let bottom = rowEdges[rowIndex + 1]
+                guard right > left, bottom > top else { continue }
                 context.setFillColor(try color(token))
-                context.fill(CGRect(x: originX + CGFloat(columnIndex) * cell,
-                                    y: originY + CGFloat(rowIndex) * cell,
-                                    width: cell + expansion, height: cell + expansion))
+                context.fill(CGRect(x: left, y: top, width: right - left, height: bottom - top))
             }
         }
     }

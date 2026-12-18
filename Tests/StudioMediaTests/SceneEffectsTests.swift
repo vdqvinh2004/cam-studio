@@ -22,6 +22,27 @@ struct SceneEffectsTests {
         #expect(pixels[80, 80] == 0x0000FFFF)
     }
 
+    @Test("native pixelGrid cells snap shared edges without painting into the next cell")
+    func pixelGridSnappedCells() throws {
+        let opaque = SceneV1(style: .flat, nodes: [
+            .init(id: "grid", kind: .pixelGrid, x: 0, y: 0, w: 0.1,
+                  rows: ["a."], colors: ["a": "#FF0000"]),
+        ])
+        let pixels = try Pixels(SceneRenderer.render(opaque))
+        #expect(pixels[53, 10] == 0xFF0000FF)
+        #expect(pixels[54, 10] == 0x000000FF)
+        #expect(pixels[10, 54] == 0x000000FF)
+
+        let translucent = SceneV1(style: .flat, nodes: [
+            .init(id: "grid", kind: .pixelGrid, x: 0, y: 0, w: 0.1,
+                  rows: ["aa"], colors: ["a": "#FF000080"]),
+        ])
+        let overlay = try Pixels(SceneRenderer.render(translucent))
+        #expect(overlay[54, 10] == overlay[80, 10])
+        #expect(overlay[53, 10] == overlay[10, 10])
+        #expect(overlay[108, 10] == 0x000000FF)
+    }
+
     @Test("seeded particles repeat identically and change with the seed")
     func seededParticles() throws {
         func scene(seed: Int) -> SceneV1 {
