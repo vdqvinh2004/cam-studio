@@ -1,6 +1,8 @@
+import CoreGraphics
 import Foundation
 import StudioCore
 @testable import StudioMedia
+import SwiftUI
 import Testing
 @testable import CamStudio
 
@@ -96,6 +98,91 @@ private actor CharacterCapture {
         let received = await capture.received
         #expect(received[.en]?[Self.character.name] == Self.character)
         #expect(received[.vi]?[Self.character.name] == Self.character)
+    }
+
+    @Test func moviePreviewUsesPinnedCharactersAfterCurrentCanonChanges() async throws {
+        let (document, episode, _) = try Self.pinnedDocument()
+        let workspace = ReviewWorkspace()
+        workspace.language = .en
+        let capture = CharacterCapture()
+        let exporter = ReviewExportController(exportOperation: { episode, language, assets, facts, parent, folderName, mode, characters, progress in
+            await capture.record(characters, language: language)
+            return try await ReviewExport.export(episode, language: language, assets: assets, approvedFacts: facts,
+                                                 to: parent, folderName: folderName, mode: mode,
+                                                 characters: characters,
+                                                 frameCount: ExportFixtureSupport.shortFrameCount, progress: progress)
+        })
+        let first = try #require(exporter.preview(in: document, workspace: workspace))
+        await first.value
+        guard case .ready(let firstMovie, _, let firstFolder) = exporter.previewStatus else {
+            return #expect(Bool(false), "expected preview ready, got \(exporter.previewStatus)")
+        }
+        #expect(firstMovie.lastPathComponent == "review-en.mp4")
+        #expect(await capture.received[.en]?[Self.character.name] == Self.character)
+        exporter.stopPreview()
+        #expect(!FileManager.default.fileExists(atPath: firstFolder.path))
+
+        let current = try #require(SeriesStore.currentCanon(in: document))
+        let changed = CharacterDefinition(
+            name: Self.character.name, base: Self.character.base, proportions: Self.character.proportions,
+            palette: Self.character.palette.merging(["top": "#8A1C1C"]) { _, new in new },
+            outfit: Self.character.outfit, poses: Self.character.poses, expressions: Self.character.expressions)
+        let proposal = CanonProposal(baseRevisionID: current.id, facts: [
+            CanonFact(id: UUID(), version: 1, status: .draft, value: .character(changed), source: "Changed character proposal"),
+        ])
+        let review = try SeriesStore.review(proposal, in: document)
+        try SeriesStore.approve(review, confirming: Set(review.conflicts.map(\.accepted.id)),
+                                in: document, undoManager: UndoManager())
+        #expect(SeriesStore.currentCanon(in: document)?.id != current.id)
+        #expect(try SeriesStore.currentCanon(in: document)?.approved(assets: document.package.graph.assets).characters[Self.character.name] == changed)
+        #expect(try SeriesStore.pinnedCanon(in: document, for: episode)?.characters[Self.character.name] == Self.character)
+
+        let second = try #require(exporter.preview(in: document, workspace: workspace))
+        await second.value
+        guard case .ready(let secondMovie, _, let secondFolder) = exporter.previewStatus else {
+            return #expect(Bool(false), "expected preview ready after canon change, got \(exporter.previewStatus)")
+        }
+        #expect(secondMovie.lastPathComponent == "review-en.mp4")
+        #expect(document.activeEpisode?.id == episode.id)
+        #expect(await capture.received[.en]?[Self.character.name] == Self.character)
+        exporter.stopPreview()
+        #expect(!FileManager.default.fileExists(atPath: secondFolder.path))
+    }
+
+    @Test func scenePaneDrawsPinnedCharacterArtInsteadOfGenericSilhouette() throws {
+        let mira = Self.character
+        let ken = CharacterDefinition(
+            name: "ken", base: "host-v1", proportions: ["headScale": 1, "legLength": 1, "shoulderWidth": 1],
+            palette: ["accent": "#44AABB", "hair": "#111111", "skin": "#D9A17C", "top": "#44AACC", "trousers": "#333333"],
+            outfit: ["bottom": "trousers", "top": "tee"], poses: ["idle"], expressions: ["neutral"])
+        let miraScene = SceneV1(style: .flat, nodes: [
+            SceneNode(id: "hero", kind: .character, x: 0.26, y: 0.16, size: 0.48,
+                      ref: "mira", pose: "point", expression: "happy"),
+        ])
+        let kenScene = SceneV1(style: .flat, nodes: [
+            SceneNode(id: "hero", kind: .character, x: 0.26, y: 0.16, size: 0.48,
+                      ref: "ken", pose: "idle", expression: "neutral"),
+        ])
+        let miraPixels = try Self.previewPixels(scene: miraScene, characters: ["mira": mira])
+        let kenPixels = try Self.previewPixels(scene: kenScene, characters: ["ken": ken])
+        #expect(miraPixels != kenPixels)
+        let miraParts = try CharacterPreviewArt.parts(definition: mira, pose: "point", expression: "happy")
+        let idleParts = try CharacterPreviewArt.parts(definition: mira, pose: "idle", expression: "neutral")
+        #expect(miraParts.map(\.path.boundingBoxOfPath) != idleParts.map(\.path.boundingBoxOfPath))
+    }
+
+    private static func previewPixels(scene: SceneV1, characters: [String: CharacterDefinition]) throws -> String {
+        let renderer = ImageRenderer(content: SceneMotionPreview(scene: scene, language: .en, characters: characters,
+                                                                resolveText: SceneShotView.defaultSlotText))
+        renderer.scale = 1
+        renderer.proposedSize = ProposedViewSize(width: 180, height: 320)
+        let image = try #require(renderer.cgImage)
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = try #require(CGContext(data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8,
+                                             bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return Asset.sha256(of: Data(bytes))
     }
 
     @Test func confirmedSceneEditCarriesPinnedCharacters() async throws {

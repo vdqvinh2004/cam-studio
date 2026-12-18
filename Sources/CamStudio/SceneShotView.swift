@@ -456,18 +456,21 @@ struct SceneShotView: View {
 
     let model: SceneShotModel
     let language: EditionLanguage
+    let characters: [String: CharacterDefinition]
     let acceptedHead: (() -> UUID)?
     let onAccept: (SceneV1) -> Void
     let onFollowUp: () -> Void
     let resolveText: (SceneTextSlot, EditionLanguage) -> String
 
     init(model: SceneShotModel, language: EditionLanguage = .en,
+         characters: [String: CharacterDefinition] = [:],
          acceptedHead: (() -> UUID)? = nil,
          onAccept: @escaping (SceneV1) -> Void = { _ in },
          onFollowUp: @escaping () -> Void = {},
          resolveText: @escaping (SceneTextSlot, EditionLanguage) -> String = SceneShotView.defaultSlotText) {
         self.model = model
         self.language = language
+        self.characters = characters
         self.acceptedHead = acceptedHead
         self.onAccept = onAccept
         self.onFollowUp = onFollowUp
@@ -581,7 +584,7 @@ struct SceneShotView: View {
 
     @ViewBuilder private var previewArea: some View {
         if let scene = model.previewScene {
-            SceneMotionPreview(scene: scene, language: language, resolveText: resolveText)
+            SceneMotionPreview(scene: scene, language: language, characters: characters, resolveText: resolveText)
         } else if model.phase == .loading {
             VStack(spacing: 8) {
                 ProgressView()
@@ -775,10 +778,12 @@ enum ScenePreviewMotion {
     }
 }
 
-/// Lightweight in-pane motion preview; the export renderer owns final pixels, effects and asset drawing.
-private struct SceneMotionPreview: View {
+/// Lightweight in-pane motion preview; character nodes draw pinned CharacterRig geometry from canon, while
+/// the export renderer owns final pixels, effects and asset drawing.
+struct SceneMotionPreview: View {
     let scene: SceneV1
     let language: EditionLanguage
+    let characters: [String: CharacterDefinition]
     let resolveText: (SceneTextSlot, EditionLanguage) -> String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -937,13 +942,27 @@ private struct SceneMotionPreview: View {
             let path = Path(roundedRect: rect, cornerRadius: 6)
             nodeContext.stroke(path, with: .color(.secondary.opacity(0.7)), lineWidth: 1.5)
         case .character:
+            guard let ref = node.ref, let definition = characters[ref],
+                  let pose = node.pose, let expression = node.expression,
+                  let parts = try? CharacterPreviewArt.parts(definition: definition, pose: pose, expression: expression)
+            else { return }
             let x = state.number("x", fallback: node.x ?? 0) * size.width
             let y = state.number("y", fallback: node.y ?? 0) * size.height
-            let height = CGFloat(state.number("size", fallback: node.size ?? 0.4)) * size.height
-            let body = CGRect(x: x - height * 0.2, y: y, width: height * 0.4, height: height)
-            let head = CGRect(x: x - height * 0.14, y: y - height * 0.34, width: height * 0.28, height: height * 0.28)
-            nodeContext.fill(Path(roundedRect: body, cornerRadius: height * 0.12), with: .color(.secondary.opacity(0.55)))
-            nodeContext.fill(Path(ellipseIn: head), with: .color(.secondary.opacity(0.55)))
+            let boxWidth = CGFloat(state.number("size", fallback: node.size ?? 0)) * size.width
+            let scale = boxWidth / 240
+            guard scale.isFinite, scale > 0 else { return }
+            var characterContext = nodeContext
+            characterContext.translateBy(x: x, y: y)
+            characterContext.scaleBy(x: scale, y: scale)
+            let outline = ScenePreviewColor.resolve(CharacterPreviewArt.outlineColor, palette: []) ?? .black
+            for part in parts {
+                let path = Path(part.path)
+                let color = ScenePreviewColor.resolve(part.fill, palette: scene.palette) ?? .primary
+                characterContext.fill(path, with: .color(color))
+                if part.outlined {
+                    characterContext.stroke(path, with: .color(outline), lineWidth: 2.6)
+                }
+            }
         }
     }
 

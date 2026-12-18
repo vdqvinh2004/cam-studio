@@ -381,3 +381,22 @@ private func blend(_ base: String, with tint: String, by amount: CGFloat) -> Str
     func mix(_ a: CGFloat, _ b: CGFloat) -> Int { Int((a + (b - a) * amount).rounded()) }
     return String(format: "#%02X%02X%02X", mix(r, tr), mix(g, tg), mix(b, tb))
 }
+
+/// Pinned approved-character art exposed to lightweight pane previews without exposing the rig builder.
+public struct CharacterPreviewPart {
+    public let fill: String
+    public let path: CGPath
+    public let outlined: Bool
+}
+
+public enum CharacterPreviewArt {
+    public static let outlineColor = ink
+
+    /// Draw-order parts for one approved pose and expression, in the 240 × 320 rig design box.
+    public static func parts(definition: CharacterDefinition, pose: String, expression: String) throws -> [CharacterPreviewPart] {
+        let geometry = try CharacterRig(definition: definition).geometry(pose: pose, expression: expression)
+        return (geometry.behindBody + geometry.fixedTraits + geometry.expression + geometry.inFront).map { part in
+            CharacterPreviewPart(fill: part.fill, path: part.path, outlined: part.outlined)
+        }
+    }
+}

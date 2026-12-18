@@ -129,3 +129,46 @@ private struct Series {
                                  canonRevisionIDs: before.canonRevisionIDs, assets: before.assets)
     #expect(throws: ProjectValidationError.missingCanon) { try malformed.validate() }
 }
+
+@Test func continuityValidatesPreplannedCharacterSceneAgainstApprovedCanon() throws {
+    let fixture = Series(), baseCanon = try fixture.approved()
+    let mira = CharacterDefinition(
+        name: "mira", base: "host-v1",
+        proportions: ["headScale": 1, "legLength": 1, "shoulderWidth": 1],
+        palette: ["accent": "#EAA73F", "hair": "#713E2F", "skin": "#F3BD92", "top": "#55437D", "trousers": "#556348"],
+        outfit: ["bottom": "trousers", "top": "apron"],
+        poses: ["carry", "idle", "point", "sit", "think", "walk"],
+        expressions: ["focused", "happy", "neutral", "sad", "surprised"])
+    let proposal = CanonProposal(baseRevisionID: baseCanon.id, facts: [
+        fixture.draft(UUID(), .character(mira)),
+    ])
+    let canon = try baseCanon.approving(proposal, assets: fixture.assets)
+    #expect(try canon.approved(assets: fixture.assets).characters["mira"] == mira)
+
+    let episodeOne = Episode(id: UUID(), brief: .init(text: "Review the Cam Flask.", productName: "Cam Flask"),
+                             canonRevisionID: fixture.empty.id)
+    let firstID = UUID(), approvalID = UUID()
+    let first = episodeOne.record(revisionID: firstID)
+    let root = Revision(id: firstID, parentID: nil, snapshot: .init(episodes: [first.reference], canonRevisionID: fixture.empty.id))
+    let approval = Revision(id: approvalID, parentID: firstID, snapshot: .init(episodes: [first.reference], canonRevisionID: canon.id))
+    let before = PackageGraph(project: .init(id: UUID(), headRevisionID: approvalID, episodeIDs: [episodeOne.id]),
+                              revisions: [root, approval], episodes: [first],
+                              canonRevisionIDs: [fixture.empty.id, canon.id], assets: fixture.assets)
+    let scene = SceneV1(style: .flat, nodes: [
+        SceneNode(id: "hero", kind: .character, x: 0.26, y: 0.16, size: 0.48,
+                  ref: "mira", pose: "point", expression: "happy"),
+    ])
+    let sceneVisual = ShotVisual(template: .scene, palette: .warm, layers: [.scene(scene)])
+    let photoVisual = ShotVisual(template: .photoMotion, palette: .warm,
+                                 layers: [.photo(.init(assetDigest: fixture.photo.digest, illustrative: false))])
+    let visuals = [sceneVisual, photoVisual, photoVisual]
+    let shots = (0..<3).map { index in
+        Shot(id: UUID(), range: .init(start: index * 300, end: (index + 1) * 300), visual: visuals[index])
+    }
+    let episodeTwo = Episode(id: UUID(), brief: .init(text: "Review the Cam Flask.", productName: "Cam Flask"),
+                             canonRevisionID: canon.id, shots: shots)
+    let after = try canon.continuing(with: episodeTwo, in: before)
+    #expect(after.project.episodeIDs == [episodeOne.id, episodeTwo.id])
+    #expect(after.episodes.last?.canonRevisionID == canon.id)
+    #expect(after.episodes.first == first)
+}
