@@ -246,86 +246,45 @@ public struct Episode: Codable, Equatable, Sendable {
 
     public func edition(_ language: EditionLanguage) -> CutEdition? { editions.first { $0.language == language } }
 
-    /// Pairs script lines across language editions by line ID, fact ID and product-name position so a scene
-    /// can reference one script line identity and resolve the matching translation in either edition.
+    /// Pairs script lines across language editions only when their explicit line ID matches one-to-one
+    /// with the same claim identity in every edition. Unpaired, conflicting or position-only lines are
+    /// omitted so scenes referencing them are refused as bad references.
     public var sceneLineTexts: [String: LocalizedText] { sceneScriptLinePairing.texts }
 
-    /// Script line IDs a scene may reference for one edition, including paired IDs from other editions.
+    /// Script line IDs a scene may reference for one edition; IDs must match explicitly across editions.
     public func sceneLineIDs(for language: EditionLanguage) -> [String] {
-        sceneScriptLinePairing.idsByLanguage[language, default: []].sorted()
+        guard editions.contains(where: { $0.language == language }) else { return [] }
+        return sceneScriptLinePairing.texts.keys.sorted()
     }
 
     private struct SceneScriptLinePairing {
         let texts: [String: LocalizedText]
-        let idsByLanguage: [EditionLanguage: Set<String>]
     }
 
     private var sceneScriptLinePairing: SceneScriptLinePairing {
-        let occurrences = editions.flatMap { edition in
-            edition.script.enumerated().map { (language: edition.language, index: $0.offset, line: $0.element) }
-        }
-        guard !occurrences.isEmpty else { return .init(texts: [:], idsByLanguage: [:]) }
-        var parent = Array(occurrences.indices)
-        func find(_ index: Int) -> Int {
-            var current = index
-            while parent[current] != current { current = parent[current] }
-            var cursor = index
-            while parent[cursor] != current {
-                let next = parent[cursor]
-                parent[cursor] = current
-                cursor = next
-            }
-            return current
-        }
-        func union(_ lhs: Int, _ rhs: Int) {
-            let left = find(lhs), right = find(rhs)
-            if left != right { parent[right] = left }
-        }
-        var firstByID: [UUID: Int] = [:]
-        for (index, occurrence) in occurrences.enumerated() {
-            if let existing = firstByID[occurrence.line.id] {
-                union(index, existing)
-            } else {
-                firstByID[occurrence.line.id] = index
+        let editionLanguages = Set(editions.map(\.language))
+        guard !editions.isEmpty, editionLanguages.count == editions.count else { return .init(texts: [:]) }
+        var occurrences: [UUID: [(language: EditionLanguage, line: ScriptLine)]] = [:]
+        for edition in editions {
+            for line in edition.script {
+                occurrences[line.id, default: []].append((edition.language, line))
             }
         }
-        let english = occurrences.indices.filter { occurrences[$0].language == .en }
-        let vietnamese = occurrences.indices.filter { occurrences[$0].language == .vi }
-        var pairedVietnamese = Set<Int>()
-        for enIndex in english {
-            guard let factID = occurrences[enIndex].line.factID else { continue }
-            if let viIndex = vietnamese.first(where: {
-                !pairedVietnamese.contains($0) && occurrences[$0].line.factID == factID && find($0) != find(enIndex)
-            }) {
-                union(enIndex, viIndex)
-                pairedVietnamese.insert(viIndex)
-            }
-        }
-        for enIndex in english where occurrences[enIndex].line.factID == nil {
-            if let viIndex = vietnamese.first(where: {
-                !pairedVietnamese.contains($0) && occurrences[$0].line.factID == nil
-                    && occurrences[$0].index == occurrences[enIndex].index
-            }) {
-                union(enIndex, viIndex)
-                pairedVietnamese.insert(viIndex)
-            }
-        }
-        var groups: [Int: [Int]] = [:]
-        for index in occurrences.indices { groups[find(index), default: []].append(index) }
         var texts: [String: LocalizedText] = [:]
-        var idsByLanguage: [EditionLanguage: Set<String>] = [:]
-        for indices in groups.values {
-            var byLanguage: [EditionLanguage: String] = [:]
-            for index in indices where byLanguage[occurrences[index].language] == nil {
-                byLanguage[occurrences[index].language] = occurrences[index].line.text
-            }
-            let fallback = byLanguage[.en] ?? byLanguage[.vi] ?? occurrences[indices[0]].line.text
-            let paired = LocalizedText(en: byLanguage[.en] ?? fallback, vi: byLanguage[.vi] ?? fallback)
-            let ids = indices.map { occurrences[$0].line.id.uuidString }
-            for index in indices { texts[occurrences[index].line.id.uuidString] = paired }
-            for language in byLanguage.keys { idsByLanguage[language, default: []].formUnion(ids) }
+        for (id, group) in occurrences {
+            let grouped = Dictionary(grouping: group, by: \.language)
+            guard grouped.count == editionLanguages.count,
+                  grouped.values.allSatisfy({ $0.count == 1 }),
+                  let first = group.first?.line,
+                  group.allSatisfy({ $0.line.factID == first.factID }),
+                  first.factID != nil || group.allSatisfy({ $0.line.text == first.text })
+            else { continue }
+            let en = grouped[.en]?.first?.line.text
+            let vi = grouped[.vi]?.first?.line.text
+            let fallback = en ?? vi ?? first.text
+            texts[id.uuidString] = LocalizedText(en: en ?? fallback, vi: vi ?? fallback)
         }
-        return .init(texts: texts, idsByLanguage: idsByLanguage)
+        return .init(texts: texts)
     }
 
     public func record(revisionID: UUID) -> EpisodeRecord {

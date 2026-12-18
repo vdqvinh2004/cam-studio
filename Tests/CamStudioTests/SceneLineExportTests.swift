@@ -12,13 +12,17 @@ import Testing
         let brief = ProductBrief(text: ReviewFixture.prompt, productName: ReviewFixture.productName, facts: ReviewFixture.facts)
         let planned = ReviewFixture.plan(for: brief, episodeID: UUID(), canonRevisionID: UUID())
         let fact = try #require(ReviewFixture.facts.first)
-        let enLine = try #require(planned.edition(.en)?.script.first { $0.factID == fact.id })
-        let viLine = try #require(planned.edition(.vi)?.script.first { $0.factID == fact.id })
-        #expect(enLine.id != viLine.id)
-        #expect(enLine.text == fact.text.en && viLine.text == fact.text.vi)
-
+        let productLineID = UUID()
+        let factLineID = UUID()
+        let editions = [EditionLanguage.en, .vi].map { language in
+            CutEdition(language: language, script: [
+                ScriptLine(id: productLineID, text: brief.productName),
+                ScriptLine(id: factLineID, text: fact.text[language], factID: fact.id),
+            ])
+        }
+        #expect(editions.count == 2)
         let lineScene = SceneV1(style: .review, nodes: [
-            .init(id: "line", kind: .text, x: 0.5, y: 0.5, slot: .line(enLine.id.uuidString),
+            .init(id: "line", kind: .text, x: 0.5, y: 0.5, slot: .line(factLineID.uuidString),
                   size: 0.08, color: "#FFFFFF", align: .center, weight: .bold),
         ])
         let referenceScene = SceneV1(style: .review, nodes: [
@@ -30,22 +34,12 @@ import Testing
         let first = try #require(shots.first)
         shots[0] = Shot(id: first.id, range: first.range, visual: visual)
         let episode = Episode(id: planned.id, brief: planned.brief, canonRevisionID: planned.canonRevisionID,
-                              shots: shots, editions: planned.editions)
+                              shots: shots, editions: editions)
         try episode.validatePlan(expectedBrief: brief, assets: [])
 
-        // A scene referencing the VI line ID is also valid in both editions.
-        var viShots = shots
-        viShots[0] = Shot(id: first.id, range: first.range, visual: .init(
-            template: .scene, palette: .neutral, layers: [.scene(SceneV1(style: .review, nodes: [
-                .init(id: "line", kind: .text, x: 0.5, y: 0.5, slot: .line(viLine.id.uuidString),
-                      size: 0.08, color: "#FFFFFF", align: .center, weight: .bold),
-            ]))]))
-        try Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID,
-                    shots: viShots, editions: episode.editions).validatePlan(expectedBrief: brief, assets: [])
-
         let slots = ReviewExport.sceneTextSlots(for: episode, approvedFacts: brief.facts)
-        #expect(slots.lines[enLine.id.uuidString] == fact.text)
-        #expect(slots.lines[viLine.id.uuidString] == fact.text)
+        #expect(slots.lines[factLineID.uuidString] == fact.text)
+        #expect(slots.lines[productLineID.uuidString] == .init(en: brief.productName, vi: brief.productName))
         #expect(slots.facts[fact.id.uuidString] == fact.text)
 
         let oneFrame = Shot(id: first.id, range: .init(start: 0, end: 4), visual: visual)
@@ -70,6 +64,48 @@ import Testing
         #expect(distance(enLineFrame, enReferenceFrame) == 0)
         #expect(distance(viLineFrame, viReferenceFrame) == 0)
         #expect(distance(enLineFrame, viLineFrame) > 0)
+    }
+
+    @Test func crossEditionLineIDConflictRefusesInsteadOfSelectingWrongFact() async throws {
+        let price = ProductFact(id: UUID(), text: .init(en: "Price is low.", vi: "Giá thấp."))
+        let weight = ProductFact(id: UUID(), text: .init(en: "Weight is light.", vi: "Trọng lượng nhẹ."))
+        let brief = ProductBrief(text: ReviewFixture.prompt, productName: ReviewFixture.productName, facts: [price, weight])
+        let a = UUID(), b = UUID(), c = UUID()
+        let scene = SceneV1(style: .review, nodes: [
+            .init(id: "line", kind: .text, x: 0.5, y: 0.5, slot: .line(a.uuidString),
+                  size: 0.08, color: "#FFFFFF", align: .center, weight: .bold),
+        ])
+        let visual = ShotVisual(template: .scene, palette: .neutral, layers: [.scene(scene)])
+        let product = ShotVisual(template: .productCard, palette: .neutral, layers: [.productName])
+        let ranges = [FrameRange(start: 0, end: 300), .init(start: 300, end: 600), .init(start: 600, end: 900)]
+        let shots = zip(ranges, [visual, product, product]).map { Shot(id: UUID(), range: $0, visual: $1) }
+        let editions = [
+            CutEdition(language: .en, script: [
+                ScriptLine(id: a, text: price.text.en, factID: price.id),
+                ScriptLine(id: b, text: weight.text.en, factID: weight.id),
+            ]),
+            CutEdition(language: .vi, script: [
+                ScriptLine(id: a, text: weight.text.vi, factID: weight.id),
+                ScriptLine(id: c, text: price.text.vi, factID: price.id),
+            ]),
+        ]
+        let episode = Episode(id: UUID(), brief: brief, canonRevisionID: UUID(), shots: shots, editions: editions)
+        let slots = ReviewExport.sceneTextSlots(for: episode, approvedFacts: brief.facts)
+        #expect(slots.lines[a.uuidString] == nil)
+        #expect(slots.lines[b.uuidString] == nil)
+        #expect(slots.lines[c.uuidString] == nil)
+        #expect(throws: CutPlanError.invalidVisual) {
+            try episode.validatePlan(expectedBrief: brief, assets: [])
+        }
+        let oneFrame = Shot(id: shots[0].id, range: .init(start: 0, end: 4), visual: shots[0].visual)
+        do {
+            _ = try await ReviewExport.renderShot(oneFrame, productName: brief.productName, assets: [],
+                                                  mode: .photoAndNative, language: .vi,
+                                                  lines: slots.lines, facts: slots.facts)
+            Issue.record("conflicting line ID rendered")
+        } catch let error as SceneDecodeError {
+            #expect(error.reason == .badReference)
+        }
     }
 
     private func firstFramePixels(_ movie: Data) async throws -> FramePixels {
