@@ -131,34 +131,54 @@ public struct SceneCost: Equatable, Sendable {
             var width = max(baseWidth, animatedMaximum(node, "w") ?? 0)
             var height = max(baseHeight, animatedMaximum(node, "h") ?? 0)
             var sizeScale = 1.0
+            if node.kind == .ellipse {
+                width = max(width, 2 * (animatedMaximum(node, "rx") ?? 0))
+                height = max(height, 2 * (animatedMaximum(node, "ry") ?? 0))
+            }
             if let size = animatedMaximum(node, "size") {
                 sizeScale = max(sizeScale, size)
-                width = max(width, width * size, size)
-                height = max(height, height * size, size)
+                if node.kind == .ellipse {
+                    width = max(width, 2 * size)
+                    height = max(height, 2 * size)
+                } else {
+                    width = max(width, width * size, size)
+                    height = max(height, height * size, size)
+                }
             }
             let transform = max(1, animatedMaximum(node, "scale") ?? 1) * zoom
             let stroke = max(0, node.strokeW ?? 0) * sizeScale
             let transformedWidth = (width + stroke) * transform
             let transformedHeight = (height + stroke) * transform
-            return min(1, max(0, transformedWidth * transformedHeight))
+            // A rotated box's peak AABB is bounded by the square of its diagonal.
+            let rotation = animatedMaximum(node, "rotation") ?? 0
+            let area = rotation > 0
+                ? transformedWidth * transformedWidth + transformedHeight * transformedHeight
+                : transformedWidth * transformedHeight
+            return min(1, max(0, area))
         case .poly:
             let pts = node.pts ?? []
             guard pts.count > 2 else { return 0 }
-            var sum = 0.0
+            // Sum absolute fan triangles so opposite winding cannot cancel visible coverage.
+            let anchor = pts[0]
+            var filledArea = 0.0
             var perimeter = 0.0
             var minX = Double.infinity, maxX = -Double.infinity
             var minY = Double.infinity, maxY = -Double.infinity
             for index in pts.indices {
                 let first = pts[index]
                 let second = pts[(index + 1) % pts.count]
-                sum += first.x * second.y - second.x * first.y
                 let dx = second.x - first.x, dy = second.y - first.y
                 perimeter += (dx * dx + dy * dy).squareRoot()
                 minX = min(minX, first.x); maxX = max(maxX, first.x)
                 minY = min(minY, first.y); maxY = max(maxY, first.y)
             }
+            for index in 1..<(pts.count - 1) {
+                let a = pts[index], b = pts[index + 1]
+                let cross = (a.x - anchor.x) * (b.y - anchor.y) - (b.x - anchor.x) * (a.y - anchor.y)
+                filledArea += abs(cross) / 2
+            }
             let stroke = max(0, node.strokeW ?? 0)
-            let expanded = abs(sum) / 2 + perimeter * stroke / 2 + .pi * stroke * stroke / 4
+            var coverage = filledArea + perimeter * stroke / 2 + .pi * stroke * stroke / 4
             var transform = max(1, animatedMaximum(node, "scale") ?? 1)
             if let size = animatedMaximum(node, "size") {
                 transform = max(transform, size)
@@ -172,7 +192,11 @@ public struct SceneCost: Equatable, Sendable {
             if let height = animatedMaximum(node, "h"), boxHeight > 0 {
                 transform = max(transform, height / boxHeight)
             }
-            let scaled = expanded * transform * transform * zoom * zoom
+            if (animatedMaximum(node, "rotation") ?? 0) > 0 {
+                let w = boxWidth + stroke, h = boxHeight + stroke
+                coverage = max(coverage, w * w + h * h)
+            }
+            let scaled = coverage * transform * transform * zoom * zoom
             return min(1, max(0, scaled))
         case .path:
             // Béziers stay inside their control-point envelope; viewport clipping cannot add area.
@@ -192,7 +216,7 @@ public struct SceneCost: Equatable, Sendable {
             }
             guard minX.isFinite, minY.isFinite else { return 1 }
             // Retain the full-canvas bound while path dimension/size tracks lack raster semantics.
-            if node.anim.contains(where: { ["w", "h", "size"].contains($0.prop) }) { return 1 }
+            if node.anim.contains(where: { ["w", "h", "size", "rotation"].contains($0.prop) }) { return 1 }
             let stroke = node.stroke == nil ? 0 : max(0, node.strokeW ?? 0.004)
             let scale = max(1, animatedMaximum(node, "scale") ?? 1) * zoom
             return min(1, (maxX - minX + stroke) * (maxY - minY + stroke) * scale * scale)

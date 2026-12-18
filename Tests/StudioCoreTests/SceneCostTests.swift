@@ -205,3 +205,29 @@ func measuredReferenceFramesPassTheUnchangedGate(style: SceneStyle) throws {
     #expect(abs(SceneCost.estimate(plain).maximumNodeMilliseconds - 4.3184) < 1e-9)
     #expect(abs(SceneCost.estimate(zoomed).maximumNodeMilliseconds - 12.7856) < 1e-9)
 }
+
+
+@Test func peakRadiusTracksAndOpposingWindingPolygonsArePriced() throws {
+    let radii = [
+        SceneAnimationTrack(prop: "rx", keys: [
+            .init(t: 0, value: .number(0.05)), .init(t: 1, value: .number(0.5)),
+        ]),
+        SceneAnimationTrack(prop: "ry", keys: [
+            .init(t: 0, value: .number(0.05)), .init(t: 1, value: .number(0.5)),
+        ]),
+    ]
+    let ellipses = (0..<12).map { index in
+        SceneNode(id: "e\(index)", kind: .ellipse, anim: radii, cx: 0.5, cy: 0.5,
+                  rx: 0.05, ry: 0.05, fill: "#000000")
+    }
+    let ellipseEstimate = SceneCost.estimate(SceneV1(style: .motion, nodes: ellipses))
+    #expect(ellipseEstimate.isFrameOverBudget)
+    #expect(abs(ellipseEstimate.frameMillisecondsWithSafetyFactor - 435) < 1e-9)
+
+    let bowtie: [ScenePoint] = [
+        .init(x: 0.5, y: 0), .init(x: 0.5, y: 1), .init(x: 0, y: 1), .init(x: 0, y: 0),
+        .init(x: 0.5, y: 0), .init(x: 0.5, y: 1), .init(x: 1, y: 1), .init(x: 1, y: 0), .init(x: 0.5, y: 0),
+    ]
+    let polygon = SceneNode(id: "bowtie", kind: .poly, pts: bowtie, fill: "#000000")
+    #expect(abs(SceneCost.nodeCost(polygon) - (16 * 1 + 0.4 * Double(bowtie.count))) < 1e-9)
+}
