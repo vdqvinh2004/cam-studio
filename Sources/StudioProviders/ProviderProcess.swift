@@ -50,11 +50,15 @@ struct ProviderProcess: Sendable {
                                    finish: (ProviderTranscript, URL) -> Result<Artifact, ProviderFailure>)
         throws(ProviderFailure) -> Artifact {
         guard !Task.isCancelled else { throw .cancelled }
-        // Qualification probes the CLI itself before a route-specific scene consent exists.
-        guard operation.purpose == .qualification
-                  || operation.purpose.capability == operation.route.capability,
+        guard operation.purpose.capability == operation.route.capability,
               operation.route.capability == .still || operation.attachmentDigests.isEmpty,
+              // A probe runs only its own fixed prompt, with no attachments, on its own capability.
+              !operation.purpose.isQualification
+                  || (operation.attachmentDigests.isEmpty
+                      && operation.prompt == ProviderQualificationService.prompt(for: operation.purpose)),
               consent.consume(for: operation, executable: command.executable) else { throw .denied }
+        var spawned = false
+        defer { if !spawned { consent.reportNotStarted() } }
         let stdin = Data(operation.prompt.utf8.prefix(65_537))
         guard !stdin.isEmpty, stdin.count <= 65_536 else { throw .invalidOutput }
         let deadline = ContinuousClock.now.advanced(by: min(timeout ?? operation.route.capability.timeout,
@@ -85,6 +89,8 @@ struct ProviderProcess: Sendable {
             guard admission.persist("R") else { throw .ownershipUncertain }
             throw error
         }
+        spawned = true
+        consent.reportSpawned()
         progress(.running)
         let result = pipes.collect(pid, input: stdin, until: deadline, progress: progress)
         guard pipes.stopAndReap(pid), confirmCleanup(pid) else {

@@ -1,4 +1,6 @@
+import CryptoKit
 import Darwin
+import StudioCore
 import Foundation
 import Security
 
@@ -69,7 +71,8 @@ public struct ProviderQualificationService: Sendable {
             if case .failure(.signInNeeded) = result { return .failure(.signInNeeded) }
             return .failure(.notCleared)
         }
-        let operation = ProviderOperation(id: UUID(), baseRevisionID: UUID(), route: route, purpose: .qualification, prompt: Self.prompt)
+        let operation = ProviderOperation(id: UUID(), baseRevisionID: UUID(), route: route, purpose: Self.purpose(for: route),
+                                      prompt: Self.prompt(for: route.capability))
         return .success(ProviderQualificationRequest(operation: operation, installed: installed))
     }
 
@@ -84,9 +87,9 @@ public struct ProviderQualificationService: Sendable {
                  observe: (@Sendable (ProviderProbeObservation) -> Void)?) async -> Result<ProviderQualificationResult, ProviderFailure> {
         let operation = request.operation
         if let failure = authorization.failure(for: operation.route) { return .failure(failure) }
-        guard operation.purpose == .qualification,
+        guard operation.purpose == Self.purpose(for: operation.route),
               operation.route.capability == .text || operation.route.capability == .scene,
-              operation.prompt == Self.prompt else {
+              operation.prompt == Self.prompt(for: operation.route.capability) else {
             return .failure(.denied)
         }
         let explicit = request.installed.executable.url
@@ -95,13 +98,23 @@ public struct ProviderQualificationService: Sendable {
         if store.contains(installed, for: operation.route) { return .failure(.denied) }
         let started = ContinuousClock.now
         let observed = Observation()
-        let probe = await TextCLICommand.run(process, installed: installed, operation: operation, consent: consent,
+        let probe: Result<Bool, ProviderFailure>
+        if operation.route.capability == .scene {
+            // The real scene command: Core's schema as the structured-output argument and the strict reply parser.
+            let scene = await TextCLICommand.run(process, installed: installed, operation: operation, consent: consent,
+                                                 schema: SceneSchema.jsonSchema, timeout: .seconds(90), progress: progress,
+                                                 observe: { transcript in observed.record(transcript) },
+                                                 parse: { SceneAuthoring.parseScene($0, provider: operation.route.provider) })
+            probe = scene.flatMap { $0 == Self.probeScene ? .success(true) : .failure(.invalidOutput) }
+        } else {
+            probe = await TextCLICommand.run(process, installed: installed, operation: operation, consent: consent,
                                              shape: Self.schema, timeout: .seconds(45), progress: progress,
                                              observe: { transcript in
-            observed.record(transcript)
-        }, decode: { payload in
-            ProviderJSON.bool(payload["ok"]) == true ? .success(true) : .failure(.invalidOutput)
-        })
+                observed.record(transcript)
+            }, decode: { payload in
+                ProviderJSON.bool(payload["ok"]) == true ? .success(true) : .failure(.invalidOutput)
+            })
+        }
         let elapsed = ContinuousClock.now - started
         if let observe {
             observe(ProviderProbeObservation(argv: Self.argv(for: installed, route: operation.route),
@@ -139,11 +152,33 @@ public struct ProviderQualificationService: Sendable {
     }
 
     private static func argv(for installed: RuntimeInstallation, route: ProviderRoute) -> [String] {
-        guard let schema = try? JSONSerialization.data(withJSONObject: schema.schema, options: [.sortedKeys]) else { return [] }
+        let shape: [String: Any] = route.capability == .scene ? SceneSchema.jsonSchema : schema.schema
+        guard let schema = try? JSONSerialization.data(withJSONObject: shape, options: [.sortedKeys]) else { return [] }
         return TextCLICommand.arguments(for: route.provider, schema: schema)
     }
 
-    private static let prompt = "Return exactly the JSON object {\"ok\":true}. Do not use tools, shell, web, or attachments."
+    static func purpose(for route: ProviderRoute) -> ProviderPurpose { route.capability == .scene ? .sceneQualification : .qualification }
+
+    static func prompt(for purpose: ProviderPurpose) -> String? {
+        switch purpose {
+        case .qualification: textPrompt
+        case .sceneQualification: scenePrompt
+        default: nil
+        }
+    }
+
+    private static func prompt(for capability: ProviderCapability) -> String { capability == .scene ? scenePrompt : textPrompt }
+
+    private static let textPrompt = "Return exactly the JSON object {\"ok\":true}. Do not use tools, shell, web, or attachments."
+    static let probeSceneJSON = ##"{"version":1,"style":"flat","palette":["#FFFFFF"],"background":{"top":"#FFFFFF","bottom":"#FFFFFF"},"nodes":[{"id":"n000","kind":"rect","x":0,"y":0,"w":1,"h":1,"fill":"p0"}],"effects":[]}"##
+    private static let scenePrompt = "Return exactly this JSON object and nothing else: \(probeSceneJSON) Do not use tools, shell, web, or attachments."
+    static let probeScene: SceneV1? = try? SceneV1.decode(Data(probeSceneJSON.utf8))
+
+    /// Binds a scene record to the schema, probe and reply parser it passed, so a schema change needs a new probe.
+    static let sceneDigest: String = {
+        let schema = (try? JSONSerialization.data(withJSONObject: SceneSchema.jsonSchema, options: [.sortedKeys])) ?? Data()
+        return SHA256.hash(data: schema + Data(scenePrompt.utf8)).map { String(format: "%02x", $0) }.joined()
+    }()
     private static let schema: ProviderShape = .object(["ok": .boolean])
 }
 
@@ -233,6 +268,7 @@ struct RuntimeQualificationStore: Sendable {
         let binarySHA256: String
         let policyRevision: Int
         var model: String? = nil
+        var schemaSHA256: String? = nil
     }
 
     /// Only insert records from verified live runs on this Mac's signed vendor binaries, never from
@@ -262,7 +298,8 @@ struct RuntimeQualificationStore: Sendable {
         guard ProviderVendor.validVersion(version) else { return nil }
         return Record(vendor: route.provider.rawValue, capability: route.capability.rawValue, version: version,
                       binarySHA256: digest(executable), policyRevision: policyRevision,
-                      model: route.capability == .still ? CodexStills.model : nil)
+                      model: route.capability == .still ? CodexStills.model : nil,
+                      schemaSHA256: route.capability == .scene ? ProviderQualificationService.sceneDigest : nil)
     }
 
     private func filename(_ record: Record) -> String { "\(record.vendor)-\(record.capability)-\(record.version).json" }
@@ -292,7 +329,8 @@ struct RuntimeQualificationStore: Sendable {
         var bytes = [UInt8](repeating: 0, count: 1025)
         let count = read(file, &bytes, bytes.count)
         guard count == info.st_size, let data = try? ProviderJSON.object(Data(bytes.prefix(count))),
-              Set(data.keys) == ["vendor", "capability", "version", "binarySHA256", "policyRevision"] else { return false }
+              Set(data.keys) == Set(["vendor", "capability", "version", "binarySHA256", "policyRevision"])
+                  .union(exact.schemaSHA256 == nil ? [] : ["schemaSHA256"]) else { return false }
         return (try? JSONDecoder().decode(Record.self, from: Data(bytes.prefix(count)))) == exact
     }
 

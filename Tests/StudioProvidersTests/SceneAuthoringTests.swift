@@ -19,6 +19,11 @@ private enum SceneAuthoringFixture {
         try Data(contentsOf: scenes.appending(path: "reference/review.json"))
     }
 
+    /// The fixed reply the scene qualification probe expects from the fake CLI.
+    static func probeObject() -> [String: Any] {
+        (try? JSONSerialization.jsonObject(with: Data(ProviderQualificationService.probeSceneJSON.utf8))) as? [String: Any] ?? [:]
+    }
+
     static func storedSceneObject() throws -> [String: Any] {
         guard let object = try JSONSerialization.jsonObject(with: storedSceneData()) as? [String: Any] else {
             throw CocoaError(.fileReadCorruptFile)
@@ -147,7 +152,7 @@ struct SceneAuthoringTests {
         defer { files.clean() }
         let probe = files.root.appending(path: "probe.jsonl")
         let reply = files.root.appending(path: "reply.jsonl")
-        try Data(try SceneAuthoringFixture.envelope(vendor, payload: ["ok": true]).utf8).write(to: probe)
+        try Data(try SceneAuthoringFixture.envelope(vendor, payload: SceneAuthoringFixture.probeObject()).utf8).write(to: probe)
         try Data(try SceneAuthoringFixture.envelope(vendor, payload: try SceneAuthoringFixture.storedSceneObject()).utf8)
             .write(to: reply)
         let observation = files.root.appending(path: "observation", directoryHint: .isDirectory)
@@ -209,7 +214,7 @@ struct SceneAuthoringTests {
         let probe = files.root.appending(path: "probe.jsonl")
         let reply = files.root.appending(path: "reply.jsonl")
         let started = files.root.appending(path: "scene-started")
-        try Data(try SceneAuthoringFixture.envelope(.codex, payload: ["ok": true]).utf8).write(to: probe)
+        try Data(try SceneAuthoringFixture.envelope(.codex, payload: SceneAuthoringFixture.probeObject()).utf8).write(to: probe)
         try Data(try SceneAuthoringFixture.envelope(.codex, payload: try SceneAuthoringFixture.storedSceneObject()).utf8)
             .write(to: reply)
         let executable = try installSceneScript(files: files, probe: probe, reply: reply, started: started)
@@ -236,7 +241,7 @@ struct SceneAuthoringTests {
         let started = files.root.appending(path: "scene-started")
         let release = files.root.appending(path: "scene-release")
         let counter = files.root.appending(path: "scene-count")
-        try Data(try SceneAuthoringFixture.envelope(.codex, payload: ["ok": true]).utf8).write(to: probe)
+        try Data(try SceneAuthoringFixture.envelope(.codex, payload: SceneAuthoringFixture.probeObject()).utf8).write(to: probe)
         try Data(try SceneAuthoringFixture.envelope(.codex, payload: try SceneAuthoringFixture.storedSceneObject()).utf8)
             .write(to: reply)
         let executable = try installSceneScript(files: files, probe: probe, reply: reply,

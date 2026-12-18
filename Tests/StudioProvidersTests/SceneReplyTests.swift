@@ -67,7 +67,7 @@ struct SceneReplyTests {
         defer { files.clean() }
         let probe = files.root.appending(path: "probe.jsonl")
         let reply = files.root.appending(path: "reply.jsonl")
-        try Data(try SceneReplyFixture.codexEnvelope(finalText: "{\"ok\":true}").utf8).write(to: probe)
+        try Data(try SceneReplyFixture.codexEnvelope(finalText: ProviderQualificationService.probeSceneJSON).utf8).write(to: probe)
         let executable = try files.script("""
             prompt=$(/bin/cat)
             case "$prompt" in

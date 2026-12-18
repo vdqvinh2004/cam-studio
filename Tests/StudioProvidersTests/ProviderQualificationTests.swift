@@ -120,7 +120,7 @@ private func codexProbe(_ payload: String = #"{"ok":true}"#, extraEvent: String 
     let route = try #require(ProviderRoute(provider: .opencode, capability: .text))
     let profile = try #require(NativeCLIProfile.forRoute(route))
     let request = ProviderOperation(id: UUID(), baseRevisionID: UUID(), route: route, purpose: .qualification,
-                                    prompt: "private $(false) Tiếng Việt")
+                                    prompt: ProviderQualificationService.prompt(for: .qualification) ?? "")
     let argv = TextCLICommand.arguments(for: .opencode, schema: Data())
     #expect(argv == ["run", "--standalone", "--format", "json", "--model", "opencode-go/kimi-k3",
                      "--agent", "camstudio", "--title", "CamStudio", "--archived"])

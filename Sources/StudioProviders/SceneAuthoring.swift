@@ -52,7 +52,7 @@ public struct SceneAuthoring: Sendable {
     }
 
     /// Strictly classifies malformed/truncated/over-limit replies and decodes only through Core.
-    private static func parseScene(_ transcript: ProviderTranscript, provider: ProviderVendor)
+    static func parseScene(_ transcript: ProviderTranscript, provider: ProviderVendor)
         -> Result<SceneV1, ProviderFailure> {
         Result { () throws(ProviderFailure) -> SceneV1 in
             let data: Data

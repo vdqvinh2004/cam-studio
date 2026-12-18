@@ -64,15 +64,18 @@ public struct ProviderOutputDiagnostic: Equatable, Sendable, CustomStringConvert
 
 public enum ProviderPurpose: Sendable {
     case plan, edit, still, qualification, characterPropose
-    case sceneDraft, sceneRepair, sceneRevise
+    case sceneDraft, sceneRepair, sceneRevise, sceneQualification
 
     var capability: ProviderCapability {
         switch self {
         case .plan, .edit, .qualification, .characterPropose: .text
         case .still: .still
-        case .sceneDraft, .sceneRepair, .sceneRevise: .scene
+        case .sceneDraft, .sceneRepair, .sceneRevise, .sceneQualification: .scene
         }
     }
+
+    /// Fixed local safety probes: no creative data, no scene call budget, no per-call identity binding.
+    var isQualification: Bool { self == .qualification || self == .sceneQualification }
 }
 
 /// Current Settings choices. Rebuild from the current preferences for every operation.
@@ -143,29 +146,43 @@ public final class ProviderConsent: Sendable {
     private let consumed = OSAllocatedUnfairLock(initialState: false)
     private let sceneIdentity: ProviderCLIIdentity?
     private let startSceneCall: (@Sendable () -> Bool)?
+    private let sceneSpawned: (@Sendable () -> Void)?
+    private let sceneNotStarted: (@Sendable () -> Void)?
 
     public init(approving operation: ProviderOperation, validFor: Duration = .seconds(60)) {
         self.operation = operation
         expiry = ContinuousClock.now.advanced(by: min(validFor, .seconds(300)))
         sceneIdentity = nil
         startSceneCall = nil
+        sceneSpawned = nil
+        sceneNotStarted = nil
     }
 
+    /// `start` reserves the call and may refuse it. `spawned` fires once the child process exists, so a
+    /// call count can follow real launches; `notStarted` fires when a reserved call never launched
+    /// (busy admission, timeout, cancel, scratch or spawn failure) so the reservation can be released.
     package init(approvingScene operation: ProviderOperation, identity: ProviderCLIIdentity,
-                 start: @escaping @Sendable () -> Bool) {
+                 start: @escaping @Sendable () -> Bool,
+                 spawned: (@Sendable () -> Void)? = nil, notStarted: (@Sendable () -> Void)? = nil) {
         self.operation = operation
         expiry = ContinuousClock.now.advanced(by: .seconds(60))
         sceneIdentity = identity
         startSceneCall = start
+        sceneSpawned = spawned
+        sceneNotStarted = notStarted
     }
+
+    func reportSpawned() { sceneSpawned?() }
+    func reportNotStarted() { sceneNotStarted?() }
 
     func consume(for operation: ProviderOperation, executable: ExecutableIdentity? = nil) -> Bool {
         guard self.operation == operation,
               self.operation.prompt.utf8.elementsEqual(operation.prompt.utf8),
-              // Qualification probes the CLI itself before a route-specific scene consent exists.
-              operation.purpose == .qualification
-                  || operation.purpose.capability == operation.route.capability else { return false }
-        if operation.purpose.capability == .scene, operation.purpose != .qualification {
+              operation.purpose.capability == operation.route.capability else { return false }
+        if operation.purpose.isQualification {
+            // A fixed probe never spends a scene call or carries a scene identity.
+            guard sceneIdentity == nil, startSceneCall == nil else { return false }
+        } else if operation.purpose.capability == .scene {
             guard let sceneIdentity, let executable,
                   sceneIdentity == ProviderCLIIdentity(executable: executable, version: sceneIdentity.version) else { return false }
         }
