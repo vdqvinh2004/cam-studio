@@ -24,7 +24,7 @@ struct ScenePerfAuditTests {
             let shot = try Self.shot(style)
             let renderer = try Self.renderer(shot, language: .en)
             _ = try autoreleasepool { try renderer.frame(at: 0) }
-            func draw(_ frame: Int) throws {
+            @Sendable func draw(_ frame: Int) throws {
                 try autoreleasepool { _ = try renderer.frame(at: frame) }
             }
             let frames = Array(stride(from: 1, to: Self.frames, by: 6))

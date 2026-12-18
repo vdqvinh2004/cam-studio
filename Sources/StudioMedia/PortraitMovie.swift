@@ -4,6 +4,7 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import StudioCore
+import Synchronization
 
 /// Bounded portrait encoder and independent native decoder. AVFoundation owns codec work.
 enum PortraitMovie {
@@ -21,9 +22,11 @@ enum PortraitMovie {
     ]
 
     final class FrameSource {
+        private static let sceneLookAhead = max(1, min(4, ProcessInfo.processInfo.activeProcessorCount))
         private var items: [Item] = []
         private var index = 0
         private var retainedStill: CVReadOnlyPixelBuffer?
+        private var readySceneFrames: [CVReadOnlyPixelBuffer] = []
 
         private struct Item {
             let shot: Shot
@@ -77,8 +80,14 @@ enum PortraitMovie {
         }
 
         func frame(in pool: CVMutablePixelBuffer.Pool) async throws -> CVReadOnlyPixelBuffer {
+            try Task.checkCancellation()
+            if !readySceneFrames.isEmpty { return readySceneFrames.removeFirst() }
             guard index < items.count else { throw Issue.encodeFailed }
             let item = items[index]
+            if item.shot.visual.template == .scene {
+                readySceneFrames = try await renderSceneBatch(in: pool)
+                return readySceneFrames.removeFirst()
+            }
             let output: CVReadOnlyPixelBuffer
             if let file = item.existing {
                 if reader == nil { reader = try await FrameReader(file) }
@@ -90,23 +99,13 @@ enum PortraitMovie {
             } else if let still = retainedStill {
                 output = still
             } else {
-                let renderer = try prepared ?? ShotRenderer.prepare(item.shot, productName: productName, assets: assets, mode: mode,
-                                                                       language: language, lines: lines, facts: facts,
-                                                                       characters: characters)
-                prepared = renderer
-                var pixel = try pool.makeMutablePixelBuffer(.init(allocationThreshold: 16))
-                try pixel.accessUnsafeMutableRawPlaneBytes { planes in
-                    guard let plane = planes.first, let context = CGContext(data: plane.bytes.baseAddress,
-                        width: ShotRenderer.width, height: ShotRenderer.height, bitsPerComponent: 8,
-                        bytesPerRow: plane.properties.bytesPerRow, space: ShotRenderer.colorSpace,
-                        bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue) else {
-                        throw Issue.encodeFailed
-                    }
-                    try renderer.draw(frame: item.shot.range.start + frameInShot, in: context)
+                output = try autoreleasepool {
+                    let renderer = try prepared ?? prepare(item)
+                    prepared = renderer
+                    let pixel = try pool.makeMutablePixelBuffer(.init(allocationThreshold: 16))
+                    return try Self.draw(renderer, frame: item.shot.range.start + frameInShot, into: pixel)
                 }
-                output = CVReadOnlyPixelBuffer(pixel)
-                if item.shot.visual.template == .productCard
-                    || (item.shot.visual.template != .scene && item.shot.visual.keyframes.count <= 1) {
+                if item.shot.visual.template == .productCard || item.shot.visual.keyframes.count <= 1 {
                     retainedStill = output
                 }
             }
@@ -120,6 +119,74 @@ enum PortraitMovie {
                 retainedStill = nil
             }
             return output
+        }
+
+        /// Only scene rendering is parallel. The writer consumes buffers in index order; clip readers and
+        /// retained stills stay serial. An adjacent scene can share the same bounded batch.
+        private func renderSceneBatch(in pool: CVMutablePixelBuffer.Pool) async throws -> [CVReadOnlyPixelBuffer] {
+            var nextIndex = index
+            var nextFrame = frameInShot
+            var nextRenderer = prepared
+            let frames = try await withThrowingTaskGroup(of: (Int, CVReadOnlyPixelBuffer).self) { group in
+                for order in 0..<Self.sceneLookAhead {
+                    try Task.checkCancellation()
+                    guard nextIndex < items.count, items[nextIndex].shot.visual.template == .scene else { break }
+                    let item = items[nextIndex]
+                    let renderer = try nextRenderer ?? prepare(item)
+                    let pixel: CVMutablePixelBuffer
+                    do { pixel = try pool.makeMutablePixelBuffer(.init(allocationThreshold: 16)) }
+                    catch let error as CVError where order > 0 && error.rawValue == CVError.wouldExceedAllocationThreshold.rawValue {
+                        // Publish the prefix already admitted by the pool before asking for more buffers.
+                        break
+                    }
+                    let frame = item.shot.range.start + nextFrame
+                    // A task closure cannot consume a move-only capture directly.
+                    let handoff = Mutex<CVMutablePixelBuffer?>(consume pixel)
+                    group.addTask {
+                        try autoreleasepool {
+                            let buffer = handoff.withLock { $0.take() }
+                            guard let buffer = consume buffer else { throw Issue.encodeFailed }
+                            return (order, try Self.draw(renderer, frame: frame, into: buffer))
+                        }
+                    }
+                    nextFrame += 1
+                    if nextFrame == item.shot.range.end - item.shot.range.start {
+                        nextIndex += 1
+                        nextFrame = 0
+                        nextRenderer = nil
+                    } else {
+                        nextRenderer = renderer
+                    }
+                }
+                var results: [(Int, CVReadOnlyPixelBuffer)] = []
+                for try await result in group { results.append(result) }
+                return results.sorted(by: { $0.0 < $1.0 }).map(\.1)
+            }
+            try Task.checkCancellation()
+            index = nextIndex
+            frameInShot = nextFrame
+            prepared = nextRenderer
+            return frames
+        }
+
+        private func prepare(_ item: Item) throws -> ShotRenderer.Prepared {
+            try ShotRenderer.prepare(item.shot, productName: productName, assets: assets, mode: mode,
+                                     language: language, lines: lines, facts: facts, characters: characters)
+        }
+
+        private static func draw(_ renderer: ShotRenderer.Prepared, frame: Int,
+                                 into pixel: consuming CVMutablePixelBuffer) throws -> CVReadOnlyPixelBuffer {
+            var pixel = consume pixel
+            try pixel.accessUnsafeMutableRawPlaneBytes { planes in
+                guard let plane = planes.first, let context = CGContext(data: plane.bytes.baseAddress,
+                    width: ShotRenderer.width, height: ShotRenderer.height, bitsPerComponent: 8,
+                    bytesPerRow: plane.properties.bytesPerRow, space: ShotRenderer.colorSpace,
+                    bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue) else {
+                    throw Issue.encodeFailed
+                }
+                try renderer.draw(frame: frame, in: context)
+            }
+            return CVReadOnlyPixelBuffer(pixel)
         }
     }
 

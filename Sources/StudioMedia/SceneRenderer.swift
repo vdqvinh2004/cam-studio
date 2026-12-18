@@ -17,8 +17,8 @@ enum SceneRenderer {
     static let width = 1080
     static let height = 1920
 
-    // Overlapping Quartz paints changed antialiased edge pixels on macOS 27.0.1. Serialize one
-    // paint at a time, not entire frames; keep deadline callbacks outside the lock.
+    // Overlapping Quartz paints changed antialiased edge pixels on macOS 27.0.1. Guard scene
+    // paints, not Core Image filters or integer-pixel overlays; keep deadline callbacks outside.
     private static let paintLock = NSLock()
 
     enum Issue: Error, Equatable {
@@ -102,13 +102,7 @@ enum SceneRenderer {
             frame = image
         }
         try Task.checkCancellation()
-        for effect in scene.effects {
-            try Task.checkCancellation()
-            try paintLock.withLock {
-                frame = try SceneEffects.apply(effect, to: frame)
-            }
-        }
-        return frame
+        return try SceneEffects.apply(scene.effects, to: frame) { try Task.checkCancellation() }
     }
 
     /// Decode each referenced photo once before the node loop, bounded to the pixels its nodes
