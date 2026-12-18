@@ -48,6 +48,16 @@ public enum SelectiveRender {
             output = try ReviewAudio.mix(edition: staged, narration: narration, music: acceptedMusic, effects: acceptedEffects).asset
             editions[i] = CutEdition(language: language, script: script, voice: voice, captions: captions,
                                      mixAssetDigest: output.asset.digest)
+        case let .replaceScene(shotID, scene):
+            guard scope.targetIDs == [.shotRender(shotID: shotID)], let i = shots.firstIndex(where: { $0.id == shotID })
+            else { throw Issue.scopeChanged }
+            let original = shots[i], visual = original.visual
+            let replacement = ShotVisual(template: .scene, palette: visual.palette, layers: [.scene(scene)],
+                                         keyframes: scene.cameraKeyframes(frameCount: original.range.end - original.range.start),
+                                         grade: visual.grade)
+            let staged = Shot(id: shotID, range: original.range, visual: replacement)
+            output = try await ReviewExport.renderShot(staged, productName: episode.brief.productName, assets: assets, mode: mode)
+            shots[i] = Shot(id: shotID, range: original.range, visual: replacement, renderAssetDigest: output.asset.digest)
         }
         try Task.checkCancellation()
         let candidate = Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID,

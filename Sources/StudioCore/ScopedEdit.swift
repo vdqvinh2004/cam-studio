@@ -3,6 +3,8 @@ import Foundation
 public enum EditOperation: Codable, Equatable, Sendable {
     case gradeScene(shotID: UUID, grade: ShotGrade)
     case changeNarrator(language: EditionLanguage, voice: VoiceBinding)
+    /// Replaces the target shot's picture with a scene, preserving its range, palette, grade and media identity.
+    case replaceScene(shotID: UUID, scene: SceneV1)
 }
 
 /// Untrusted proposal. A scope is always resolved locally against the accepted cut.
@@ -48,6 +50,15 @@ public struct EditIntent: Codable, Equatable, Sendable {
                     guard before.script == after.script, after.voice == voice else { throw ScopedEditError.changedPreservedInputs }
                 } else if before != after { throw ScopedEditError.changedPreservedInputs }
             }
+        case let .replaceScene(shotID, scene):
+            guard result.editions == episode.editions else { throw ScopedEditError.changedPreservedInputs }
+            for (before, after) in zip(episode.shots, result.shots) {
+                if before.id == shotID {
+                    guard after.range == before.range, after.visual == sceneVisual(for: before, scene: scene) else {
+                        throw ScopedEditError.changedPreservedInputs
+                    }
+                } else if before != after { throw ScopedEditError.changedPreservedInputs }
+            }
         }
     }
 
@@ -68,7 +79,19 @@ public struct EditIntent: Codable, Equatable, Sendable {
             guard matchingAssets.count == 1, (try? voice.validate(asset: matchingAssets.first)) != nil
             else { throw ScopedEditError.invalidVoice }
             return .narration(language: language)
+        case let .replaceScene(shotID, scene):
+            let matches = episode.shots.filter { $0.id == shotID }
+            guard matches.count == 1, let shot = matches.first else { throw ScopedEditError.invalidTarget }
+            guard shot.visual != sceneVisual(for: shot, scene: scene) else { throw ScopedEditError.noChange }
+            return .shotRender(shotID: shotID)
         }
+    }
+
+    private func sceneVisual(for shot: Shot, scene: SceneV1) -> ShotVisual {
+        let visual = shot.visual
+        return ShotVisual(template: .scene, palette: visual.palette, layers: [.scene(scene)],
+                          keyframes: scene.cameraKeyframes(frameCount: shot.range.end - shot.range.start),
+                          grade: visual.grade)
     }
 }
 
@@ -140,10 +163,20 @@ public struct ArtifactGraph: Sendable {
         for shot in episode.shots {
             var photos: Set<ArtifactID> = []
             for layer in shot.visual.layers {
-                if case let .photo(photo) = layer {
+                switch layer {
+                case let .photo(photo):
                     let id = ArtifactID.photo(digest: photo.assetDigest)
                     dependencies[id] = []
                     photos.insert(id)
+                case let .scene(scene):
+                    for node in scene.nodes where node.kind == .image {
+                        guard let digest = node.assetDigest else { continue }
+                        let id = ArtifactID.photo(digest: digest)
+                        dependencies[id] = []
+                        photos.insert(id)
+                    }
+                case .productName, .accent:
+                    break
                 }
             }
             dependencies[.shotRender(shotID: shot.id)] = photos
