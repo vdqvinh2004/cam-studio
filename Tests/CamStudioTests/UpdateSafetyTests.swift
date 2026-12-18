@@ -106,6 +106,35 @@ import Testing
             }
         }
     }
+
+    @Test func tamperedAppZipFailsUpdateChecksumTrustCheck() throws {
+        try withPackageDirectory { root in
+            let identity = CamStudioApp.identity
+            let app = root.appending(path: identity.bundleName)
+            let contents = app.appending(path: "Contents")
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            try Data([0x01, 0x02, 0x03, 0x04]).write(to: contents.appending(path: "fixture.bin"))
+            let zip = root.appending(path: identity.zipName(version: "2.0.0"))
+            let ditto = Process()
+            ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+            ditto.arguments = ["-c", "-k", "--keepParent", app.path, zip.path]
+            try ditto.run()
+            ditto.waitUntilExit()
+            try #require(ditto.terminationStatus == 0)
+            let published = try #require(UpdatePackage.digest(of: zip))
+            let checksumText = "\(published)  \(zip.lastPathComponent)\n"
+            #expect(UpdatePackage.expectedDigest(checksumFile: checksumText, zipName: zip.lastPathComponent) == published)
+            #expect(UpdatePackage.digest(of: zip) == published)
+            var bytes = try Data(contentsOf: zip)
+            try #require(bytes.count > 2)
+            bytes[bytes.count / 2] ^= 0xff
+            try bytes.write(to: zip)
+            let tampered = try #require(UpdatePackage.digest(of: zip))
+            #expect(tampered != published)
+            #expect(tampered != UpdatePackage.expectedDigest(checksumFile: checksumText, zipName: zip.lastPathComponent))
+            #expect(UpdatePackage.Failure.checksumMismatch.rawValue == "updateChecksumMismatch")
+        }
+    }
 }
 
 @MainActor private final class FixtureClock { var now = Date(timeIntervalSinceReferenceDate: 90_000) }
