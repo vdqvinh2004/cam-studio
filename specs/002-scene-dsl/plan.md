@@ -29,11 +29,11 @@ The work extends the existing four lanes; it adds no package, target or third-pa
 - **Target Platform**: Apple Silicon macOS 27.0+ (001).
 - **Project Type**: Extension of the regular document app; no new app or helper (a helper only if deadline
   research R-03 requires it).
-- **Performance Goals**: Typical frame (<= 200 elements) under 0.5 s; 5 s shot export under 60 s; prototype
+- **Performance Goals**: Typical frame (<= 200 elements) under 0.5 s; 5 s shot export typically under 60 s (target, not a cap; hard per-shot draw limit 90 s); prototype
   baseline was 73-128 ms per 1080x1920 frame at 45-165 nodes. Measure on target Mac per style; no claim
   before measurement.
 - **Constraints**: Limits in [contracts/scene-schema.md](contracts/scene-schema.md); draw allowances 1 s
-  per element / 5 s per frame / 30 s per shot; at most 3 provider calls per shot request; one live cloud
+  per element / 5 s per frame / 90 s per shot (hard limits; 60 s export is the typical-case target, decision 2026-12-18 from R-03 numbers: 150 frames x 80-130 ms base); at most 3 provider calls per shot request; one live cloud
   attempt at a time app-wide; text and label sources restricted (FR-010); no network, no file paths in scenes.
 - **Scale/Scope**: Up to 5 scene shots per episode, 2 episodes in feature 001's proof; one shipped base
   character; four styles.
