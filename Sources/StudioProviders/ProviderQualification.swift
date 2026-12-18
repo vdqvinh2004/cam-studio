@@ -2,10 +2,25 @@ import Darwin
 import Foundation
 import Security
 
-public struct ProviderQualificationRequest: Sendable {
-    public let operation: ProviderOperation
+/// The local executable and version a qualification is for, not a grant of launch authority.
+public struct ProviderCLIIdentity: Equatable, Sendable {
+    public let executableURL: URL
     public let version: String
+    public let sha256: String
+
+    init(executable: ExecutableIdentity, version: String) {
+        executableURL = executable.url
+        self.version = version
+        sha256 = RuntimeQualificationStore.digest(executable)
+    }
+}
+
+public struct ProviderQualificationRequest: Identifiable, Sendable {
+    public let operation: ProviderOperation
     fileprivate let installed: RuntimeInstallation
+    public var id: UUID { operation.id }
+    public var version: String { installed.version }
+    public var identity: ProviderCLIIdentity { ProviderCLIIdentity(executable: installed.executable, version: version) }
 }
 
 public struct ProviderQualificationResult: Sendable {
@@ -43,6 +58,11 @@ public struct ProviderQualificationService: Sendable {
     public func prepare(_ route: ProviderRoute, authorization: ProviderAuthorization,
                         explicitChoice: URL? = nil) async -> Result<ProviderQualificationRequest, ProviderFailure> {
         if let failure = authorization.failure(for: route) { return .failure(failure) }
+        return await prepare(route, explicitChoice: explicitChoice)
+    }
+
+    /// Passively resolves the local binary to show before consent. Launch still requires `qualify`.
+    public func prepare(_ route: ProviderRoute, explicitChoice: URL? = nil) async -> Result<ProviderQualificationRequest, ProviderFailure> {
         guard route.capability == .text else { return .failure(.unsupported) }
         let result = await installation(route, explicitChoice: explicitChoice)
         guard case .success(let installed) = result else {
@@ -50,7 +70,7 @@ public struct ProviderQualificationService: Sendable {
             return .failure(.notCleared)
         }
         let operation = ProviderOperation(id: UUID(), baseRevisionID: UUID(), route: route, purpose: .qualification, prompt: Self.prompt)
-        return .success(ProviderQualificationRequest(operation: operation, version: installed.version, installed: installed))
+        return .success(ProviderQualificationRequest(operation: operation, installed: installed))
     }
 
     public func qualify(_ request: ProviderQualificationRequest, authorization: ProviderAuthorization, consent: ProviderConsent,

@@ -9,32 +9,30 @@ import StudioProviders
     private var enabled: Set<String>
     private(set) var routes: [ProviderRouteStatus] = []
     private(set) var isChecking = false
-    private(set) var qualifications: [ProviderRoute: Qualification] = [:]
-    private let qualifier: Qualifier
+    private var qualifications: [ProviderRoute: (identity: ProviderCLIIdentity, phase: Qualification)] = [:]
+    private var pendingQualificationID: UUID?
+    private let qualificationClient: QualificationClient
+    private let storage: URL
 
-    enum Qualification: Equatable { case running, passed, failed(ProviderFailure) }
+    enum Qualification: Equatable { case preparing, running, passed, failed(ProviderFailure) }
 
-    /// Runs one consented local probe and stores the result through the Providers API. Nothing else calls it.
-    typealias Qualifier = @Sendable (ProviderRoute, ProviderAuthorization) async -> Result<Void, ProviderFailure>
-
-    static let installedQualifier: Qualifier = { route, authorization in
-        let support = URL.applicationSupportDirectory.appending(path: "CamStudio", directoryHint: .isDirectory)
-        let service = ProviderQualificationService(storage: support)
-        switch await service.prepare(route, authorization: authorization) {
-        case .failure(let failure): return .failure(failure)
-        case .success(let request):
-            return await service.qualify(request, authorization: authorization, consent: ProviderConsent(approving: request.operation)).map { _ in }
-        }
+    struct QualificationClient: Sendable {
+        let prepare: @Sendable (ProviderRoute) async -> Result<ProviderQualificationRequest, ProviderFailure>
+        let run: @Sendable (ProviderQualificationRequest, ProviderAuthorization, ProviderConsent) async -> Result<Void, ProviderFailure>
     }
 
     init(defaults: UserDefaults, discover: @escaping @Sendable () async -> [ProviderRouteStatus] = { await ProviderDetection().discover() },
-         qualifier: @escaping Qualifier = StudioProviderSettings.installedQualifier) {
+         storage: URL = URL.applicationSupportDirectory.appending(path: "CamStudio", directoryHint: .isDirectory),
+         qualificationClient: QualificationClient? = nil) {
         self.defaults = defaults
         self.discover = discover
-        self.qualifier = qualifier
+        self.storage = storage
+        let service = ProviderQualificationService(storage: storage)
+        self.qualificationClient = qualificationClient ?? QualificationClient(prepare: { await service.prepare($0) }, run: {
+            await service.qualify($0, authorization: $1, consent: $2).map { _ in }
+        })
         enabled = Set(defaults.stringArray(forKey: "studio.enabledProviderRoutes") ?? [])
-        let support = URL.applicationSupportDirectory.appending(path: "CamStudio", directoryHint: .isDirectory)
-        client = .installed(storage: support)
+        client = .installed(storage: storage)
     }
 
     func refresh() async {
@@ -46,25 +44,70 @@ import StudioProviders
         routes = discovered
     }
 
-    func canQualify(_ status: ProviderRouteStatus, termsRead: Bool) -> Bool {
-        status.route.capability == .text && status.availability == .detected && termsRead && isEnabled(status.route)
-            && [.versionUnverified, .qualificationMissing].contains(status.reason) && qualifications[status.route] != .running
+    func qualification(for status: ProviderRouteStatus) -> Qualification? {
+        guard let value = qualifications[status.route], value.identity == status.cliIdentity else { return nil }
+        return value.phase
     }
 
-    /// Call only from the affirmative confirmation button. Confirmation states the one fixed request and no paid fallback.
-    func qualify(_ status: ProviderRouteStatus, termsRead: Bool) async {
-        guard canQualify(status, termsRead: termsRead) else { return }
+    func canQualify(_ status: ProviderRouteStatus, termsRead: Bool) -> Bool {
+        status.route.capability == .text && status.availability == .detected && status.cliIdentity != nil
+            && termsRead && isEnabled(status.route) && [.versionUnverified, .qualificationMissing].contains(status.reason)
+            && qualifications[status.route]?.phase != .preparing && qualifications[status.route]?.phase != .running
+            && qualification(for: status) != .passed
+    }
+
+    func prepareQualification(_ status: ProviderRouteStatus, termsRead: Bool) async -> ProviderQualificationRequest? {
+        guard let identity = status.cliIdentity, pendingQualificationID == nil, routes.contains(status),
+              canQualify(status, termsRead: termsRead) else { return nil }
         let route = status.route
-        qualifications[route] = .running
-        let authorization = ProviderAuthorization(route: route, termsRead: termsRead, enabled: isEnabled(route), paidFallbackDisabled: true)
-        switch await qualifier(route, authorization) {
+        qualifications[route] = (identity, .preparing)
+        defer { if qualifications[route]?.phase == .preparing { qualifications[route] = nil } }
+        let result = await qualificationClient.prepare(route)
+        guard !Task.isCancelled, pendingQualificationID == nil, routes.contains(status), isEnabled(route) else { return nil }
+        switch result {
+        case .success(let request) where request.identity == identity && request.operation.route == route:
+            pendingQualificationID = request.id
+            return request
         case .success:
-            qualifications[route] = .passed
-            await refresh()
+            qualifications[route] = (identity, .failed(.notCleared))
         case .failure(let failure):
-            qualifications[route] = .failed(failure)
+            qualifications[route] = (identity, .failed(failure))
+        }
+        return nil
+    }
+
+    func dismissQualification() { pendingQualificationID = nil }
+
+    func canConfirm(_ request: ProviderQualificationRequest, termsRead: Bool) -> Bool {
+        pendingQualificationID == request.id && routes.contains {
+            $0.route == request.operation.route && $0.cliIdentity == request.identity && canQualify($0, termsRead: termsRead)
         }
     }
+
+    /// Cross the launch boundary only for the displayed request and a fresh billing attestation.
+    func qualify(_ request: ProviderQualificationRequest, termsRead: Bool, billingAttested: Bool) async {
+        guard !Task.isCancelled, billingAttested, canConfirm(request, termsRead: termsRead) else { return }
+        pendingQualificationID = nil
+        let route = request.operation.route
+        defaults.set(true, forKey: billingAttestationKey(route.provider))
+        guard ReviewProviderClient.prepareStorage(storage) else {
+            qualifications[route] = (request.identity, .failed(.ownershipUncertain))
+            return
+        }
+        qualifications[route] = (request.identity, .running)
+        let authorization = ProviderAuthorization(route: route, termsRead: termsRead, enabled: isEnabled(route), paidFallbackDisabled: billingAttested)
+        switch await qualificationClient.run(request, authorization, ProviderConsent(approving: request.operation)) {
+        case .success:
+            qualifications[route] = (request.identity, .passed)
+            await refresh()
+        case .failure(let failure):
+            qualifications[route] = (request.identity, .failed(failure))
+        }
+    }
+
+    func hasBillingAttestation(for vendor: ProviderVendor) -> Bool { defaults.bool(forKey: billingAttestationKey(vendor)) }
+
+    private func billingAttestationKey(_ vendor: ProviderVendor) -> String { "studio.providerBillingAttested.\(vendor.rawValue)" }
 
     func isEnabled(_ route: ProviderRoute) -> Bool { enabled.contains(route.preferenceID) }
 
@@ -79,6 +122,14 @@ import StudioProviders
 }
 
 extension ProviderVendor {
+    var billingURL: URL {
+        switch self {
+        case .claude: URL(string: "https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans")!
+        case .codex: URL(string: "https://help.openai.com/en/articles/12642688-using-credits-for-flexible-usage-in-chatgpt-personal-plans")!
+        case .opencode: URL(string: "https://opencode.ai/docs/console/billing")!
+        }
+    }
+
     var displayName: String {
         switch self {
         case .claude: "Claude Code"

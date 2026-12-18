@@ -3,7 +3,8 @@ import SwiftUI
 
 struct ProviderRoutesPane: View {
     let settings: StudioSettings
-    @State private var confirming: ProviderRouteStatus?
+    @State private var selecting: ProviderRouteStatus?
+    @State private var confirming: ProviderQualificationRequest?
 
     var body: some View {
         let providers = settings.providers
@@ -27,9 +28,11 @@ struct ProviderRoutesPane: View {
                 .disabled(settings.showsTermsNotice)
                 .accessibilityHint(studioText("Enabling a route does not qualify it or send a request."))
                 if providers.canQualify(status, termsRead: !settings.showsTermsNotice) {
-                    Button(studioText("Check this version…")) { confirming = status }
+                    Button(studioText("Check this version…")) { selecting = status }
+                        .disabled(selecting != nil)
                 }
-                switch providers.qualifications[status.route] {
+                switch providers.qualification(for: status) {
+                case .preparing: ProgressView(studioText("Identifying the installed CLI…"))
                 case .running: ProgressView(studioText("Checking this version…"))
                 case .passed: Text(studioText("This version passed the local check."))
                 case .failed: Text(studioText("This version did not pass the local check. The route stays unavailable."))
@@ -39,13 +42,6 @@ struct ProviderRoutesPane: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("camstudio.providers.\(status.route.preferenceID)")
         }
-        EmptyView().confirmationDialog(studioText("Check this version?"), isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
-                                       presenting: confirming) { status in
-            Button(studioText("Run One Check")) { Task { await providers.qualify(status, termsRead: !settings.showsTermsNotice) } }
-            Button(studioText("Cancel"), role: .cancel) {}
-        } message: { _ in
-            Text(studioText("CamStudio will run the installed CLI once with a fixed test prompt that contains none of your project. It uses your subscription only, with no paid extras. The result is remembered for this exact version."))
-        }
         if settings.showsTermsNotice {
             Button(studioText("Review Provider Terms…")) { settings.showTermsNoticeIfNeeded() }
         }
@@ -53,5 +49,63 @@ struct ProviderRoutesPane: View {
         Button(studioText("Check Local Installations")) { Task { await providers.refresh() } }
             .disabled(providers.isChecking)
             .task { await providers.refresh() }
+        .task(id: selecting) {
+            guard let selecting else { return }
+            let request = await providers.prepareQualification(selecting, termsRead: !settings.showsTermsNotice)
+            guard !Task.isCancelled else { return }
+            confirming = request
+            self.selecting = nil
+        }
+        .sheet(item: $confirming, onDismiss: providers.dismissQualification) { request in
+            QualificationConfirmation(settings: settings, request: request)
+        }
+        .onDisappear { selecting = nil; providers.dismissQualification() }
+    }
+}
+
+private struct QualificationConfirmation: View {
+    let settings: StudioSettings
+    let request: ProviderQualificationRequest
+    @Environment(\.dismiss) private var dismiss
+    @State private var billingAttested = false
+    @State private var check: Task<Void, Never>?
+
+    var body: some View {
+        let identity = request.identity
+        let providers = settings.providers
+        let vendor = request.operation.route.provider
+        VStack(alignment: .leading, spacing: 12) {
+            Text(studioText("Check this version?")).font(.title2).accessibilityAddTraits(.isHeader)
+            Text(verbatim: "\(vendor.displayName) \(identity.version)").font(.headline)
+            LabeledContent { Text(verbatim: identity.executableURL.path) } label: { Text(studioText("Executable")) }
+                .textSelection(.enabled)
+            LabeledContent { Text(verbatim: identity.sha256).monospaced() } label: { Text(verbatim: "SHA-256") }
+                .textSelection(.enabled)
+            Text(studioText("This check sends the test prompt below once and may use your included quota. No project data or attachments are sent."))
+            Text(verbatim: request.operation.prompt).font(.callout.monospaced()).textSelection(.enabled)
+            Link(studioText("Review vendor billing"), destination: vendor.billingURL)
+            Text(studioText("Turn off extra usage and automatic credit purchases. Do not continue if the CLI can still spend existing paid credits."))
+                .foregroundStyle(.secondary)
+            Toggle(studioText("My plan cannot spend paid credits or incur extra usage charges."), isOn: $billingAttested)
+                .toggleStyle(.checkbox)
+                .disabled(check != nil)
+            HStack {
+                if check != nil { ProgressView(studioText("Checking this version…")) }
+                Spacer()
+                Button(studioText("Cancel"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(studioText("Run One Check")) {
+                    let attestation = billingAttested
+                    check = Task {
+                        await providers.qualify(request, termsRead: !settings.showsTermsNotice, billingAttested: attestation)
+                        if !Task.isCancelled { dismiss() }
+                    }
+                }
+                .disabled(check != nil || !billingAttested || !providers.canConfirm(request, termsRead: !settings.showsTermsNotice))
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 530)
+        .onDisappear { check?.cancel() }
     }
 }

@@ -14,13 +14,16 @@ public struct ProviderRouteStatus: Equatable, Sendable {
     public let reason: ProviderStatusReason
     /// Passive installer label, not a runtime probe or a grant of launch authority.
     public let version: String?
+    public let cliIdentity: ProviderCLIIdentity?
     public var termsURL: URL { route.provider.termsURL }
 
-    public init(route: ProviderRoute, availability: ProviderAvailability, reason: ProviderStatusReason, version: String?) {
+    public init(route: ProviderRoute, availability: ProviderAvailability, reason: ProviderStatusReason,
+                version: String?, cliIdentity: ProviderCLIIdentity? = nil) {
         self.route = route
         self.availability = availability
         self.reason = reason
         self.version = version
+        self.cliIdentity = cliIdentity
     }
 }
 
@@ -60,8 +63,9 @@ public struct ProviderDetection: Sendable {
     }
 
     private func status(for route: ProviderRoute, installation: Installation) -> ProviderRouteStatus {
-        func make(_ availability: ProviderAvailability, _ reason: ProviderStatusReason, _ version: String? = nil) -> ProviderRouteStatus {
-            ProviderRouteStatus(route: route, availability: availability, reason: reason, version: version)
+        func make(_ availability: ProviderAvailability, _ reason: ProviderStatusReason, _ version: String? = nil,
+                  identity: ProviderCLIIdentity? = nil) -> ProviderRouteStatus {
+            ProviderRouteStatus(route: route, availability: availability, reason: reason, version: version, cliIdentity: identity)
         }
         switch installation {
         case .missing: return make(.missing, .notInstalled)
@@ -79,13 +83,14 @@ public struct ProviderDetection: Sendable {
             // The OpenCode config is offline-only. Do not consult its account/session database in discovery.
             if route.provider == .opencode { return make(.notCleared, .vendorSignInRequired, version) }
             guard let version else { return make(.detected, .versionUnverified) }
+            let identity = ProviderCLIIdentity(executable: binary, version: version)
             if store?.contains(route: route, version: version, executable: binary) == true {
-                return make(.ready, .none, version)
+                return make(.ready, .none, version, identity: identity)
             }
             // Runtime safety qualification is local, user-approved, and per exact vendor version and binary.
             // Text routes can self-qualify with the stdin probe; other capabilities need built-in evidence.
             guard NativeCLIProfile.forRoute(route) != nil else { return make(.notCleared, .qualificationMissing, version) }
-            return make(.detected, version == baseline ? .qualificationMissing : .versionUnverified, version)
+            return make(.detected, version == baseline ? .qualificationMissing : .versionUnverified, version, identity: identity)
         }
     }
 

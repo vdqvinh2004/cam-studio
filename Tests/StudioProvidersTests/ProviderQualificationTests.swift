@@ -37,6 +37,22 @@ private func codexProbe(_ payload: String = #"{"ok":true}"#, extraEvent: String 
     #expect(try FileManager.default.contentsOfDirectory(atPath: files.root.path).count == 1)
 }
 
+@Test func preparedProbeRefusesAChangedBinaryOrVersionBeforeAdmission() async throws {
+    let files = try FakeProcessDirectory()
+    defer { files.clean() }
+    let original = try files.script("exit 12")
+    let replacement = try files.script("exit 13")
+    let process = ProviderProcess(storage: files.root)
+    let service = ProviderQualificationService(process: process, testExecutable: original, version: "0.179.0")
+    let request = try await service.prepare(textRoute).get()
+    for (binary, version) in [(replacement, "0.179.0"), (original, "0.180.0")] {
+        let changed = ProviderQualificationService(process: process, testExecutable: binary, version: version)
+        #expect(await changed.qualify(request, authorization: approval(),
+                                      consent: ProviderConsent(approving: request.operation)).failure == .notCleared)
+    }
+    #expect(!FileManager.default.fileExists(atPath: files.root.appending(path: "ProviderAdmission").path))
+}
+
 @Test func probeStoresOnlyExactVersionAndExecutableEvidenceAfterANativeNoToolTerminal() async throws {
     let files = try FakeProcessDirectory()
     defer { files.clean() }

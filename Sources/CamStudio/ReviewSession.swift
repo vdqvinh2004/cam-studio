@@ -19,7 +19,7 @@ struct ReviewProviderClient: Sendable {
         })
     }
 
-    private static func prepareStorage(_ storage: URL) -> Bool {
+    static func prepareStorage(_ storage: URL) -> Bool {
         do {
             try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             return true
