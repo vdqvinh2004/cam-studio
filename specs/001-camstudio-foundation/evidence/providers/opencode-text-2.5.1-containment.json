@@ -1,0 +1,20 @@
+{
+  "argv": ["run", "--standalone", "--format", "json", "--model", "opencode-go/kimi-k3", "--agent", "camstudio", "--title", "CamStudio", "--archived"],
+  "binarySHA256": "4f257ba99f62159f66a449b3142b094789a65b24cdfc6954aecb4d707dd3bd05",
+  "environmentKeys": ["HOME", "OPENCODE_CONFIG_DIR", "OPENCODE_DISABLE_FREE_MODELS", "TMPDIR", "PATH", "LANG"],
+  "eventTypes": [],
+  "liveCalls": 0,
+  "outcome": "vendorSignInRequired; offline profile only",
+  "platform": "macOS 27.0.1 arm64",
+  "route": "opencode/text",
+  "sources": [
+    "Installed opencode --version and opencode run --help (no inference or account query)",
+    "https://opencode.ai/docs/agents/",
+    "https://opencode.ai/docs/policies/",
+    "https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/config/discovery.ts",
+    "https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/credential.ts",
+    "https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli-rs/crates/cli/src/commands/run.rs",
+    "https://github.com/anomalyco/opencode/blob/v2.5.1/packages/cli-rs/crates/service/src/standalone.rs"
+  ],
+  "version": "2.5.1"
+}
