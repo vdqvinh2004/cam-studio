@@ -10,7 +10,9 @@ Lane: `Sources/StudioMedia/SceneEffects.swift` and export loop (`Sources/StudioM
 - [x] Item 6: autoreleasepool around FrameSource render + write loop sync work
 - [x] Item 7: async receiver append + 180 s watchdog cancel
 - [x] Committed SceneRenderByteStabilityTests (pinned hashes) + R-06 tests pass
-- [ ] After T083 measurements + 150-frame hash compare + append numbers to perf-audit.md
+- [x] After/before T083 measurements on rebased base f389685 (load ~30-55): frame-draw medians improved; review shot 29.28 s -> 23.78 s, peak RSS 1,167,130,624 -> 399,130,624 bytes. 750/750 frame+grain hashes identical.
+- [x] Golden test hashes refreshed to rebased base frame 75
+- [ ] Append numbers to perf-audit.md; remove temp PerfAuditTests.swift; full build+test; final push main
 - [ ] Full `swift build` + `swift test` foreground, push main
 
 ## Next step

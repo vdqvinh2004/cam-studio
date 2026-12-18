@@ -40,9 +40,9 @@ struct SceneRenderByteStabilityTests {
 
     private static let sceneHashes: [String: String] = [
         "pixel": "f57c0a71013217763588546168cf11880ad0aa4f3ba44a4b42ab6f7bf59a059d",
-        "flat": "60b40a23c427cecd22111a94c9253f5d8d315f183cd61f0bca5eb94e318d291f",
-        "motion": "bcc20fba7a1837b7728308c9fb06baca5646d47f8e3a1a1129e2a8170886efd5",
-        "review": "f5374172175906bf1b61e49035e3e5de18a419dc052f01fbb37a3c697e452b46",
+        "flat": "97a270504162f3eed6a099b9842e9533cf4309c9b5e825c33b126938898e5181",
+        "motion": "655b1c23ffda950f30d002de4d5fdf3c3fe2a9502ac847c518a9c8c225ab55d8",
+        "review": "8083f8cb81e656dcedb0c0fb889e2b4aff6ec2fb7f31478952d2875425ae0809",
     ]
     private static let grainHash = "e9bc5438a2ab73a58db688ded75d9e78e6abf447b37e3433fd1ba072aa441b80"
 
