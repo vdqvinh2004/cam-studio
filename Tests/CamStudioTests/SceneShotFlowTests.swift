@@ -223,9 +223,97 @@ private enum SceneFlowFixture {
         }
     }
 
-    @Test(.disabled("T035 pending (also needs T017): ReviewSession/ReviewWorkspace scene generation, candidate acceptance and document commit are not wired yet"))
-    func fixtureProviderFlowCommitsOnlyAfterAccept() {
-        Issue.record("Enable when T035 wires the fixture-provider scene flow into the document.")
+    /// Review-2 T035: the fixture provider runs through ReviewSession/ReviewWorkspace scene approval, validation
+    /// and candidate acceptance, and only accepting the candidate renders and commits one new revision.
+    @Test func fixtureProviderFlowCommitsOnlyAfterAccept() async throws {
+        try await StyleRelease.$override.withValue([.review: true]) {
+            let package = try exportFixturePackage()
+            let document = StudioDocument(package: package)
+            let base = try #require(document.head)
+            let episode = try #require(document.activeEpisode)
+            let shot = try #require(episode.shots.first)
+            let workspace = ReviewWorkspace()
+            let session = ReviewSession()
+            let route = try #require(ProviderRoute(provider: .claude, capability: .scene))
+            let identity = ProviderCLIIdentity(executable: try SceneFlowFixture.executable(), version: "1.2.3")
+            let proposal = try workspace.prepareScene(shotID: shot.id, via: route, identity: identity,
+                                                      style: .review, in: document, session: session)
+            #expect(workspace.sceneShotID == shot.id)
+            #expect(workspace.sceneStyle == .review)
+            #expect(proposal.request.baseRevisionID == base.id)
+            #expect(proposal.request.shotID == shot.id)
+            #expect(proposal.request.callCap == 3)
+
+            let scene = SceneV1(style: .review, palette: ["#101010", "#F0F0F0"],
+                                background: .init(top: "p0", bottom: "p1"),
+                                nodes: [
+                                    .init(id: "bg", kind: .gradient, x: 0, y: 0, w: 1, h: 1, top: "p0", bottom: "p1"),
+                                    .init(id: "title", kind: .text, x: 0.5, y: 0.2, slot: .productName,
+                                          size: 0.08, color: "#FFFFFF", align: .center, weight: .bold),
+                                ])
+            #expect(SceneValidator.validate(scene, context: proposal.request.context, mode: .draft).isPass)
+            final class Recorder: @unchecked Sendable {
+                private let lock = NSLock()
+                private var values: [ProviderPurpose] = []
+                func add(_ purpose: ProviderPurpose) { lock.lock(); values.append(purpose); lock.unlock() }
+                var purposes: [ProviderPurpose] { lock.lock(); defer { lock.unlock() }; return values }
+            }
+            let recorder = Recorder()
+            let request = proposal.request
+            let authorization = SceneFlowFixture.authorization(request)
+            let client = ReviewProviderClient(
+                plan: { _, _, _, _, _ in .failure(.denied) },
+                still: { _, _, _, _ in .failure(.denied) },
+                sceneDraft: { operation, batch, auth, _ in
+                    recorder.add(operation.purpose)
+                    guard batch.descriptor.draftOperation.id == operation.id, auth == authorization else {
+                        return .failure(.denied)
+                    }
+                    return .success(scene)
+                },
+                sceneRepair: { operation, _, _, _ in
+                    recorder.add(operation.purpose)
+                    return .success(scene)
+                },
+                sceneRevise: { operation, _, _, _ in
+                    recorder.add(operation.purpose)
+                    return .success(scene)
+                })
+            let confirmed = session.confirmScene(proposal, in: document, client: client,
+                                                  activity: ProviderActivity(),
+                                                  authorize: { $0 == route ? authorization : nil })
+            let job = try #require(confirmed)
+            await job.value
+            #expect(recorder.purposes == [.sceneDraft])
+            #expect(session.sceneStatus == .ready)
+            let candidate = try #require(session.sceneCandidate)
+            #expect(candidate.scene == scene)
+            #expect(candidate.shotID == shot.id)
+            #expect(candidate.baseRevisionID == base.id)
+            #expect(candidate.validation.isPass)
+            #expect(document.head?.id == base.id)
+            #expect(document.activeEpisode?.shots.first?.visual.template != .scene)
+
+            let undo = UndoManager()
+            let acceptTask = session.acceptSceneCandidate(candidate, in: document, undo: undo,
+                                                           activity: ProviderActivity())
+            let accept = try #require(acceptTask)
+            await accept.value
+            #expect(session.sceneStatus == .accepted)
+            #expect(session.sceneCandidate == nil)
+            let newHead = try #require(document.head)
+            #expect(newHead.id != base.id)
+            #expect(newHead.parentID == base.id)
+            let acceptedEpisode = try #require(document.activeEpisode)
+            let acceptedShot = try #require(acceptedEpisode.shots.first)
+            #expect(acceptedShot.visual.template == .scene)
+            let layers = acceptedShot.visual.layers
+            #expect(layers.contains { if case let .scene(value) = $0 { value == scene } else { false } })
+            let digest = try #require(acceptedShot.renderAssetDigest)
+            let bytes = try #require(document.package.media[digest])
+            #expect(Asset.sha256(of: bytes) == digest)
+            #expect(document.package.graph.assets.contains { $0.digest == digest && $0.kind == .shotRender })
+        }
     }
 }
 

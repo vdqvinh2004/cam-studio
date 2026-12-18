@@ -1,6 +1,7 @@
 import Foundation
 import StudioCore
 import StudioMedia
+import StudioProviders
 
 @MainActor @Observable final class ReviewWorkspace {
     enum Visuals: Hashable { case photosAndGraphics, codex }
@@ -13,6 +14,8 @@ import StudioMedia
     var language: EditionLanguage = .en
     var visuals: Visuals?
     var previewVoice: PreviewVoice = .cleared
+    var sceneStyle: StyleRelease.Style = .review
+    var sceneShotID: UUID?
     private var pendingPhotos: [URL] = []
     private var photoTicket: UUID?
     @ObservationIgnored private var importTask: Task<Void, Never>?
@@ -145,5 +148,17 @@ import StudioMedia
               assets.contains(where: { $0.digest == mix && $0.kind == .mix && $0.isExportable }),
               document.package.media[voice.assetDigest] != nil, document.package.media[mix] != nil else { return nil }
         return (episode, edition)
+    }
+
+    /// Prepares a scene proposal for the selected shot through the shared review session. Nothing is sent or
+    /// committed until the approval sheet confirms and the rendered candidate is accepted.
+    func prepareScene(shotID: UUID, via route: ProviderRoute, identity: ProviderCLIIdentity,
+                      style: StyleRelease.Style, in document: StudioDocument,
+                      session: ReviewSession) throws -> ReviewSession.SceneProposal {
+        let proposal = try session.prepareScene(shotID: shotID, via: route, style: style,
+                                                identity: identity, language: language, in: document)
+        sceneShotID = shotID
+        sceneStyle = style
+        return proposal
     }
 }
