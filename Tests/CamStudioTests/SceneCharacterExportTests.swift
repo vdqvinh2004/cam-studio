@@ -4,7 +4,7 @@ import StudioMedia
 import Testing
 @testable import CamStudio
 
-@Suite struct SceneCharacterExportTests {
+@Suite @MainActor struct SceneCharacterExportTests {
     private static let character = CharacterDefinition(
         name: "mira", base: "host-v1",
         proportions: ["headScale": 1.0, "legLength": 1.0, "shoulderWidth": 1.0],
@@ -14,16 +14,25 @@ import Testing
         expressions: ["focused", "happy", "neutral", "sad", "surprised"]
     )
 
-    @Test func enAndViExportsCarryApprovedCharactersThroughEveryFrame() async throws {
-        try Self.character.validate()
+    private static func pinnedDocument() throws -> (document: StudioDocument, episode: Episode, brief: ProductBrief) {
+        try character.validate()
         let brief = ProductBrief(text: ReviewFixture.prompt, productName: ReviewFixture.productName, facts: ReviewFixture.facts)
-        let planned = ReviewFixture.plan(for: brief, episodeID: UUID(), canonRevisionID: UUID())
+        let empty = PackageGraph.empty()
+        let canonID = UUID()
+        let canon = CanonRevision(id: canonID, facts: [
+            CanonFact(id: UUID(), version: 1, status: .approved, value: .character(character),
+                      source: "Original character proposal"),
+        ])
+        let root = Revision(id: empty.project.headRevisionID, parentID: nil,
+                            snapshot: .init(episodes: [], canonRevisionID: canonID))
+        let base = ProjectPackage(graph: .init(project: empty.project, revisions: [root], episodes: [],
+                                               canonRevisionIDs: [canonID], assets: []),
+                                  media: [:], canon: [canon])
+        let planned = ReviewFixture.plan(for: brief, episodeID: UUID(), canonRevisionID: canonID)
         let scene = SceneV1(style: .review, nodes: [
             .init(id: "bg", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "#101010"),
             .init(id: "hero", kind: .character, x: 0.26, y: 0.16, size: 0.48,
-                  ref: Self.character.name, pose: "point", expression: "happy"),
-            .init(id: "price", kind: .text, x: 0.5, y: 0.85, slot: .label("price"),
-                  size: 0.06, color: "#FFFFFF", align: .center, weight: .bold),
+                  ref: character.name, pose: "point", expression: "happy"),
         ])
         let characterVisual = ShotVisual(template: .scene, palette: .neutral, layers: [.scene(scene)])
         var shots = planned.shots
@@ -32,29 +41,56 @@ import Testing
         shots[2] = Shot(id: shots[2].id, range: .init(start: 450, end: 900), visual: shots[2].visual)
         let withScene = Episode(id: planned.id, brief: planned.brief, canonRevisionID: planned.canonRevisionID,
                                 shots: shots, editions: planned.editions)
-        #expect(throws: CutPlanError.invalidVisual) {
-            try withScene.validatePlan(expectedBrief: brief, assets: [])
-        }
         let completed = try ReviewFixture.completed(from: withScene)
-        let assets = try completed.assets.map { asset in
-            try MediaAdmission.admit(asset, bytes: try #require(completed.media[asset.digest]))
-        }
-        let characters = [Self.character.name: Self.character]
-        try completed.episode.validatePlan(expectedBrief: brief, approvedFacts: ReviewFixture.facts,
-                                           assets: completed.assets, characters: characters)
+        let package = try packageWithEpisode(completed.episode, extending: base,
+                                             assets: completed.assets, media: completed.media)
+        try package.validate()
+        return (StudioDocument(package: package), completed.episode, brief)
+    }
 
+    @Test func enAndViExportsCarryApprovedCharactersThroughEveryFrame() async throws {
+        let (document, episode, brief) = try Self.pinnedDocument()
+        let workspace = ReviewWorkspace()
+        let exporter = ReviewExportController()
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         var digests: [EditionLanguage: String] = [:]
         for language in [EditionLanguage.en, .vi] {
-            let result = try await ReviewExport.export(completed.episode, language: language, assets: assets,
-                                                       approvedFacts: ReviewFixture.facts, to: root,
-                                                       folderName: "Character-\(language.rawValue)",
-                                                       mode: .photoAndNative, characters: characters)
-            #expect(result.frameCount == Episode.frameCount)
-            digests[language] = Asset.sha256(of: try Data(contentsOf: result.movie))
+            workspace.language = language
+            guard case .ready(let request) = exporter.readiness(in: document, workspace: workspace) else {
+                return #expect(Bool(false), "expected ready \(language.rawValue) for pinned character scene")
+            }
+            #expect(request.episode == episode && request.language == language)
+            let task = try #require(exporter.export(in: document, workspace: workspace, to: root))
+            await task.value
+            guard case .finished(let folder, let movie, _, let frames) = exporter.exportStatus else {
+                return #expect(Bool(false), "expected finished \(language.rawValue), got \(exporter.exportStatus)")
+            }
+            #expect(folder.lastPathComponent == "Review-\(language.rawValue)")
+            #expect(movie.lastPathComponent == "review-\(language.rawValue).mp4")
+            #expect(frames == Episode.frameCount)
+            digests[language] = Asset.sha256(of: try Data(contentsOf: movie))
         }
         #expect(digests[.en] != nil && digests[.en] != digests[.vi])
+
+        // The core refusal without the pinned character stays explicit.
+        #expect(throws: CutPlanError.invalidVisual) {
+            try episode.validatePlan(expectedBrief: brief, assets: [])
+        }
+    }
+
+    @Test func confirmedSceneEditCarriesPinnedCharacters() async throws {
+        let (document, episode, _) = try Self.pinnedDocument()
+        let session = ReviewSession()
+        let undo = UndoManager()
+        let proposal = try session.prepareEdit(.gradeScene(shotID: episode.shots[0].id, grade: .brighter), in: document)
+        let task = try #require(session.confirmEdit(proposal, in: document, undo: undo, activity: StudioActivity()))
+        await task.value
+        #expect(session.editStatus == .accepted)
+        let edited = try #require(document.activeEpisode)
+        #expect(edited.shots[0].visual.grade == .brighter)
+        #expect(edited.shots[0].renderAssetDigest != nil)
+        #expect(edited.shots[1] == episode.shots[1] && edited.shots[2] == episode.shots[2])
     }
 }

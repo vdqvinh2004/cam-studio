@@ -175,7 +175,8 @@ struct ReviewProviderClient: Sendable {
                 if let context = request.context {
                     next = try await client.plan(request.operation, consent, context, authorization, progress).get()
                     try next.validateCandidate(expectedEpisodeID: context.episodeID, expectedCanonRevisionID: context.canonRevisionID,
-                                               expectedBrief: context.brief, approvedFacts: context.approvedFacts, assets: context.selectedAssets)
+                                               expectedBrief: context.brief, approvedFacts: context.approvedFacts, assets: context.selectedAssets,
+                                               characters: request.canon?.characters ?? [:])
                     try checkCanon(request.canon, in: next)
                 } else {
                     let result = try await client.still(request.operation, consent, authorization, progress).get()
@@ -229,7 +230,9 @@ struct ReviewProviderClient: Sendable {
         let lease = activity.begin(.rendering)
         let graph = document.package.graph.assets
         let media = document.package.media
-        let facts = (try? SeriesStore.pinnedCanon(in: document, for: proposal.episode))?.productFacts ?? []
+        let canon = try? SeriesStore.pinnedCanon(in: document, for: proposal.episode)
+        let facts = canon?.productFacts ?? []
+        let characters = canon?.characters ?? [:]
         let mode = ReviewExportController.renderMode(for: proposal.episode, assets: graph)
         let digests = Set(proposal.episode.record(revisionID: UUID()).assetDigests)
         let job = Task { [self] in
@@ -243,7 +246,8 @@ struct ReviewProviderClient: Sendable {
                 let candidate = try await SelectiveRender.apply(proposal.intent, to: proposal.episode,
                                                                 acceptedHead: proposal.intent.baseRevisionID,
                                                                 approvedScope: proposal.scope, assets: admitted, approvedFacts: facts,
-                                                                mode: mode, measuredRanges: proposal.measuredRanges)
+                                                                mode: mode, measuredRanges: proposal.measuredRanges,
+                                                                characters: characters)
                 try await document.commit(checking: witness) {
                     try self.checkEdit(proposal, in: document)
                     try proposal.intent.validateResult(candidate.episode, against: proposal.episode,
