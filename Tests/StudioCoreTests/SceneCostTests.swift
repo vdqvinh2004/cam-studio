@@ -127,3 +127,54 @@ private enum CostFixtures {
         #expect(SceneCost.nodeCost(node) * SceneCost.frameSafetyFactor >= measuredWorst, "\(node.id)")
     }
 }
+
+@Test func staticScenePriceIsUnchanged() throws {
+    let nodes = (0..<12).map { index in
+        SceneNode(id: "r\(index)", kind: .rect, x: 0, y: 0, w: 0.1, h: 1, fill: "#000000")
+    }
+    let estimate = SceneCost.estimate(SceneV1(style: .motion, nodes: nodes))
+    #expect(abs(estimate.frameMilliseconds - (130 + 12 * 12 * 0.1)) < 1e-9)
+    #expect(abs(estimate.frameMillisecondsWithSafetyFactor - 216.6) < 1e-9)
+    #expect(!estimate.isOverBudget)
+}
+
+@Test func animatedRectanglesPriceWorstFrameAndAreRefused() throws {
+    let nodes = (0..<12).map { index in
+        SceneNode(id: "r\(index)", kind: .rect, anim: [
+            SceneAnimationTrack(prop: "w", keys: [
+                .init(t: 0, value: .number(0.1)),
+                .init(t: 1, value: .number(1.0)),
+            ]),
+        ], x: 0, y: 0, w: 0.1, h: 1, fill: "#000000")
+    }
+    let estimate = SceneCost.estimate(SceneV1(style: .motion, nodes: nodes))
+    #expect(abs(estimate.frameMillisecondsWithSafetyFactor - 411) < 1e-9)
+    #expect(estimate.isFrameOverBudget)
+    #expect(estimate.isOverBudget)
+}
+
+@Test func pathologicalAnimationsCannotSlipUnderTheGate() throws {
+    let dust = SceneNode(id: "dust", kind: .particles, anim: [
+        SceneAnimationTrack(prop: "size", keys: [
+            .init(t: 0, value: .number(0.05)),
+            .init(t: 0.5, value: .number(0.05)),
+            .init(t: 1, value: .number(100)),
+        ]),
+    ], x: 0, y: 0, w: 1, h: 1, size: 0.05, color: "#FFFFFF", count: 2_000)
+    let particles = SceneCost.estimate(SceneV1(style: .pixel, nodes: [dust]))
+    #expect(particles.isNodeOverBudget)
+    #expect(particles.overBudgetNodeIDs == ["dust"])
+
+    let zoomedNodes = (0..<12).map { index in
+        SceneNode(id: "r\(index)", kind: .rect, x: 0, y: 0, w: 0.6, h: 1, fill: "#000000")
+    }
+    let zoomed = SceneV1(style: .motion, nodes: zoomedNodes, camera: [
+        SceneCameraKeyframe(t: 0, scale: 1, x: 0, y: 0),
+        SceneCameraKeyframe(t: 1, scale: 2, x: 0, y: 0),
+    ])
+    #expect(SceneCost.estimate(zoomed).isFrameOverBudget)
+
+    let stroked = SceneNode(id: "s", kind: .rect, x: 0, y: 0, w: 0.98, h: 0.98,
+                            strokeW: 0.05, stroke: "#FFFFFF")
+    #expect(abs(SceneCost.nodeCost(stroked) - 12) < 1e-9)
+}
