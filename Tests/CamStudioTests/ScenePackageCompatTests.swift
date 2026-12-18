@@ -91,7 +91,7 @@ import Testing
         let reference = try #require(base.episodes.keys.first)
         let episode = try #require(base.episodes[reference])
         let fact = try #require(episode.brief.facts.first)
-        let scene = try JSONDecoder().decode(SceneV1.self, from: sceneData(factID: fact.id))
+        let scene = try SceneV1.decode(try sceneData(factID: fact.id))
         var shots = episode.shots
         let first = shots[0]
         let visual = ShotVisual(template: .scene, palette: .neutral, layers: [.scene(scene)],
