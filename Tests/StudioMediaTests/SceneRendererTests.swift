@@ -91,6 +91,54 @@ struct SceneRendererTests {
         await #expect(throws: CancellationError.self) { try await cancelled.value }
     }
 
+    @Test("palette colour tracks blend rendered pixels instead of snapping")
+    func paletteColourTrackBlends() throws {
+        let scene = SceneV1(style: .motion, palette: ["#FF000000", "#0000FF"],
+                            background: .init(top: "#000000", bottom: "#000000"), nodes: [
+            .init(id: "card", kind: .rect, anim: [
+                .init(prop: "fill", keys: [
+                    .init(t: 0, value: .color("p0")),
+                    .init(t: 1, value: .color("p1")),
+                ], ease: .linear),
+            ], x: 0, y: 0, w: 1, h: 1, fill: "p0"),
+        ])
+        let start = try Pixels(SceneRenderer.render(scene, time: 0))
+        let quarter = try Pixels(SceneRenderer.render(scene, time: 0.25))
+        let half = try Pixels(SceneRenderer.render(scene, time: 0.5))
+        let threeQuarter = try Pixels(SceneRenderer.render(scene, time: 0.75))
+        let end = try Pixels(SceneRenderer.render(scene, time: 1))
+        #expect(start[540, 960] == 0x000000FF)
+        #expect(end[540, 960] == 0x0000FFFF)
+        let q = channels(quarter[540, 960])
+        let h = channels(half[540, 960])
+        let t = channels(threeQuarter[540, 960])
+        #expect(q.r > q.b && q.b > 0, "quarter did not blend: \(String(quarter[540, 960], radix: 16))")
+        #expect(h.r == h.b && h.r > 0, "half did not blend: \(String(half[540, 960], radix: 16))")
+        #expect(t.b > t.r && t.r > 0, "three-quarter did not blend: \(String(threeQuarter[540, 960], radix: 16))")
+        #expect(quarter[540, 960] != end[540, 960])
+        #expect(half[540, 960] != end[540, 960])
+        #expect(threeQuarter[540, 960] != end[540, 960])
+    }
+
+    @Test("animation props with no rendered geometry are refused by the renderer")
+    func unsupportedAnimationPropsRefused() {
+        let positionTrack = SceneAnimationTrack(prop: "position", keys: [
+            .init(t: 0, value: .number(0.2)), .init(t: 1, value: .number(0.8)),
+        ])
+        let rect = SceneNode(id: "card", kind: .rect, anim: [positionTrack], x: 0, y: 0, w: 1, h: 1, fill: "#FFFFFF")
+        #expect(throws: SceneDecodeError(reason: .badKeyframe, path: "nodes[0].anim[0].prop")) {
+            try SceneRenderer.render(SceneV1(style: .motion, nodes: [rect]))
+        }
+        let sizeTrack = SceneAnimationTrack(prop: "size", keys: [
+            .init(t: 0, value: .number(0.2)), .init(t: 1, value: .number(1.0)),
+        ])
+        let poly = SceneNode(id: "shape", kind: .poly, anim: [sizeTrack],
+                             pts: [.init(x: 0, y: 0), .init(x: 0.2, y: 0), .init(x: 0, y: 0.2)], fill: "#FFFFFF")
+        #expect(throws: SceneDecodeError(reason: .badKeyframe, path: "nodes[0].anim[0].prop")) {
+            try SceneRenderer.render(SceneV1(style: .motion, nodes: [poly]))
+        }
+    }
+
     @Test("base renderer refuses unimplemented layers instead of silently omitting them")
     func unsupportedLayerRefuses() {
         let node = SceneNode(id: "title", kind: .text, x: 0.5, y: 0.5, slot: .productName, size: 0.05, color: "#FFFFFF")
@@ -249,5 +297,9 @@ struct SceneRendererTests {
             let start = y * bytesPerRow + x * 4
             return data[start..<start + 4].reduce(0) { ($0 << 8) | UInt32($1) }
         }
+    }
+
+    private func channels(_ pixel: UInt32) -> (r: Int, g: Int, b: Int, a: Int) {
+        (Int((pixel >> 24) & 0xFF), Int((pixel >> 16) & 0xFF), Int((pixel >> 8) & 0xFF), Int(pixel & 0xFF))
     }
 }

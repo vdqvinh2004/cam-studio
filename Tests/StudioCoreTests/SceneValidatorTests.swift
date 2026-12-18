@@ -118,6 +118,26 @@ struct SceneValidatorTests {
             #expect(report.isPass, "\(entry.file): \(report.issues)")
         }
     }
+
+    @Test("animation props with no renderer semantics are refused")
+    func unsupportedAnimationPropsRefused() {
+        let rect = SceneNode(id: "card", kind: .rect,
+                             anim: [.init(prop: "position", keys: [.init(t: 0, value: .number(0.2)),
+                                                                    .init(t: 1, value: .number(0.8))])],
+                             x: 0, y: 0, w: 1, h: 1, fill: "#FFFFFF")
+        let poly = SceneNode(id: "shape", kind: .poly,
+                             anim: [.init(prop: "size", keys: [.init(t: 0, value: .number(0.2)),
+                                                               .init(t: 1, value: .number(1.0))])],
+                             pts: [.init(x: 0, y: 0), .init(x: 0.2, y: 0), .init(x: 0, y: 0.2)], fill: "#FFFFFF")
+        let path = SceneNode(id: "curve", kind: .path,
+                             anim: [.init(prop: "size", keys: [.init(t: 0, value: .number(0.2)),
+                                                               .init(t: 1, value: .number(1.0))])],
+                             d: [.move(.init(x: 0, y: 0)), .line(.init(x: 0.2, y: 0.2))], fill: "#FFFFFF")
+        for node in [rect, poly, path] {
+            let report = SceneValidator.validate(SceneV1(style: .motion, nodes: [node]))
+            #expect(report.issues == [.init(reason: .badKeyframe, path: "nodes[0].anim[0].prop")], "\(node.id)")
+        }
+    }
 }
 
 private func sceneContext() throws -> SceneValidationContext {
