@@ -546,7 +546,7 @@ private struct Checker {
         guard let value else { return }
         if !value.isFinite {
             add(.badNumber, path)
-        } else if value < SceneLimits.minStrokeWidth || value > SceneLimits.maxSize {
+        } else if value < SceneLimits.minStrokeWidth || value > SceneLimits.maxStrokeWidth {
             add(.outOfRange, path)
         }
     }

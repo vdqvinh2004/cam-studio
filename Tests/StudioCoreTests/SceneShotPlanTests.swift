@@ -2,9 +2,8 @@ import Foundation
 import StudioCore
 import Testing
 
-#if SCENE_SHOT_PLAN
 // T010 (002-scene-dsl). Enabled with T017 after T012/T014 add SceneV1, SceneValidator and the scene
-// template/layer/camera hooks in CutPlan.swift. Until then these red tests are compiled out and disabled.
+// template/layer/camera hooks in CutPlan.swift.
 
 private struct SceneShotFixture {
     let episodeID = UUID()
@@ -59,11 +58,13 @@ private struct SceneShotFixture {
         ]
     }
 
-    static let camera: [[String: Any]] = [
-        ["t": 0.0, "scale": 1.0, "x": 0.0, "y": 0.0, "ease": "linear"],
-        ["t": 0.5, "scale": 1.2, "x": 0.1, "y": -0.1, "ease": "inOut"],
-        ["t": 1.0, "scale": 1.05, "x": 0.02, "y": -0.02, "ease": "out"],
-    ]
+    static var camera: [[String: Any]] {
+        [
+            ["t": 0.0, "scale": 1.0, "x": 0.0, "y": 0.0, "ease": "linear"],
+            ["t": 0.5, "scale": 1.2, "x": 0.1, "y": -0.1, "ease": "inOut"],
+            ["t": 1.0, "scale": 1.05, "x": 0.02, "y": -0.02, "ease": "out"],
+        ]
+    }
 
     static func sceneData(slots: [[String: Any]], camera: [[String: Any]] = SceneShotFixture.camera,
                           ordering: JSONSerialization.WritingOptions = []) throws -> Data {
@@ -108,8 +109,7 @@ private struct SceneShotFixture {
 
 @Suite("Scene shot plan (T010)")
 struct SceneShotPlanTests {
-    @Test("scene template has exactly one scene layer and existing templates stay unchanged",
-          .disabled("T012/T014/T017 pending: SceneV1 and scene shot template are not implemented"))
+    @Test("scene template has exactly one scene layer and existing templates stay unchanged")
     func sceneTemplateRequiresOneSceneLayer() throws {
         let fixture = SceneShotFixture()
         let scene = try fixture.scene()
@@ -142,8 +142,7 @@ struct SceneShotPlanTests {
         }
     }
 
-    @Test("scene render digest is absent until accepted and then requires a cleared render asset",
-          .disabled("T012/T014/T017 pending: SceneV1 and scene shot template are not implemented"))
+    @Test("scene render digest is absent until accepted and then requires a cleared render asset")
     func sceneRenderDigest() throws {
         let fixture = SceneShotFixture()
         let sceneVisual = fixture.sceneVisual(try fixture.scene())
@@ -176,8 +175,7 @@ struct SceneShotPlanTests {
         }
     }
 
-    @Test("scene text slots resolve against the current episode in both editions",
-          .disabled("T012/T014/T017 pending: SceneV1 text slots and episode validation are not implemented"))
+    @Test("scene text slots resolve against the current episode in both editions")
     func sceneTextSlotsResolveAgainstEpisode() throws {
         let fixture = SceneShotFixture()
         let sceneVisual = fixture.sceneVisual(try fixture.scene())
@@ -206,8 +204,7 @@ struct SceneShotPlanTests {
         }
     }
 
-    @Test("scene camera track converts to frame-based CameraKeyframes",
-          .disabled("T012/T014/T017 pending: SceneV1 camera conversion is not implemented"))
+    @Test("scene camera track converts to frame-based CameraKeyframes")
     func sceneCameraConvertsToFrameKeyframes() throws {
         let fixture = SceneShotFixture()
         let scene = try fixture.scene()
@@ -229,8 +226,7 @@ struct SceneShotPlanTests {
             .validatePlan(expectedBrief: fixture.brief, assets: fixture.assets)
     }
 
-    @Test("scene canonical bytes are stable sorted JSON at most 64 KiB",
-          .disabled("T012/T014/T017 pending: SceneV1 canonicalBytes is not implemented"))
+    @Test("scene canonical bytes are stable sorted JSON at most 64 KiB")
     func sceneCanonicalBytesAreStableAndBounded() throws {
         let fixture = SceneShotFixture()
         let first = try fixture.scene(ordering: [])
@@ -257,4 +253,3 @@ struct SceneShotPlanTests {
         }
     }
 }
-#endif

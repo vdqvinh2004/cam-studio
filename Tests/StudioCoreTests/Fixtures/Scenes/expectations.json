@@ -150,6 +150,12 @@
   "path": "nodes"
  },
  {
+  "file": "corpus/26-stroke-too-wide.json",
+  "mode": "draft",
+  "reason": "outOfRange",
+  "path": "nodes[0].strokeW"
+ },
+ {
   "file": "export/image-cleared.json",
   "mode": "export",
   "reason": null,

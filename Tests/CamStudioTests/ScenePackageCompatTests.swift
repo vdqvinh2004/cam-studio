@@ -83,9 +83,68 @@ import Testing
         }
     }
 
-    @Test(.disabled("T017: ShotVisual.Template.scene and scene shot validation are not implemented yet"))
-    func scenePackageRoundTripsOfflineAfterMove() {
-        Issue.record("Enable when T017 adds scene shots: save a scene package, move the folder, reopen offline and compare records and media bytes.")
+    @Test func scenePackageRoundTripsOfflineAfterMove() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "SceneCompat-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let base = try exportFixturePackage()
+        let reference = try #require(base.episodes.keys.first)
+        let episode = try #require(base.episodes[reference])
+        let fact = try #require(episode.brief.facts.first)
+        let scene = try JSONDecoder().decode(SceneV1.self, from: sceneData(factID: fact.id))
+        var shots = episode.shots
+        let first = shots[0]
+        let visual = ShotVisual(template: .scene, palette: .neutral, layers: [.scene(scene)],
+                                keyframes: scene.cameraKeyframes(frameCount: first.range.end - first.range.start))
+        shots[0] = Shot(id: first.id, range: first.range, visual: visual, renderAssetDigest: first.renderAssetDigest)
+        let updated = Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID,
+                              shots: shots, editions: episode.editions)
+        var episodes = base.episodes
+        episodes[reference] = updated
+        let scenePackage = ProjectPackage(graph: base.graph, media: base.media, episodes: episodes, canon: base.canon)
+
+        let originalURL = root.appending(path: "Scene.camstudio", directoryHint: .isDirectory)
+        let saved = try ProjectPackageIO.save(scenePackage, to: originalURL, expecting: nil)
+        let before = try packageFiles(at: originalURL)
+        let movedURL = root.appending(path: "Moved.camstudio", directoryHint: .isDirectory)
+        try FileManager.default.moveItem(at: originalURL, to: movedURL)
+        let reopened = try ProjectPackageIO.read(from: movedURL)
+
+        #expect(reopened.graph.project == saved.graph.project)
+        #expect(reopened.graph.revisions.sorted { $0.id < $1.id } == saved.graph.revisions.sorted { $0.id < $1.id })
+        #expect(reopened.graph.episodes.sorted { $0.reference.episodeID.uuidString < $1.reference.episodeID.uuidString }
+                == saved.graph.episodes.sorted { $0.reference.episodeID.uuidString < $1.reference.episodeID.uuidString })
+        #expect(reopened.graph.canonRevisionIDs == saved.graph.canonRevisionIDs)
+        #expect(reopened.graph.assets == saved.graph.assets)
+        #expect(reopened.canon.sorted { $0.id < $1.id } == saved.canon.sorted { $0.id < $1.id })
+        #expect(reopened.media == saved.media)
+        #expect(reopened.episodes == episodes)
+        let reopenedShot = try #require(reopened.episodes[reference]?.shots.first)
+        #expect(reopenedShot.visual == visual)
+        #expect(reopenedShot.visual.layers == [.scene(scene)])
+        #expect(try packageFiles(at: movedURL) == before)
+    }
+
+    private func sceneData(factID: UUID) throws -> Data {
+        let node: (String, [String: Any], Double) -> [String: Any] = { id, slot, y in
+            ["id": id, "kind": "text", "slot": slot, "x": 0.5, "y": y, "size": 0.08,
+             "color": "p1", "align": "center", "weight": "bold"]
+        }
+        let object: [String: Any] = [
+            "version": 1,
+            "style": "review",
+            "palette": ["#0B0D14", "#F2F2F5"],
+            "nodes": [
+                node("product", ["slot": "productName"], 0.2),
+                node("fact", ["slot": "fact", "id": factID.uuidString], 0.4),
+                node("price", ["slot": "label", "name": "price"], 0.6),
+            ],
+            "camera": [
+                ["t": 0.0, "scale": 1.0, "x": 0.0, "y": 0.0, "ease": "linear"],
+                ["t": 1.0, "scale": 1.05, "x": 0.0, "y": 0.0, "ease": "linear"],
+            ],
+        ]
+        return try JSONSerialization.data(withJSONObject: object)
     }
 
     private func packageFiles(at root: URL) throws -> [String: Data] {

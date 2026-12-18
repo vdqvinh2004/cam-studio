@@ -63,7 +63,7 @@ public struct PhotoLayer: Codable, Equatable, Sendable {
 }
 
 public enum ShotLayer: Codable, Equatable, Sendable {
-    case photo(PhotoLayer), productName, accent
+    case photo(PhotoLayer), productName, accent, scene(SceneV1)
 }
 
 public struct CameraKeyframe: Codable, Equatable, Sendable {
@@ -83,7 +83,7 @@ public struct CameraKeyframe: Codable, Equatable, Sendable {
 }
 
 public struct ShotVisual: Codable, Equatable, Sendable {
-    public enum Template: String, Codable, Sendable { case photoMotion, productCard }
+    public enum Template: String, Codable, Sendable { case photoMotion, productCard, scene }
 
     public let template: Template
     public let palette: Palette
@@ -325,6 +325,8 @@ public struct Episode: Codable, Equatable, Sendable {
                 throw .init(.duplicateAsset, "$.selectedAssets[\(i)].digest", "duplicate asset digest")
             }
         }
+        let sceneContexts = sceneValidationContexts(productName: expectedBrief.productName, facts: facts,
+                                                    assets: assetsByDigest)
         if quality != .draft || !shots.isEmpty {
             guard (3...5).contains(shots.count) else { throw .init(.invalidTimeline, "$.shots", "expected 3–5 shots") }
             var ids = Set<UUID>()
@@ -338,7 +340,7 @@ public struct Episode: Codable, Equatable, Sendable {
                 guard shot.range.end > end, shot.range.end <= Self.frameCount else {
                     throw .init(.invalidTimeline, path + ".range.end", "end must follow start and stay within the episode")
                 }
-                try shot.validateVisual(assets: assetsByDigest, path: path)
+                try shot.validateVisual(assets: assetsByDigest, sceneContexts: sceneContexts, path: path)
                 end = shot.range.end
             }
             guard end == Self.frameCount else {
@@ -355,14 +357,35 @@ public struct Episode: Codable, Equatable, Sendable {
                                  completed: quality == .completed, path: "$.editions[\(i)]")
         }
     }
+
+    private func sceneValidationContexts(productName: String, facts: [UUID: LocalizedText],
+                                         assets: [String: Asset]) -> [SceneValidationContext] {
+        let assetInfo = assets.values.reduce(into: [String: SceneValidationContext.AssetInfo]()) { result, asset in
+            result[asset.digest] = .init(kind: asset.kind.rawValue,
+                                         exportUse: asset.exportUse == .cleared ? "cleared" : "pending")
+        }
+        let factIDs = facts.keys.map(\.uuidString).sorted()
+        let factTexts = facts.reduce(into: [String: LocalizedText]()) { $0[$1.key.uuidString] = $1.value }
+        let editionsToCheck: [CutEdition?] = editions.isEmpty ? [nil] : editions.map(Optional.some)
+        return editionsToCheck.map { edition in
+            let lines = edition?.script.map { $0.id.uuidString } ?? []
+            let lineTexts = (edition?.script ?? []).reduce(into: [String: LocalizedText]()) {
+                $0[$1.id.uuidString] = LocalizedText(en: $1.text, vi: $1.text)
+            }
+            return SceneValidationContext(lines: lines, facts: factIDs, characters: [:], assets: assetInfo,
+                                          releasedStyles: nil, productName: productName,
+                                          lineTexts: lineTexts, factTexts: factTexts)
+        }
+    }
 }
 
 private extension Shot {
-    func validateVisual(assets: [String: Asset], path: String) throws(CutPlanViolation) {
+    func validateVisual(assets: [String: Asset], sceneContexts: [SceneValidationContext],
+                        path: String) throws(CutPlanViolation) {
         let visualPath = path + ".visual"
         guard (1...3).contains(visual.layers.count) else { throw .init(.invalidVisual, visualPath + ".layers", "expected 1–3 layers") }
         guard visual.keyframes.count <= 16 else { throw .init(.invalidVisual, visualPath + ".keyframes", "expected at most 16 keyframes") }
-        var photoCount = 0, nameCount = 0, accentCount = 0
+        var photoCount = 0, nameCount = 0, accentCount = 0, sceneCount = 0
         for (i, layer) in visual.layers.enumerated() {
             let layerPath = "\(visualPath).layers[\(i)]"
             switch layer {
@@ -376,13 +399,33 @@ private extension Shot {
                 }
             case .productName: nameCount += 1
             case .accent: accentCount += 1
+            case let .scene(scene):
+                sceneCount += 1
+                guard visual.template == .scene, visual.layers.count == 1 else {
+                    throw .init(.invalidVisual, visualPath + ".layers", "scene template requires exactly one scene layer")
+                }
+                for context in sceneContexts {
+                    if let issue = SceneValidator.validate(scene, context: context, mode: .draft).issues.first {
+                        throw .init(.invalidVisual, layerPath + ".scene",
+                                    "scene refused: \(issue.reason.rawValue) at \(issue.path)")
+                    }
+                }
             }
         }
-        guard photoCount == (visual.template == .photoMotion ? 1 : 0) else {
-            throw .init(.invalidVisual, visualPath + ".layers", "photoMotion requires one photo; productCard permits none")
-        }
-        guard nameCount <= 1, accentCount <= 1 else {
-            throw .init(.invalidVisual, visualPath + ".layers", "duplicate productName or accent layer")
+        if visual.template == .scene {
+            guard sceneCount == 1, visual.layers.count == 1 else {
+                throw .init(.invalidVisual, visualPath + ".layers", "scene template requires exactly one scene layer")
+            }
+        } else {
+            guard sceneCount == 0 else {
+                throw .init(.invalidVisual, visualPath + ".layers", "scene layers require the scene template")
+            }
+            guard photoCount == (visual.template == .photoMotion ? 1 : 0) else {
+                throw .init(.invalidVisual, visualPath + ".layers", "photoMotion requires one photo; productCard permits none")
+            }
+            guard nameCount <= 1, accentCount <= 1 else {
+                throw .init(.invalidVisual, visualPath + ".layers", "duplicate productName or accent layer")
+            }
         }
         var previous = -1
         for (i, keyframe) in visual.keyframes.enumerated() {
