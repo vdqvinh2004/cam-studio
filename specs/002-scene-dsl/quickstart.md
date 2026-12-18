@@ -1,43 +1,66 @@
 # Quickstart: validating Scene DSL
 
-Run order: offline proof first, measurements second, live trials last. Default tests make no vendor call,
-download or charge. Contracts: [scene-schema](contracts/scene-schema.md),
+Run order: offline proof, measurements, native QA, then live trials. Run commands from the repository root.
+In a shell with the live opt-ins unset, the tests below make no vendor calls or charges. Contracts:
+[scene-schema](contracts/scene-schema.md),
 [authoring](contracts/authoring-and-critic.md), [render](contracts/render-and-integration.md).
 
 ## 1. Offline proof (stored replies)
 
-Prerequisites: a built workspace; fixtures under `Tests/StudioMediaTests/Fixtures/Scenes/` (reference scenes
-for pixel, flat, motion, review adapted from `prototypes/scene-dsl/scenes/`; a bad-reply corpus of at least 20
-cases; stored repair/critic replies).
+```sh
+unset CAMSTUDIO_LIVE CAMSTUDIO_LIVE_PROVIDER CAMSTUDIO_LIVE_EVIDENCE CAMSTUDIO_LIVE_CODEX_STILL_EVIDENCE
+unset CAMSTUDIO_RAW_RUN CAMSTUDIO_DUMP_LAUNCH CAMSTUDIO_SCENE_TRIAL_HARNESS
+swift build
+```
 
-| Check | Command (per lane) | Expected |
+Reference scenes and the refusal corpus are in `Tests/StudioCoreTests/Fixtures/Scenes/`. Render pins and
+bilingual text inputs are in `Tests/StudioMediaTests/Fixtures/Scenes/`. Provider tests use stored replies and
+fake children, including the repair and trial paths. A filter that selects zero tests is not a pass.
+
+| Check | Command | Expected |
 |---|---|---|
-| Validator corpus | `swift test --filter SceneValidator` | Every bad reply refused with the listed reason and path; every reference scene passes |
-| Limits and cost | `swift test --filter SceneLimits` | Over-cap and over-budget scenes refused before drawing |
-| Renderer goldens | `swift test --filter SceneRenderer` | Each style matches its golden image; both EN and VI text fit |
-| Determinism | `swift test --filter SceneDeterminism` | 10 draws of one scene are identical |
-| Deadline | `swift test --filter SceneDeadline` | A scene engineered to be slow ends within the allowance and the test process stays responsive |
-| Motion | `swift test --filter SceneMotion` | Keyframes, easing and parallax match expected positions at sampled t |
-| Characters | `swift test --filter CharacterCanon` | Same traits in episode 2 over 3 poses x 3 expressions; unapproved or overridden trait refused |
-| Scoped edit | `swift test --filter SceneScopedEdit` | Only the changed shot's media differs; failed/late/cancelled results change nothing |
-| Compatibility | `swift test --filter SceneCompatibility` | Package without scenes opens as before; scene package refused unmodified by the pre-002 decoder |
-| Provider fake | `swift test --filter SceneAuthoring` | 3-call cap enforced; no call after cancel, uncertain outcome or route loss; zero unapproved calls |
+| Validator corpus and schema | `swift test --filter 'SceneValidatorTests\|SceneSchemaTests\|SceneFixtureTests'` | Each bad reply is refused with its listed reason and path; all reference scenes pass |
+| Limits and cost | `swift test --filter 'SceneDeadlineFixtureTests\|costOverBudgetRefusesBeforeDrawing\|calibratedCostModelPreservesR03Gate\|tightenedCapsLeave64CommandPathLegal'` | Over-cap and over-budget fixtures are refused before drawing |
+| Renderer goldens | `swift test --filter 'fullReferenceGolden\|finalReferenceGoldenHashes\|referenceTextFits\|SceneTextTests'` | Reference PNG hashes match; EN and VI text fit |
+| Determinism | `swift test --filter 'fullReferencesRepeat\|combinedDeterminism\|SceneRenderByteStabilityTests'` | Ten reference draws agree; shipping byte-stability checks pass |
+| Deadline | `swift test --filter SceneDeadline` | A slow node or frame is refused within the test watchdog bounds |
+| Motion | `swift test --filter SceneMotion` | Keyframes, easing and parallax match expected positions |
+| Characters | `swift test --filter 'CharacterCanonFlowTests\|CharacterRigBehaviourTests\|SceneCharacterRendererTests'` | Repeat the approved rig over poses and expressions; episode two preserves approved traits and rejects unapproved changes |
+| Scoped edit | `swift test --filter 'SceneScopedEditTests\|SceneSelectiveRenderTests\|SceneFailureStateTests\|Review4FollowUpTests'` | Only the target shot changes; stale, failed and cancelled work cannot publish |
+| Compatibility | `swift test --filter ScenePackageCompatTests` | Pre-002 data opens/exports; the old reader refuses scene data without writing; scene packages round-trip after moving |
+| Provider fake | `swift test --filter 'SceneAuthoringTests\|SceneBudgetTests\|SceneReplyTests\|SceneTrialTests'` | One draft plus at most two follow-ups; cancellation, route loss and uncertainty block further calls; wrapper decline launches no child |
 
 ## 2. Measurements on the target Mac
 
-Record per style: frame draw time (median, worst), 5 s shot export time, peak memory, worst legal node time
-under the caps (R-03), GPU vs software effect equality (R-06). Mark anything not measured as unverified.
+Run the shipping render/export drivers in [T083 measurements](evidence/measurements.md#reproduction-scripts)
+for frame median/worst, 5 s exports and per-process peak RSS. Run `swift test --filter SceneEffectsTests`
+for effect equality with the default and software-option Core Image contexts; this is not CPU-only proof.
+The deadline fixture exercises the current 64-command cap and cost gate. Run
+`sh prototypes/scene-dsl/tests/calibration/run.sh --stress-only` for the separate fixed stress cases in
+[R-03 calibration](evidence/R-03-calibration.md). Do not treat the fixture maximum as a bound for every legal
+scene. Mark any measurement that did not run as unverified.
 
 ## 3. Native UI checks
 
-Using the native QA flow: add a scene shot, preview, accept, regenerate one shot, approve a character, decline a
-call-count approval, force a failure. Check EN/VI x Light/Dark, keyboard and VoiceOver, small and large windows.
+Run `swift test --filter 'SceneShotEntryTests\|SceneShotFlowTests\|SceneCriticFlowTests\|SceneFailureStateTests\|CharacterCanonFlowTests\|SceneShotAccessibilityTreeTests\|AccessibilityTests'`
+for offline controller and native AX tree regression checks. They do not launch the staged app or replace the desktop matrix.
+
+On a clean, dedicated Mac profile use the [T084 native QA plan](evidence/T084/qa-plan.md), a disposable fixture
+package, and an isolated QA host with fake provider replies. The shipping app does not expose test providers or
+unreleased styles. Add a scene shot, preview, accept, regenerate one shot, approve a character, decline the
+call-count approval, and force a failure. Check EN/VI × Light/Dark, keyboard, VoiceOver, and small/large windows.
+Do not operate an existing app instance or reuse a shared profile. Compare against the
+[T084 AX findings and retest](evidence/ui-qa.md) and record any blocked or unchecked interaction.
 
 ## 4. Live style trials (user-approved)
 
-For each style and each qualified route: review the call total shown by `scripts/scene-trial.sh`, approve, run.
-Expected: `evidence/<style>-<route>.json` with first-try and within-cap counts. A style is released only if
-first-try >= 80% and within-cap >= 95% (OD-3); otherwise the app hides it and the report says so.
+The `SceneTrialTests` filter above runs the fake-child trial and decline gate offline. That evidence must never
+be used to ship a style.
+
+For a live trial, qualify the exact route after any scene schema or prompt change. Only with user approval, run
+`sh scripts/scene-trial.sh <pixel|flat|motion|review> <claude|codex>` and approve the displayed total. It writes
+`evidence/<style>-<route>.json`. For the 20-prompt set, a release requires at least 16 first-try passes and 19
+within-cap passes (OD-3). Verify the catalog and keep styles without passing live evidence hidden.
 
 ## Done when
 
