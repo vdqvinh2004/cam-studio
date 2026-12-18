@@ -17,33 +17,98 @@ public enum SceneSchema {
 
     /// The short scene spec text placed before the shot brief in every scene authoring request.
     public static let specText = """
-    You write ONE SceneV1 JSON object for a vertical 1080x1920 video frame (9:16). Output ONLY the JSON object: no prose, no code fence, and no keys outside those listed below.
-    Coordinates: x is a fraction of canvas width and y is a fraction of canvas height (origin top-left, y down). A square of side s (fraction of width) has height s*0.5625 (fraction of height). Sizes marked "of width" are fractions of canvas width. Colours are "#RRGGBB", "#RRGGBBAA" or palette refs "p0".."pN" (index into palette).
+    You write ONE SceneV1 JSON object for a vertical 1080x1920 video frame (9:16). Output only UTF-8 JSON: no prose, no code fence, duplicate keys, nulls, code, SVG, or unlisted keys. Use finite numbers. Ranges below are inclusive unless marked otherwise.
+    Coordinates are fractions (not pixels or percentages): x of canvas width, y of canvas height, origin top-left. A square with w=s has h=s*0.5625. \(Rule.color).
 
-    Top-level keys (no others): version(=1), style("pixel"|"flat"|"motion"|"review"), palette[0..32 hex colours], background{top,bottom}, lowres[w,h] (optional; required for pixel), nodes[1..400], camera (optional), effects (optional, at most 6).
-    lowres: draw at a low resolution and upscale with nearest-neighbour (true pixel art, no antialiasing). Allowed pairs: [54,96], [108,192], [135,240], [216,384].
-    Style: pixel uses lowres and pixelGrid sprites; flat uses solid shapes with optional outlines; motion adds camera and keyframe motion; review is a product layout built from shapes plus text slots.
+    Top level: version=\(SceneLimits.supportedVersion), style (\(choices(SceneStyle.allCases)); use the requested style), palette (\(Rule.palette)), background{top,bottom}, nodes (\(Rule.nodes)), effects (\(Rule.effects); use [] for none), optional camera and lowres. lowres: \(Rule.lowres). Upscale pixel art with nearest-neighbour.
 
-    Nodes (draw order = array order, unique ids; common keys id, kind, optional depth 0..1, optional anim):
-    - rect: x,y,w,h, fill, radius(of width), stroke, strokeW(of width)
-    - gradient: x,y,w,h, top, bottom (vertical gradient)
-    - ellipse: cx,cy,rx,ry (rx of width, ry of height), fill, stroke, strokeW
-    - poly: pts[[x,y],...>=3], fill, stroke, strokeW
-    - path: d[["M",x,y],["L",x,y],["Q",cx,cy,x,y],["C",c1x,c1y,c2x,c2y,x,y],["Z"]], fill, stroke, strokeW
-    - text: slot, x, y(baseline), size(of width), color, align(left|center|right), weight(regular|bold); NO literal text key
-    - pixelGrid: x, y, w(of width, total grid width; cells are square), rows[equal-length strings, <=128x128], colors{char:color}; chars missing from colors are transparent
-    - particles: preset, seed(integer), count(<=2000), x,y,w,h(region), size(of width, <=0.08), color
-    - image: assetDigest, x,y,w,h, fit("cover"|"contain"); admitted photo only, no URL or path
-    - character: ref(approved character name), pose, expression, x, y, size; only approved poses and expressions, no trait overrides
+    Nodes draw in array order. Common fields: id (\(Rule.id)), kind, optional depth (\(Rule.depth)) and anim. x/y/cx/cy and poly/path coordinates: \(Rule.coordinate). w/h/rx/ry: \(Rule.size). Default to 0..1 for on-screen geometry. radius: \(Rule.radius); strokeW: \(Rule.stroke), both fractions of width.
+    - rect: x,y,w,h,fill; optional radius,stroke,strokeW
+    - gradient: x,y,w,h,top,bottom (vertical)
+    - ellipse: cx,cy,rx,ry; optional fill,stroke,strokeW
+    - poly: pts (\(Rule.poly)); optional fill,stroke,strokeW
+    - path: d (\(Rule.path)); optional fill,stroke,strokeW
+    - text: slot,x,y (baseline),size (\(Rule.textSize) of width),color; optional align (\(choices(SceneTextAlign.allCases))), weight (\(choices(SceneTextWeight.allCases))); no literal text
+    - pixelGrid: x,y,w (total grid width, square cells),rows (\(Rule.grid)),colors{char:color}; unmapped chars are transparent
+    - particles: seed (\(Rule.seed)),count (\(Rule.particles)),x,y,w,h (region),size (\(Rule.particleSize) of width),color; \(Rule.preset)
+    - image: assetDigest,x,y,w,h; optional fit (\(choices(SceneImageFit.allCases))); only an approved photo digest, no URL or path
+    - character: ref,pose,expression,x,y,size (\(Rule.size)); use approved character name and that character's approved pose/expression IDs, no trait overrides
 
-    Text slots only: {"slot":"productName"}, {"slot":"line","id":"<script line id>"}, {"slot":"fact","id":"<fact id>"}, {"slot":"label","name":"price|pros|cons|rating|verdict|..."}; label names come from the fixed bilingual list. Resolved text per slot must be <=140 characters.
+    Text slot forms: \(Rule.slots). Use only supplied line/fact IDs. Label names: \(choices(SceneLabel.allCases)). \(Rule.textLength).
 
-    Animation: camera [{t,scale,x,y,ease}] optional (increasing t in 0..1, at most 16 keyframes, scale 0.5..3, x/y -1..1). Node anim: [{prop,keys:[[t,value],...],ease}] (at most 8 tracks per node, 2..16 keys, increasing t in 0..1, ease linear|in|out|inOut; prop depends on kind: geometry keys for that kind (x, y, cx, cy, w, h, rx, ry, size where supported), scale, rotation, opacity, or fill for filled shapes). t is shot-relative.
+    Camera: [{t,scale,x,y,ease}], \(Rule.camera). Scale: \(Rule.cameraScale); x/y: \(Rule.cameraOffset).
+    Node anim: [{prop,keys:[[t,value],...],ease}], \(Rule.tracks); keys: \(Rule.keys). Both camera and anim: \(Rule.time); ease: \(choices(SceneEase.allCases)).
+    Allowed anim props for every kind: \(SceneNode.Kind.commonAnimationProperties.joined(separator: "|")). Additional props by kind: \(animationPropertiesText).
+    Animated values: fill uses a color; all others use finite numbers. opacity: \(Rule.opacity); rotation: finite radians; x/y/cx/cy: \(Rule.coordinate); w/h/rx/ry/scale: \(Rule.size); size: same range as the kind's size (text \(Rule.textSize), particles \(Rule.particleSize), all other allowed kinds \(Rule.size)).
 
-    Effects: {kind:"vignette"|"grain"|"scanlines"|"bloom", amount 0..1} or {kind:"posterize", levels 2..16}; at most 6.
-
-    Limits: <=400 nodes, <=64 path commands per path, <=8000 total points (rect 4, ellipse 16), pixel grids <=128x128 and <=20000 grid cells total, <=2000 particles, <=6 effects, canonical scene <=64 KiB. Keep everything inside the canvas, keep text inside 6% safe margins with contrast at least 4.5:1, and use layered composition, a coherent palette and clear silhouettes. Do not write code or SVG; only the JSON object.
+    Effect forms: {kind:\(choices(amountEffectKinds)),amount} (\(Rule.amount)) or {kind:posterize,levels} (\(Rule.levels)).
+    Scene totals: \(Rule.points); \(Rule.cells); \(Rule.bytes). Do not exceed JSON depth \(SceneLimits.maxJSONDepth) or raw reply size \(maxReplyBytes / 1024) KiB.
+    \(costGuidance)
+    Keep important shapes in frame; keep text inside 6% margins with contrast at least 4.5:1. Use a coherent palette and clear silhouettes.
     """
+
+    package static let maxReplyBytes = 128 * 1024
+    static let amountEffectKinds = SceneEffect.Kind.allCases.filter { $0 != .posterize }
+
+    static func choices<T: RawRepresentable>(_ values: [T]) -> String where T.RawValue == String {
+        values.map(\.rawValue).joined(separator: "|")
+    }
+
+    private static var animationPropertiesText: String {
+        SceneNode.Kind.allCases.map { kind in
+            let extra = kind.animationProperties.dropFirst(SceneNode.Kind.commonAnimationProperties.count)
+            return "\(kind.rawValue): \(extra.joined(separator: "|"))"
+        }.joined(separator: "; ")
+    }
+
+    static let costLimits = "at most \(SceneCost.nodeBudgetMilliseconds) ms per node and \(SceneCost.frameBudgetMilliseconds) ms per frame after the \(SceneCost.frameSafetyFactor)x safety factor"
+    static let costGuidance = """
+    Render budget: \(costLimits). Before that factor, add \(SceneCost.baseMilliseconds) ms base, node costs and fixed effect costs (\(effectCosts)). Low effect amounts do not reduce cost. Each distinct photo adds \(SceneCost.imageDecodeMilliseconds) ms. Start with about 20 simple nodes, small covered areas, no effects or one cheap effect, short paths, and near-1x zoom. For particles, start with at most 100 tiny particles (size <=0.01); count, zoom and especially particle size increase cost. If including a photo, use one asset, skip effects and keep other details sparse. These are starting points, not guarantees or substitutes for the hard caps.
+    """
+
+    private static var effectCosts: String {
+        SceneEffect.Kind.allCases.map { "\($0.rawValue) \(SceneCost.effectCost(.init(kind: $0))) ms" }
+            .joined(separator: ", ")
+    }
+
+    enum Rule {
+        static let id = "unique id, 1..\(SceneLimits.maxNodeIDBytes) ASCII characters: a-z, 0-9, _ or -"
+        static let color = "colors are #RRGGBB, #RRGGBBAA or pN (zero-based index into palette)"
+        static let palette = "0..\(SceneLimits.maxPalette) entries, hex colors only"
+        static let lowres = {
+            let pairs = SceneLimits.allowedLowres.map { "[\($0.map(String.init).joined(separator: ","))]" }
+            return "one of \(pairs.joined(separator: ", ")); required for pixel"
+        }()
+        static let nodes = "\(SceneLimits.minNodes)..\(SceneLimits.maxNodes) nodes"
+        static let effects = "0..\(SceneLimits.maxEffects) effects"
+        static let depth = "\(SceneLimits.minDepth)..\(SceneLimits.maxDepth)"
+        static let coordinate = "\(SceneLimits.minCoordinate)..\(SceneLimits.maxCoordinate)"
+        static let size = "0 < value <= \(SceneLimits.maxSize)"
+        static let radius = "0..\(SceneLimits.maxSize)"
+        static let stroke = "\(SceneLimits.minStrokeWidth)..\(SceneLimits.maxStrokeWidth)"
+        static let poly = "\(SceneLimits.minPolyPoints)..\(SceneLimits.maxPolyPoints) pairs [x,y]"
+        static let path = "1..\(SceneLimits.maxPathCommands) commands starting with M: [\"M\",x,y], [\"L\",x,y], [\"Q\",cx,cy,x,y], [\"C\",c1x,c1y,c2x,c2y,x,y], [\"Z\"]"
+        static let grid = "1..\(SceneLimits.maxGridSide) strings of equal length, each 1..\(SceneLimits.maxGridSide) characters"
+        static let preset = "omit preset or use \(choices(SceneParticlePreset.allCases))"
+        static let seed = "signed 64-bit integer (\(Int64.min)..\(Int64.max)), no decimal or exponent"
+        static let particles = "integer 0..\(SceneLimits.maxParticlesPerScene); max \(SceneLimits.maxParticlesPerScene) total across nodes"
+        static let particleSize = "0 < value <= \(SceneLimits.maxParticleSize)"
+        static let textSize = "\(SceneLimits.minTextSize)..\(SceneLimits.maxTextSize)"
+        static let slots = #"{"slot":"productName"}, {"slot":"line","id":"<line id>"}, {"slot":"fact","id":"<fact id>"} or {"slot":"label","name":"<label>"}"#
+        static let textLength = "resolved text <=\(SceneLimits.maxTextCharacters) characters per language"
+        static let camera = "0..\(SceneLimits.maxCameraKeyframes) keyframes"
+        static let cameraScale = "\(SceneLimits.minCameraScale)..\(SceneLimits.maxCameraScale)"
+        static let cameraOffset = "\(SceneLimits.cameraOffset.lowerBound)..\(SceneLimits.cameraOffset.upperBound)"
+        static let tracks = "0..\(SceneLimits.maxAnimTracks) tracks per node"
+        static let keys = "\(SceneLimits.minAnimKeys)..\(SceneLimits.maxAnimKeys) [t,value] pairs per track"
+        static let opacity = "\(SceneLimits.unitInterval.lowerBound)..\(SceneLimits.unitInterval.upperBound)"
+        static let time = "t strictly increases within \(opacity) (shot-relative)"
+        static let amount = "amount 0..\(SceneLimits.maxEffectAmount)"
+        static let levels = "integer levels \(SceneLimits.minPosterizeLevels)..\(SceneLimits.maxPosterizeLevels)"
+        static let points = "<=\(SceneLimits.maxPointsPerScene) total points (rect 4, ellipse 16, poly all, path M/L=1, Q=2, C=3, Z=0)"
+        static let cells = "<=\(SceneLimits.maxGridCellsPerScene) grid cells total"
+        static let bytes = "canonical UTF-8 <=\(SceneLimits.maxCanonicalBytes) bytes (\(SceneLimits.maxCanonicalBytes / 1024) KiB)"
+    }
 
     private static func makeSchema() -> [String: Any] {
         let string: [String: Any] = ["type": "string"]
@@ -120,7 +185,7 @@ public enum SceneSchema {
                     node("pixelGrid", required: ["x": number, "y": number, "w": number, "rows": rows, "colors": colors]),
                     node("particles", required: ["seed": integer, "count": integer, "x": number, "y": number,
                                                  "w": number, "h": number, "size": number, "color": string],
-                         optional: ["preset": string]),
+                         optional: ["preset": ["type": "string", "enum": SceneParticlePreset.allCases.map(\.rawValue)]]),
                     node("image", required: ["assetDigest": string, "x": number, "y": number, "w": number, "h": number],
                          optional: ["fit": fit]),
                     node("character", required: ["ref": string, "pose": string, "expression": string,
@@ -138,11 +203,11 @@ public enum SceneSchema {
         ], required: ["t", "scale", "x", "y", "ease"])
 
         let amountEffect = closedObject([
-            "kind": ["type": "string", "enum": ["vignette", "grain", "scanlines", "bloom"]],
+            "kind": ["type": "string", "enum": amountEffectKinds.map(\.rawValue)],
             "amount": number,
         ], required: ["kind", "amount"])
         let posterizeEffect = closedObject([
-            "kind": ["type": "string", "enum": ["posterize"]],
+            "kind": ["type": "string", "enum": [SceneEffect.Kind.posterize.rawValue]],
             "levels": integer,
         ], required: ["kind", "levels"])
         let effects: [String: Any] = [

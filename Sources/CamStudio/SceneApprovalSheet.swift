@@ -75,7 +75,7 @@ final class SceneApprovalBatch: Sendable {
     }
 
     fileprivate enum FollowUp: Encodable, Sendable {
-        case repair(previousScene: String, report: ValidationReport)
+        case repair(previousScene: String, report: [SceneRepairFeedback])
         case revise(previousScene: String, findings: [LintTarget])
     }
 
@@ -130,7 +130,9 @@ final class SceneApprovalBatch: Sendable {
                 instruction = "Draft the scene using the approved brief."
             } else {
                 switch state.next {
-                case .repair: purpose = .sceneRepair; instruction = "Repair the previous scene using the validation report."
+                case .repair:
+                    purpose = .sceneRepair
+                    instruction = "Repair every listed path using its reason and allowed values. Simplify the scene to fit the render budget above."
                 case .revise: purpose = .sceneRevise; instruction = "Revise the previous scene using the listed lint findings."
                 case nil: return nil
                 }
@@ -189,7 +191,7 @@ final class SceneApprovalBatch: Sendable {
             report = scene.map { SceneValidator.validate($0, context: request.context) }
                 ?? SceneValidator.validate(data, context: request.context)
             if !report.isPass {
-                followUp = .repair(previousScene: text, report: report)
+                followUp = .repair(previousScene: text, report: SceneRepairFeedback.summarize(report, previousScene: text))
             } else {
                 let ids = Set(scene?.nodes.map(\.id) ?? [])
                 let targets = lint.lazy.filter { $0.source == .lint && ($0.nodeID.map(ids.contains) ?? ($0.kind == .empty)) }

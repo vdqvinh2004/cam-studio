@@ -144,6 +144,64 @@ struct SceneReplyTests {
         #expect(Set(diagnostics.values.map(\.description)).count == cases.count)
         #expect(Set(diagnostics.values.map(\.rule)).count == cases.count)
     }
+    @Test("a bad Claude particle preset retains the exact reason, path and repair choices")
+    func badClaudePresetIsRepairable() throws {
+        let raw = """
+        {"version":1,"style":"pixel","palette":[],"background":{"top":"#000000","bottom":"#000000"},"lowres":[108,192],"effects":[],"nodes":[{"id":"dust","kind":"particles","preset":"glitter","seed":1,"count":5,"x":0,"y":0,"w":1,"h":1,"size":0.01,"color":"#ABCDEF"}]}
+        """
+        let stdout = Data(try SceneReplyFixture.claudeEnvelope(structuredOutput: raw).utf8)
+        let transcript = ProviderTranscript(exitStatus: 0, stdout: stdout, stderrSummary: nil)
+        let parsed = SceneAuthoring.parseSceneOutcome(transcript, provider: .claude)
+        #expect(parsed.result.failure == .invalidOutput(at: "$.nodes[0].preset", rule: "unknownKind"))
+        #expect(parsed.answerLevel && parsed.reply == Data(raw.utf8))
+        let report = SceneValidator.validate(Data(raw.utf8))
+        let prompt = try #require(ScenePromptBuilder.repairPrompt(context: .init(style: .pixel, inputs: .init(shotBrief: "Pixel test")),
+                                                                  previousScene: raw, report: report))
+        let rows = try repairRows(prompt)
+        #expect(rows.count == 1)
+        #expect(rows.first?["paths"] as? [String] == ["$.nodes[0].preset"])
+        #expect(rows.first?["reason"] as? String == "unknownKind")
+        #expect(rows.first?["allowed"] as? String == "omit preset or use scatter")
+    }
+
+    @Test("repair groups identical rules while retaining each exact path and field-specific bounds")
+    func repairGroupsExactRefusals() throws {
+        let nodes = (0..<20).map { SceneNode(id: "box-\($0)", kind: .rect, x: 4, y: 0, w: 1, h: 1, fill: "#ABCDEF") }
+        let particles = SceneNode(id: "dust", kind: .particles,
+                                  anim: [.init(prop: "size", keys: [.init(t: 0, value: .number(0.01)),
+                                                                 .init(t: 1, value: .number(0.09))])],
+                                  x: 0, y: 0, w: 1, h: 1, size: 0.09, color: "#ABCDEF", seed: 1, count: 3)
+        let scene = SceneV1(style: .motion, nodes: nodes + [particles], camera: [.init(t: 0, scale: 4)])
+        let report = ValidationReport(issues: SceneValidator.validate(scene).issues + [
+            .init(reason: .outOfRange, path: "$.nodes[0].x"), // Already reported without the root prefix.
+            .init(reason: .costOverBudget, path: "$")
+        ])
+        let prompt = try #require(ScenePromptBuilder.repairPrompt(context: .init(style: .motion, inputs: .init(shotBrief: "Motion test")),
+                                                                  previousScene: String(decoding: scene.canonicalBytes, as: UTF8.self),
+                                                                  report: report))
+        let rows = try repairRows(prompt)
+        #expect(rows.count == 4)
+        for (expectedPaths, reason, allowed) in [
+            ((0..<20).map { "$.nodes[\($0)].x" }, "outOfRange", "-2.0..3.0"),
+            (["$.nodes[20].anim[0].keys[1][1]", "$.nodes[20].size"], "outOfRange", "0 < value <= 0.08"),
+            (["$.camera[0].scale"], "badKeyframe", "0.5..3.0"),
+            (["$"], "costOverBudget", "400.0 ms per frame")
+        ] {
+            let row = try #require(rows.first { $0["paths"] as? [String] == expectedPaths })
+            #expect(row["reason"] as? String == reason)
+            #expect((row["allowed"] as? String)?.contains(allowed) == true)
+        }
+        #expect(prompt.contains("one cheap effect"))
+        #expect(prompt.contains("at most 100 tiny particles"))
+    }
+
+    private func repairRows(_ prompt: String) throws -> [[String: Any]] {
+        let payload = try #require(prompt.split(separator: "\n").last)
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any])
+        let followUp = try #require(object["followUp"] as? [String: Any])
+        return try #require(followUp["report"] as? [[String: Any]])
+    }
+
     @Test("Claude structured_output is decoded from its original bytes, not a re-encoding")
     func claudeStructuredOutputPreservesOriginalNumberForm() async throws {
         let files = try FakeProcessDirectory()

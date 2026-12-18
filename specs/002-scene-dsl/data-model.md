@@ -27,10 +27,10 @@ shapes are in [contracts/scene-schema.md](contracts/scene-schema.md). Terms foll
 | `Node.depth` | 0-1 parallax factor, default 0. |
 | `Node.anim` | At most 8 tracks per node: property from a per-kind list, 2-16 keys with increasing `t` in [0,1], eased. |
 | Geometry | All numbers finite; coordinates in [-2,3] of canvas width/height; sizes in (0,4]; stroke widths 0-0.05. |
-| `path.d` | At most 256 commands from `M L Q C Z`, first is `M`. |
+| `path.d` | 1-64 commands from `M L Q C Z`, first is `M`. |
 | `poly.pts` | 3-256 points. |
 | `pixelGrid` | Rectangular rows, at most 128x128, colour map entries valid; non-mapped characters transparent. |
-| `particles` | `preset` from the allow-list, `count` at most 2000 scene-wide, integer `seed`. |
+| `particles` | Optional `preset` (`scatter` only), `count` 0-2000 total across the scene, signed 64-bit integer `seed`, size in (0,0.08] of width. |
 | `text` | `slot` is one of `productName`, `line(id)`, `fact(id)`, `label(name)`; IDs must resolve in the episode; no literal strings. Size 0.01-0.2 of width. Resolved text per slot at most 140 characters per edition (`textTooLong`). |
 | `image` | `assetDigest` of an admitted `photo` asset; export requires `Asset.exportUse` = `cleared` (otherwise refused, `badReference`); the illustrative label follows 001 rights rules and lives on the asset, not the node; no URLs or paths. |
 | `character` | `ref` names an approved character; `pose` and `expression` must be in its sets; position and size bounded. No trait overrides. |

@@ -34,6 +34,9 @@ public enum SceneLimits {
     public static let minNodes = 1
     public static let maxNodes = 400
     public static let maxPalette = 32
+    static let maxNodeIDBytes = 32
+    static let unitInterval = 0.0...1.0
+    static let cameraOffset = -1.0...1.0
     public static let maxPathCommands = 64
     public static let minPolyPoints = 3
     public static let maxPolyPoints = 256
@@ -195,6 +198,21 @@ public struct SceneAnimationTrack: Equatable, Sendable {
 public struct SceneNode: Equatable, Sendable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
         case rect, gradient, ellipse, poly, path, text, pixelGrid, particles, image, character
+
+        static let commonAnimationProperties = ["opacity", "rotation", "scale"]
+
+        var animationProperties: [String] {
+            let specific: [String]
+            switch self {
+            case .rect: specific = ["x", "y", "w", "h", "size", "fill"]
+            case .gradient, .particles, .image: specific = ["x", "y", "w", "h", "size"]
+            case .ellipse: specific = ["cx", "cy", "rx", "ry", "size", "fill"]
+            case .poly, .path: specific = ["fill"]
+            case .text, .character: specific = ["x", "y", "size"]
+            case .pixelGrid: specific = ["x", "y", "w", "size"]
+            }
+            return Self.commonAnimationProperties + specific
+        }
     }
 
     public let id: String

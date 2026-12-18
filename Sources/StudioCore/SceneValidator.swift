@@ -132,7 +132,7 @@ private struct Checker {
         checkColor(scene.background.top, path: "background.top")
         checkColor(scene.background.bottom, path: "background.bottom")
 
-        if scene.nodes.isEmpty {
+        if scene.nodes.count < SceneLimits.minNodes {
             add(.outOfRange, "nodes", limit: SceneLimits.maxNodes)
         }
         if scene.nodes.count > SceneLimits.maxNodes {
@@ -189,17 +189,14 @@ private struct Checker {
         var previous: Double = -1
         for (index, keyframe) in scene.camera.enumerated() {
             let path = "camera[\(index)]"
-            if !keyframe.t.isFinite || keyframe.t < 0 || keyframe.t > 1 || keyframe.t <= previous {
-                add(.badKeyframe, path)
+            if !SceneLimits.unitInterval.contains(keyframe.t) || keyframe.t <= previous {
+                add(.badKeyframe, "\(path).t")
             }
-            if !keyframe.scale.isFinite || keyframe.scale < SceneLimits.minCameraScale
-                || keyframe.scale > SceneLimits.maxCameraScale {
-                add(.badKeyframe, path)
+            if !(SceneLimits.minCameraScale...SceneLimits.maxCameraScale).contains(keyframe.scale) {
+                add(.badKeyframe, "\(path).scale")
             }
-            if !keyframe.x.isFinite || !(-1...1).contains(keyframe.x)
-                || !keyframe.y.isFinite || !(-1...1).contains(keyframe.y) {
-                add(.badKeyframe, path)
-            }
+            if !SceneLimits.cameraOffset.contains(keyframe.x) { add(.badKeyframe, "\(path).x") }
+            if !SceneLimits.cameraOffset.contains(keyframe.y) { add(.badKeyframe, "\(path).y") }
             previous = keyframe.t
         }
     }
@@ -229,7 +226,7 @@ private struct Checker {
         let validBytes = bytes.allSatisfy {
             (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) || $0 == 0x2D || $0 == 0x5F
         }
-        if bytes.isEmpty || bytes.count > 32 || !validBytes {
+        if bytes.isEmpty || bytes.count > SceneLimits.maxNodeIDBytes || !validBytes {
             add(.outOfRange, path)
         }
     }
@@ -292,7 +289,7 @@ private struct Checker {
         if node.anim.count > SceneLimits.maxAnimTracks {
             add(.badKeyframe, "\(path).anim", limit: SceneLimits.maxAnimTracks)
         }
-        let allowedProps = Self.animatableProps(for: node.kind)
+        let allowedProps = node.kind.animationProperties
         for (trackIndex, track) in node.anim.enumerated() {
             let trackPath = "\(path).anim[\(trackIndex)]"
             let propAllowed = allowedProps.contains(track.prop)
@@ -305,37 +302,21 @@ private struct Checker {
             var previous: Double = -1
             for (keyIndex, key) in track.keys.enumerated() {
                 let keyPath = "\(trackPath).keys[\(keyIndex)]"
-                if !key.t.isFinite || key.t < 0 || key.t > 1 || key.t <= previous {
-                    add(.badKeyframe, "\(keyPath).t")
+                if !SceneLimits.unitInterval.contains(key.t) || key.t <= previous {
+                    add(.badKeyframe, "\(keyPath)[0]")
                 }
                 previous = key.t
                 if propAllowed {
-                    validateAnimationValue(node: node, prop: track.prop, value: key.value, path: keyPath)
+                    validateAnimationValue(node: node, prop: track.prop, value: key.value, path: "\(keyPath)[1]")
                 } else {
                     switch key.value {
                     case let .number(value):
-                        if !value.isFinite { add(.badNumber, keyPath) }
+                        if !value.isFinite { add(.badNumber, "\(keyPath)[1]") }
                     case let .color(color):
-                        checkColor(color, path: keyPath)
+                        checkColor(color, path: "\(keyPath)[1]")
                     }
                 }
             }
-        }
-    }
-
-    static func animatableProps(for kind: SceneNode.Kind) -> Set<String> {
-        let common: Set<String> = ["opacity", "rotation", "scale"]
-        switch kind {
-        case .rect: return common.union(["size", "x", "y", "w", "h", "fill"])
-        case .gradient: return common.union(["size", "x", "y", "w", "h"])
-        case .ellipse: return common.union(["size", "cx", "cy", "rx", "ry", "fill"])
-        case .poly: return common.union(["fill"])
-        case .path: return common.union(["fill"])
-        case .text: return common.union(["size", "x", "y"])
-        case .pixelGrid: return common.union(["size", "x", "y", "w"])
-        case .particles: return common.union(["size", "x", "y", "w", "h"])
-        case .image: return common.union(["size", "x", "y", "w", "h"])
-        case .character: return common.union(["size", "x", "y"])
         }
     }
 
@@ -358,7 +339,7 @@ private struct Checker {
         }
         switch prop {
         case "opacity":
-            if number < 0 || number > 1 { add(.outOfRange, path) }
+            if !SceneLimits.unitInterval.contains(number) { add(.outOfRange, path) }
         case "x", "y", "cx", "cy":
             if number < SceneLimits.minCoordinate || number > SceneLimits.maxCoordinate {
                 add(.outOfRange, path)
@@ -392,8 +373,8 @@ private struct Checker {
             add(.outOfRange, "\(path).pts", limit: SceneLimits.maxPolyPoints)
         }
         for (index, point) in points.enumerated() {
-            checkCoordinate(point.x, path: "\(path).pts[\(index)]")
-            checkCoordinate(point.y, path: "\(path).pts[\(index)]")
+            checkCoordinate(point.x, path: "\(path).pts[\(index)][0]")
+            checkCoordinate(point.y, path: "\(path).pts[\(index)][1]")
         }
     }
 
@@ -412,24 +393,16 @@ private struct Checker {
         }
         for (index, command) in commands.enumerated() {
             let commandPath = "\(path).d[\(index)]"
+            let points: [ScenePoint]
             switch command {
-            case let .move(point), let .line(point):
-                checkCoordinate(point.x, path: commandPath)
-                checkCoordinate(point.y, path: commandPath)
-            case let .quad(c1, point):
-                checkCoordinate(c1.x, path: commandPath)
-                checkCoordinate(c1.y, path: commandPath)
-                checkCoordinate(point.x, path: commandPath)
-                checkCoordinate(point.y, path: commandPath)
-            case let .curve(c1, c2, point):
-                checkCoordinate(c1.x, path: commandPath)
-                checkCoordinate(c1.y, path: commandPath)
-                checkCoordinate(c2.x, path: commandPath)
-                checkCoordinate(c2.y, path: commandPath)
-                checkCoordinate(point.x, path: commandPath)
-                checkCoordinate(point.y, path: commandPath)
-            case .close:
-                break
+            case let .move(point), let .line(point): points = [point]
+            case let .quad(control, point): points = [control, point]
+            case let .curve(first, second, point): points = [first, second, point]
+            case .close: points = []
+            }
+            for (index, point) in points.enumerated() {
+                checkCoordinate(point.x, path: "\(commandPath)[\(2 * index + 1)]")
+                checkCoordinate(point.y, path: "\(commandPath)[\(2 * index + 2)]")
             }
         }
     }
