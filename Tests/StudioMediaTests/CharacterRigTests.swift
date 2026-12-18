@@ -1,17 +1,18 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import StudioCore
+@testable import StudioMedia
 import Testing
+import UniformTypeIdentifiers
 
 // T054 (002-scene-dsl): rig tests for FR-015, FR-016 and SC-008.
 // Same approved CharacterDefinition must give identical fixed-trait geometry across at least
 // 3 poses and 3 expressions; proportions stay within the base's published bounds; output is
 // deterministic.
 //
-// The behaviour tests drive CharacterRig, CharacterPoses and CharacterFaces, which arrive in
-// T057-T060. Until then they are compiled out with `CHARACTER_RIG` and carry the disabled trait
-// with the same reason; T057 removes the flag and the disabled traits when the rig lands. The
-// fixture checks below run now.
+// T057 exercises the base, idle/neutral and the pose/expression composition seam. The full
+// catalog matrix still needs T058 and T059.
 
 private enum CharacterRigFixture {
     static let palette = [
@@ -90,18 +91,10 @@ struct CharacterRigFixtureTests {
     }
 }
 
-#if CHARACTER_RIG
-// Enabled with T057-T060: `CharacterRig(definition:)` throws CanonError for an invalid definition
-// or trait values; `geometry(pose:expression:)` throws CanonError.invalidReference for a pose or
-// expression not in the definition, and returns the fixed-trait, pose and expression parts.
-// `Part.name` is a stable part key, `fill` is a resolved #RRGGBB colour, `points` are canvas-
-// normalized geometry. Fixed-trait parts are body, head, outfit and palette geometry; pose parts
-// are limb geometry; expression parts are face geometry.
-
-@Suite("Character rig behaviour (T054)")
+@Suite("Character rig behaviour (T054, T057)")
 struct CharacterRigBehaviourTests {
     @Test("same definition gives identical fixed-trait geometry across 3 poses x 3 expressions",
-          .disabled("T057-T060 pending: CharacterRig, poses, faces and scene character drawing not implemented"))
+          .disabled("Enable when T058 and T059 ship the named pose and expression catalogs"))
     func fixedTraitGeometryIsStableAcrossPosesAndExpressions() throws {
         let definition = CharacterRigFixture.definition()
         let rig = try CharacterRig(definition: definition)
@@ -140,37 +133,56 @@ struct CharacterRigBehaviourTests {
         }
     }
 
-    @Test("fixed-trait geometry comes from the definition's body, palette and outfit values",
-          .disabled("T057-T060 pending: CharacterRig, poses, faces and scene character drawing not implemented"))
+    @Test("every palette and outfit slot is visible, and all proportions affect the art")
     func fixedTraitsFollowTheDefinition() throws {
-        let base = try CharacterRig(definition: CharacterRigFixture.definition())
-            .geometry(pose: "idle", expression: "neutral")
-
-        var palette = CharacterRigFixture.palette
-        palette["top"] = "#8A1C1C"
-        let changedPalette = try CharacterRig(definition: CharacterRigFixture.definition(palette: palette))
-            .geometry(pose: "idle", expression: "neutral")
-        #expect(changedPalette.fixedTraits != base.fixedTraits)
-
-        var proportions = CharacterRigFixture.proportions
-        proportions["headScale"] = 1.1
-        proportions["legLength"] = 0.9
-        let changedProportions = try CharacterRig(definition: CharacterRigFixture.definition(proportions: proportions))
-            .geometry(pose: "walk", expression: "happy")
-        #expect(changedProportions.fixedTraits != base.fixedTraits)
-
-        let changedOutfit = try CharacterRig(definition: CharacterRigFixture.definition(
-            outfit: ["bottom": "skirt", "top": "apron"]))
-            .geometry(pose: "point", expression: "focused")
-        #expect(changedOutfit.fixedTraits != base.fixedTraits)
-
-        let sameDefinitionAgain = try CharacterRig(definition: CharacterRigFixture.definition())
-            .geometry(pose: "walk", expression: "happy")
-        #expect(sameDefinitionAgain.fixedTraits == base.fixedTraits)
+        func draw(_ definition: CharacterDefinition) throws -> CharacterRig.Geometry {
+            try CharacterRig(definition: definition).geometry(pose: "idle", expression: "neutral")
+        }
+        let base = try draw(CharacterRigFixture.definition())
+        for slot in CharacterBase.host.paletteSlots {
+            let replacement = "#8A1C1C"
+            var palette = CharacterRigFixture.palette
+            palette[slot] = replacement
+            let changed = try draw(CharacterRigFixture.definition(palette: palette))
+            #expect(changed.fixedTraits.contains { $0.fill == replacement }, "painted palette slot \(slot)")
+            #expect(changed.fixedTraits != base.fixedTraits)
+        }
+        for key in CharacterBase.host.proportions.keys {
+            let low = try draw(CharacterRigFixture.atBound(key, high: false))
+            let high = try draw(CharacterRigFixture.atBound(key, high: true))
+            #expect(low.fixedTraits != high.fixedTraits, "proportion \(key)")
+        }
+        for top in ["apron", "jacket", "tee"] {
+            for bottom in ["skirt", "trousers"] {
+                let geometry = try draw(CharacterRigFixture.definition(outfit: ["bottom": bottom, "top": top]))
+                #expect(geometry.fixedTraits.contains { $0.name == "top.\(top)" })
+                #expect(geometry.fixedTraits.contains { $0.name == "bottom.\(bottom)" })
+                #expect(geometry.pose.contains { $0.name == (bottom == "skirt" ? "leg.left.skin" : "leg.left.trousers") })
+            }
+        }
     }
 
-    @Test("proportions at the base bounds are accepted and out-of-range values are refused",
-          .disabled("T057-T060 pending: CharacterRig, poses, faces and scene character drawing not implemented"))
+    @Test("pose angles and face marks change independently of fixed traits")
+    func fixedTraitsDoNotDependOnComposition() throws {
+        let rig = try CharacterRig(definition: CharacterRigFixture.definition())
+        let idle = try rig.geometry(pose: "idle", expression: "neutral")
+        let anchors = CharacterRig.idle
+        let raisedArm = CharacterRig.Pose(
+            leftArm: .init(upper: -75, lower: -125), rightArm: anchors.rightArm,
+            leftLeg: anchors.leftLeg, rightLeg: anchors.rightLeg, leftArmInFront: true
+        )
+        let neutralRaised = rig.geometry(pose: raisedArm, expression: idle.expression)
+        let plainRaised = rig.geometry(pose: raisedArm, expression: [])
+        #expect(!idle.expression.isEmpty)
+        #expect(idle.fixedTraits == neutralRaised.fixedTraits)
+        #expect(idle.pose != neutralRaised.pose)
+        #expect(idle.expression == neutralRaised.expression)
+        #expect(neutralRaised.fixedTraits == plainRaised.fixedTraits)
+        #expect(neutralRaised.pose == plainRaised.pose)
+        #expect(neutralRaised.expression != plainRaised.expression)
+    }
+
+    @Test("proportions at the base bounds are accepted and out-of-range values are refused")
     func proportionsStayWithinBounds() throws {
         for key in CharacterBase.host.proportions.keys {
             for high in [false, true] {
@@ -179,8 +191,9 @@ struct CharacterRigBehaviourTests {
                 let geometry = try rig.geometry(pose: "idle", expression: "neutral")
                 #expect(!geometry.fixedTraits.isEmpty)
                 for part in geometry.fixedTraits + geometry.pose + geometry.expression {
-                    #expect(part.points.allSatisfy { $0.x.isFinite && $0.y.isFinite },
-                            "non-finite point in \(part.name)")
+                    #expect(!part.points.isEmpty)
+                    #expect(part.points.allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) },
+                            "out-of-box point in \(part.name)")
                 }
 
                 let range = try #require(CharacterBase.host.proportions[key])
@@ -201,20 +214,69 @@ struct CharacterRigBehaviourTests {
         }
     }
 
-    @Test("geometry output is deterministic across repeated calls and rig instances",
-          .disabled("T057-T060 pending: CharacterRig, poses, faces and scene character drawing not implemented"))
+    @Test("idle/neutral geometry and sRGB pixels repeat across draws and rig instances")
     func outputIsDeterministic() throws {
         let first = try CharacterRig(definition: CharacterRigFixture.definition())
         let second = try CharacterRig(definition: CharacterRigFixture.definition())
-        for pose in CharacterRigFixture.poses {
-            for expression in CharacterRigFixture.expressions {
-                let a = try first.geometry(pose: pose, expression: expression)
-                let b = try first.geometry(pose: pose, expression: expression)
-                let c = try second.geometry(pose: pose, expression: expression)
-                #expect(a == b, "repeat \(pose)/\(expression)")
-                #expect(a == c, "fresh rig \(pose)/\(expression)")
+        let a = try first.geometry(pose: "idle", expression: "neutral")
+        let b = try first.geometry(pose: "idle", expression: "neutral")
+        let c = try second.geometry(pose: "idle", expression: "neutral")
+        #expect(a == b)
+        #expect(a == c)
+        let bitmap = try sample(a)
+        let pixels = try #require(bitmap.makeImage()?.dataProvider?.data as Data?)
+        let secondPixels = try #require(sample(c).makeImage()?.dataProvider?.data as Data?)
+        #expect(pixels == secondPixels)
+        let emptyPixels = try #require(sample(nil).makeImage()?.dataProvider?.data as Data?)
+        #expect(pixels != emptyPixels)
+    }
+
+    @Test("draw three original character variants at combined proportion bounds")
+    func samples() throws {
+        let options: [(String, CharacterDefinition)] = [
+            ("T057-host-orchard", CharacterRigFixture.definition(
+                proportions: ["headScale": 1.1, "legLength": 0.9, "shoulderWidth": 0.9],
+                palette: ["accent": "#F6C255", "hair": "#542D37", "skin": "#DC9168",
+                          "top": "#326F6F", "trousers": "#3E5468"],
+                outfit: ["bottom": "trousers", "top": "jacket"])),
+            ("T057-host-tide", CharacterRigFixture.definition(
+                proportions: ["headScale": 0.9, "legLength": 1.1, "shoulderWidth": 1.1],
+                palette: ["accent": "#93E1CB", "hair": "#2D2D4A", "skin": "#A96849",
+                          "top": "#E87162", "trousers": "#424E72"],
+                outfit: ["bottom": "skirt", "top": "tee"])),
+            ("T057-host-marigold", CharacterRigFixture.definition(
+                palette: ["accent": "#EAA73F", "hair": "#713E2F", "skin": "#F3BD92",
+                          "top": "#55437D", "trousers": "#556348"],
+                outfit: ["bottom": "trousers", "top": "apron"])),
+        ]
+        let evidence = ProcessInfo.processInfo.environment["CAMSTUDIO_T057_EVIDENCE_DIR"]
+        for (name, definition) in options {
+            let geometry = try CharacterRig(definition: definition).geometry(pose: "idle", expression: "neutral")
+            for part in geometry.fixedTraits + geometry.pose + geometry.expression {
+                #expect(part.points.allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) })
+            }
+            let image = try #require(sample(geometry).makeImage())
+            if let evidence {
+                let url = URL(fileURLWithPath: evidence, isDirectory: true).appendingPathComponent("\(name).png")
+                let output = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+                CGImageDestinationAddImage(output, image, nil)
+                try #require(CGImageDestinationFinalize(output))
             }
         }
     }
+
+    private func sample(_ geometry: CharacterRig.Geometry?) throws -> CGContext {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(CGContext(data: nil, width: 480, height: 640, bitsPerComponent: 8,
+                                            bytesPerRow: 480 * 4, space: space,
+                                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(red: 0.96, green: 0.93, blue: 0.87, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 480, height: 640))
+        context.translateBy(x: 0, y: 640)
+        context.scaleBy(x: 1, y: -1)
+        context.setFillColor(red: 0.88, green: 0.83, blue: 0.75, alpha: 1)
+        context.fillEllipse(in: CGRect(x: 121, y: 562, width: 238, height: 28))
+        geometry?.draw(in: context, bounds: CGRect(x: 24, y: 32, width: 432, height: 576))
+        return context
+    }
 }
-#endif
