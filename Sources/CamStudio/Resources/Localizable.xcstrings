@@ -103,6 +103,7 @@
     "Darker": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Tối hơn"}}}},
     "Brighter": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Sáng hơn"}}}},
     "Preview Change…": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Xem trước thay đổi…"}}}},
+    "Change Narrator…": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đổi giọng đọc…"}}}},
     "Re-rendering the scene…": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đang dựng lại cảnh…"}}}},
     "Apply this change?": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Áp dụng thay đổi này?"}}}},
     "Apply Change": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Áp dụng thay đổi"}}}},

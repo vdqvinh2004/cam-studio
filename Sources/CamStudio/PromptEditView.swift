@@ -1,4 +1,5 @@
 import StudioCore
+import StudioMedia
 import SwiftUI
 
 /// Local scoped edit: pick a scene and grade, see what will be re-rendered, then confirm.
@@ -12,6 +13,12 @@ struct PromptEditView: View {
 
     private var shots: [Shot] { document.activeEpisode?.shots ?? [] }
     private var selected: Shot? { shots.first { $0.id == shotID } ?? shots.first }
+
+    static var narratorTitle: String { studioText("Change Narrator…") }
+
+    static var narratorUnavailableReason: String? {
+        VoicePack.runtimeQualified ? nil : AudioPackConsent.Issue.unqualifiedVoice.message
+    }
 
     var body: some View {
         Section(studioText("Scene edit")) {
@@ -32,6 +39,13 @@ struct PromptEditView: View {
                 catch { proposal = nil; session.dismissEdit() }
             }
             .disabled(selected == nil || undoManager == nil || session.isRunning || session.isEditing || selected?.visual.grade == grade)
+            if let reason = Self.narratorUnavailableReason {
+                // shortcut: display-only until a qualified replacement can supply narration and measured timing.
+                Button(Self.narratorTitle) { }
+                    .disabled(true)
+                    .accessibilityHint(reason)
+                Text(reason).foregroundStyle(.secondary)
+            }
             if session.isEditing { ProgressView(studioText("Re-rendering the scene…")) }
             if let message = statusMessage { Text(message).foregroundStyle(.secondary) }
         }

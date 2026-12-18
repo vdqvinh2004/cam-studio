@@ -1,9 +1,21 @@
+import CamKit
 import Foundation
 import StudioCore
 import Testing
 @testable import CamStudio
 
 @Suite @MainActor struct PromptEditTests {
+    @Test func unqualifiedNarratorChangeShowsAReasonInBothLanguages() {
+        CamLanguage.$override.withValue(false) {
+            #expect(PromptEditView.narratorTitle == "Change Narrator…")
+            #expect(PromptEditView.narratorUnavailableReason == "Voice pack is not qualified for this build.")
+        }
+        CamLanguage.$override.withValue(true) {
+            #expect(PromptEditView.narratorTitle == "Đổi giọng đọc…")
+            #expect(PromptEditView.narratorUnavailableReason == "Gói giọng đọc chưa được thẩm định cho bản dựng này.")
+        }
+    }
+
     @Test func proposedGradeLeavesAcceptedPackageIntactUntilConfirmationAndSupportsUndoRedo() async throws {
         try await withPreparedEdit { document, url, saved in
             let before = try #require(document.activeEpisode)
