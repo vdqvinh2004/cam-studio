@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import CryptoKit
 import Foundation
 import ImageIO
@@ -59,7 +60,7 @@ struct SceneRendererTests {
     }
 
     @Test("caps are checked before drawing; cooperative cancellation discards the frame")
-    func refusalAndCancellation() throws {
+    func refusalAndCancellation() async throws {
         let rect = SceneNode(id: "box", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "#FFFFFF")
         let invalid = SceneNode(id: "too-wide", kind: .path, strokeW: 0.051,
                                 d: [.move(.init(x: 0, y: 0))], stroke: "#FFFFFF")
@@ -82,6 +83,20 @@ struct SceneRendererTests {
             }
         }
         #expect(reached == [rect.id, second.id])
+        let cancelled = Task {
+            try SceneRenderer.render(.init(style: .flat, nodes: [rect])) { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+    }
+
+    @Test("base renderer refuses unimplemented layers instead of silently omitting them")
+    func unsupportedLayerRefuses() {
+        let node = SceneNode(id: "title", kind: .text, x: 0.5, y: 0.5, slot: .productName, size: 0.05, color: "#FFFFFF")
+        #expect(throws: SceneRenderer.Issue.unsupportedNode(.text)) {
+            try SceneRenderer.render(.init(style: .review, nodes: [node]))
+        }
     }
 
     @Test("four reference base passes return identical pixels and PNGs on ten draws",
@@ -89,7 +104,73 @@ struct SceneRendererTests {
     func referencesRepeat(style: String) throws {
         let reference = try SceneReferenceFixtures.scene(style)
         let base = basePass(of: reference)
-        let first = try SceneRenderer.render(base)
+        let png = try verifyTenDraws { try SceneRenderer.render(base) }
+        if let directory = ProcessInfo.processInfo.environment["CAMSTUDIO_T021_EVIDENCE_DIR"] {
+            try png.write(to: URL(fileURLWithPath: directory, isDirectory: true)
+                .appendingPathComponent("\(style).png"), options: .atomic)
+            let cost = SceneCost.estimate(reference)
+            print("T021 \(style): full-scene estimate with R-03 margin \(cost.frameMillisecondsWithSafetyFactor) ms")
+        }
+    }
+
+    // T029: wire renderReferenceFixture to the full-scene entry point and remove the compilation
+    // gate. Never project the fixture here. Remove the disabled trait after approval of full PNGs.
+    @Test("full reference scenes match owner-approved PNG hashes and repeat ten times",
+          .disabled("pending-owner-review; T029 must first render all layers"),
+          arguments: SceneReferenceFixtures.styles)
+    func fullReferenceGolden(style: String) throws {
+        #if SCENE_FULL_REFERENCE
+        let scene = try SceneReferenceFixtures.scene(style)
+        let input = try SceneReferenceFixtures.slotTextInput()
+        let png = try verifyTenDraws { try renderReferenceFixture(scene, input: input, language: .en, time: 0.5) }
+        let file = SceneReferenceFixtures.mediaFixtureDirectory.appending(path: "approved-png-sha256.json")
+        let goldens = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: file))
+        let approvedHash = try #require(goldens[style])
+        #expect(SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined() == approvedHash)
+        #else
+        Issue.record("Connect the full-scene renderer and record owner-approved goldens before enabling")
+        #endif
+    }
+
+    // T026: wire to the production line-layout result (the complete shaped line and positioned
+    // ink bounds before clipping) and remove this compilation gate. A shrunken but truncated line
+    // must not pass. Text nodes remain in the original scene and use T020's bilingual slot inputs.
+    @Test("reference text fits in EN and VI without truncating its shaped line",
+          .disabled("T026: production text layout pending"), arguments: [EditionLanguage.en, .vi])
+    func referenceTextFits(language: EditionLanguage) throws {
+        #if SCENE_TEXT
+        let input = try SceneReferenceFixtures.slotTextInput()
+        let scene = try SceneReferenceFixtures.scene("review")
+        let canvas = CGRect(x: 0, y: 0, width: 1080, height: 1920)
+        let textNodes = scene.nodes.filter { $0.kind == .text }
+        try #require(!textNodes.isEmpty)
+        for node in textNodes {
+            let slot = try #require(node.slot)
+            let text: String? = switch slot {
+            case .productName: input.productName[language]
+            case let .line(id): input.lines[id]?[language]
+            case let .fact(id): input.facts[id]?[language]
+            case let .label(name): SceneLabels.text(for: name, language: language)
+            }
+            let expected = try #require(text)
+            let layout = try SceneText.layout(expected, for: node, canvas: canvas)
+            #expect(CTLineGetStringRange(layout.line).length == expected.utf16.count, "\(language) \(node.id)")
+            #expect(!layout.inkBounds.isEmpty && canvas.contains(layout.inkBounds), "\(language) \(node.id)")
+            let runs = try #require(CTLineGetGlyphRuns(layout.line) as? [CTRun])
+            for run in runs {
+                let count = CTRunGetGlyphCount(run)
+                var glyphs = [CGGlyph](repeating: 0, count: count)
+                CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
+                #expect(!glyphs.contains(0), "missing glyph in \(language) \(node.id)")
+            }
+        }
+        #else
+        Issue.record("Connect the production text layout before enabling")
+        #endif
+    }
+
+    private func verifyTenDraws(_ render: () throws -> CGImage) throws -> Data {
+        let first = try render()
         let png = try encodePNG(first)
         let pixels = try Pixels(first)
         #expect(pixels.width == 1080)
@@ -97,14 +178,11 @@ struct SceneRendererTests {
         let drawHash = SHA256.hash(data: pixels.data)
         let pngHash = SHA256.hash(data: png)
         for _ in 1..<10 {
-            let draw = try SceneRenderer.render(base)
+            let draw = try render()
             #expect(SHA256.hash(data: try Pixels(draw).data) == drawHash)
             #expect(SHA256.hash(data: try encodePNG(draw)) == pngHash)
         }
-        if let directory = ProcessInfo.processInfo.environment["CAMSTUDIO_T021_EVIDENCE_DIR"] {
-            try png.write(to: URL(fileURLWithPath: directory, isDirectory: true)
-                .appendingPathComponent("\(style).png"), options: .atomic)
-        }
+        return png
     }
 
     // T025 evidence is the static shape pass of the Core fixtures, not a substitute for the full
