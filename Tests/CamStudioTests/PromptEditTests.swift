@@ -16,6 +16,29 @@ import Testing
         }
     }
 
+    @Test func sceneShotScopePreviewNamesTheSingleRegeneratedShotInBothLanguages() throws {
+        let scene = SceneV1(style: .review, palette: ["#0B0D14"], nodes: [
+            SceneNode(id: "card", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "p0"),
+        ])
+        let sceneID = UUID()
+        let episode = Episode(id: UUID(), brief: .init(text: "Review the Cam Flask.", productName: "Cam Flask"),
+                              canonRevisionID: UUID(), shots: [
+                                Shot(id: sceneID, range: .init(start: 0, end: 225),
+                                     visual: .init(template: .scene, palette: .neutral, layers: [.scene(scene)])),
+                                Shot(id: UUID(), range: .init(start: 225, end: 450),
+                                     visual: .init(template: .productCard, palette: .warm, layers: [.productName])),
+                              ], editions: [])
+        let scope = try ArtifactGraph.review(episode).scope(target: .shotRender(shotID: sceneID))
+        CamLanguage.$override.withValue(false) {
+            #expect(PromptEditView.scopePreview(scope: scope, shots: episode.shots) ==
+                    "Only Scene 1 is regenerated. Other shots and accepted files stay unchanged, and you can undo this.")
+        }
+        CamLanguage.$override.withValue(true) {
+            #expect(PromptEditView.scopePreview(scope: scope, shots: episode.shots) ==
+                    "Chỉ Cảnh 1 được dựng lại. Các cảnh khác và tệp đã duyệt được giữ nguyên, và bạn có thể hoàn tác.")
+        }
+    }
+
     @Test func proposedGradeLeavesAcceptedPackageIntactUntilConfirmationAndSupportsUndoRedo() async throws {
         try await withPreparedEdit { document, url, saved in
             let before = try #require(document.activeEpisode)

@@ -51,7 +51,7 @@ enum ProjectPackageIO {
             case .invalidLayout, .unsafeFile: studioText("CamStudio can’t open this damaged or unsafe project.")
             case .boundsExceeded: studioText("This project exceeds the supported package limits.")
             case .saveConflict: studioText("This project changed on disk. Reopen it before saving again.")
-            case .unsupportedVersion: studioText("This project uses an unsupported format. Open it with a compatible version of CamStudio.")
+            case .unsupportedVersion: studioText("This package was created by a newer version of CamStudio. Update CamStudio to open it.")
             case .saveFailed: studioText("CamStudio couldn’t save this project. The original hasn’t been replaced.")
             }
         }
@@ -122,7 +122,7 @@ enum ProjectPackageIO {
             }
             let project = try decode(Project.self, "manifest.json")
             guard project.formatVersion == Project.currentFormatVersion else {
-                throw ProjectValidationError.unsupportedFormat(project.formatVersion)
+                throw Issue.unsupportedVersion
             }
             let assets = try decode([Asset].self, "assets/manifest.json")
             var canon: [CanonRevision] = [], episodes: [EpisodeReference: Episode] = [:], revisions: [Revision] = []
@@ -136,8 +136,13 @@ enum ProjectPackageIO {
                     canon.append(file)
                 case "episodes":
                     let data = try contents(at: path, in: root, sizes: files)
-                    try SceneV1.scanEpisodeJSON(data, maxBytes: jsonLimit)
-                    let episode = try decoder.decode(Episode.self, from: data)
+                    let episode: Episode
+                    do {
+                        try SceneV1.scanEpisodeJSON(data, maxBytes: jsonLimit)
+                        episode = try decoder.decode(Episode.self, from: data)
+                    } catch let error as SceneDecodeError where error.reason == .unsupportedVersion {
+                        throw Issue.unsupportedVersion
+                    }
                     guard let revisionID = UUID(uuidString: String(parts[2].dropLast(5))) else { throw Issue.invalidLayout }
                     let ref = EpisodeReference(episodeID: episode.id, revisionID: revisionID)
                     guard path == episodePath(ref) else { throw Issue.invalidLayout }

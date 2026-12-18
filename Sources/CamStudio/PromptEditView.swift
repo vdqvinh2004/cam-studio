@@ -20,6 +20,18 @@ struct PromptEditView: View {
         VoicePack.runtimeQualified ? nil : AudioPackConsent.Issue.unqualifiedVoice.message
     }
 
+    /// The edit sheet names a scene-shot target explicitly so the user sees only that shot is regenerated.
+    static func scopePreview(scope: EditScope, shots: [Shot]) -> String {
+        if let index = shots.firstIndex(where: {
+            scope.targetIDs.contains(.shotRender(shotID: $0.id)) && $0.visual.template == .scene
+        }) {
+            return String(format: studioText("Only Scene %d is regenerated. Other shots and accepted files stay unchanged, and you can undo this."),
+                          index + 1)
+        }
+        return String(format: studioText("Re-renders %d item and keeps %d others unchanged. You can undo this."),
+                      scope.affectedIDs.count, scope.preservedIDs.count)
+    }
+
     var body: some View {
         Section(studioText("Scene edit")) {
             Picker(studioText("Scene"), selection: Binding(get: { selected?.id }, set: { shotID = $0; grade = selected?.visual.grade ?? .neutral })) {
@@ -57,8 +69,7 @@ struct PromptEditView: View {
             }
             Button(studioText("Cancel"), role: .cancel) { cancelProposal() }
         } message: { request in
-            Text(String(format: studioText("Re-renders %d item and keeps %d others unchanged. You can undo this."),
-                        request.scope.affectedIDs.count, request.scope.preservedIDs.count))
+            Text(Self.scopePreview(scope: request.scope, shots: shots))
         }
     }
 

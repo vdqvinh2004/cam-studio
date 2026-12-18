@@ -41,9 +41,48 @@ import Testing
             let manifest = Project(formatVersion: 2, id: saved.id, headRevisionID: saved.headRevisionID,
                                    saveToken: saved.saveToken, episodeIDs: saved.episodeIDs)
             try JSONEncoder().encode(manifest).write(to: url.appending(path: "manifest.json"))
-            #expect(throws: ProjectValidationError.unsupportedFormat(2)) {
+            #expect(throws: ProjectPackageIO.Issue.unsupportedVersion) {
                 try ProjectPackageIO.read(from: url)
             }
+        }
+    }
+
+    @Test func newerSceneVersionPackageRefusesWithUnsupportedVersion() throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Scene.camstudio")
+            let base = try exportFixturePackage()
+            let reference = try #require(base.episodes.keys.first)
+            let episode = try #require(base.episodes[reference])
+            let fact = try #require(episode.brief.facts.first)
+            let scene = SceneV1(style: .review, palette: ["#0B0D14"], nodes: [
+                SceneNode(id: "fact", kind: .text, x: 0.5, y: 0.5, slot: .fact(fact.id.uuidString),
+                          size: 0.08, color: "p0", align: .center, weight: .bold),
+            ])
+            var shots = episode.shots
+            let first = shots[0]
+            shots[0] = Shot(id: first.id, range: first.range,
+                            visual: .init(template: .scene, palette: .neutral, layers: [.scene(scene)],
+                                          keyframes: scene.cameraKeyframes(frameCount: first.range.end - first.range.start)),
+                            renderAssetDigest: first.renderAssetDigest)
+            let updated = Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID,
+                                  shots: shots, editions: episode.editions)
+            var episodes = base.episodes
+            episodes[reference] = updated
+            let package = ProjectPackage(graph: base.graph, media: base.media, episodes: episodes, canon: base.canon)
+            _ = try ProjectPackageIO.save(package, to: url, expecting: nil)
+
+            let enumerator = try #require(FileManager.default.enumerator(
+                at: url.appending(path: "episodes"), includingPropertiesForKeys: nil))
+            var edited = false
+            for case let file as URL in enumerator where file.pathExtension == "json" {
+                let text = try String(contentsOf: file, encoding: .utf8)
+                guard let range = text.range(of: #""version":1"#) else { continue }
+                try Data(text.replacingCharacters(in: range, with: #""version":2"#).utf8).write(to: file, options: .atomic)
+                edited = true
+                break
+            }
+            #expect(edited)
+            #expect(throws: ProjectPackageIO.Issue.unsupportedVersion) { try ProjectPackageIO.read(from: url) }
         }
     }
 
