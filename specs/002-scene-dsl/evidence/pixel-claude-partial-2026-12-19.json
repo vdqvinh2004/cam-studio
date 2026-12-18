@@ -1,0 +1,622 @@
+{
+  "firstTryValid" : 0,
+  "perPrompt" : [
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 50607,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "invalidOutput:$.nodes[26].preset:unknownKind"
+          ],
+          "valid" : false
+        },
+        {
+          "durationMs" : 35864,
+          "purpose" : "sceneRepair",
+          "refusalReasons" : [
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange"
+          ],
+          "valid" : false
+        },
+        {
+          "durationMs" : 37955,
+          "purpose" : "sceneRepair",
+          "refusalReasons" : [
+            "costOverBudget"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 3,
+      "durationsMs" : [
+        50607,
+        35864,
+        37955
+      ],
+      "firstTryValid" : false,
+      "index" : 1,
+      "prompt" : "Pixel-art scene: a lone explorer in a red cloak crossing a mossy stone bridge over a misty river at dawn, with layered forest silhouettes for parallax, a few fireflies, a restrained 16-colour palette, lowres [108,192], and a 32x32 pixelGrid sprite for the explorer.",
+      "refusalReasons" : [
+        "invalidOutput:$.nodes[26].preset:unknownKind",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "costOverBudget"
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 59481,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "invalidOutput:$.nodes[49].preset:unknownKind"
+          ],
+          "valid" : false
+        },
+        {
+          "durationMs" : 38178,
+          "purpose" : "sceneRepair",
+          "refusalReasons" : [
+            "invalidOutput:$.nodes[50].preset:unknownKind"
+          ],
+          "valid" : false
+        },
+        {
+          "durationMs" : 35966,
+          "purpose" : "sceneRepair",
+          "refusalReasons" : [
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 3,
+      "durationsMs" : [
+        59481,
+        38178,
+        35966
+      ],
+      "firstTryValid" : false,
+      "index" : 2,
+      "prompt" : "Pixel-art scene: a rainy market street at night viewed straight on, with awnings, puddles reflecting coloured lights, a small bicycle cart, and one figure under an umbrella; use layered buildings for depth, light scanlines, and no lettering.",
+      "refusalReasons" : [
+        "invalidOutput:$.nodes[49].preset:unknownKind",
+        "invalidOutput:$.nodes[50].preset:unknownKind",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange"
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 45794,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "invalidOutput:$.nodes[35].preset:unknownKind"
+          ],
+          "valid" : false
+        },
+        {
+          "durationMs" : 30708,
+          "purpose" : "sceneRepair",
+          "refusalReasons" : [
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange"
+          ],
+          "valid" : false
+        },
+        {
+          "durationMs" : 38614,
+          "purpose" : "sceneRepair",
+          "refusalReasons" : [
+            "costOverBudget"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 3,
+      "durationsMs" : [
+        45794,
+        30708,
+        38614
+      ],
+      "firstTryValid" : false,
+      "index" : 3,
+      "prompt" : "Pixel-art scene: an underwater research station on the sea floor with rounded windows, kelp beds, bubbles, a tiny diver silhouette, and a manta ray passing overhead; cool blue-teal palette, lowres [135,240], bubbles as particles.",
+      "refusalReasons" : [
+        "invalidOutput:$.nodes[35].preset:unknownKind",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "costOverBudget"
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 57926,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "invalidOutput:$.nodes[0].preset:unknownKind"
+          ],
+          "valid" : false
+        },
+        {
+          "durationMs" : 28497,
+          "purpose" : "sceneRepair",
+          "refusalReasons" : [
+
+          ],
+          "valid" : true
+        },
+        {
+          "durationMs" : 29460,
+          "purpose" : "sceneRevise",
+          "refusalReasons" : [
+
+          ],
+          "valid" : true
+        }
+      ],
+      "callsUsed" : 3,
+      "durationsMs" : [
+        57926,
+        28497,
+        29460
+      ],
+      "firstTryValid" : false,
+      "index" : 4,
+      "prompt" : "Pixel-art scene: a greenhouse dome on the Moon with rows of tomato plants, a suited gardener, Earth hanging in a starry sky, and a rover parked outside; limited 12-colour palette, clear silhouettes, lowres [108,192].",
+      "refusalReasons" : [
+        "invalidOutput:$.nodes[0].preset:unknownKind"
+      ],
+      "withinCapValid" : true
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 48173,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "invalidOutput:$.nodes[18].preset:unknownKind"
+          ],
+          "valid" : false
+        },
+        {
+          "durationMs" : 23041,
+          "purpose" : "sceneRepair",
+          "refusalReasons" : [
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange"
+          ],
+          "valid" : false
+        },
+        {
+          "durationMs" : 49079,
+          "purpose" : "sceneRepair",
+          "refusalReasons" : [
+            "invalidOutput:$.nodes[18].preset:unknownKind"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 3,
+      "durationsMs" : [
+        48173,
+        23041,
+        49079
+      ],
+      "firstTryValid" : false,
+      "index" : 5,
+      "prompt" : "Pixel-art scene: a wooden cable car climbing a snowy mountain at sunset with pine trees, a distant lodge, and two tiny passengers in the window; warm orange against cold blue, parallax snow layers, falling-snow particles.",
+      "refusalReasons" : [
+        "invalidOutput:$.nodes[18].preset:unknownKind",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "invalidOutput:$.nodes[18].preset:unknownKind"
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 39729,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "invalidOutput:$.nodes[36].preset:unknownKind"
+          ],
+          "valid" : false
+        },
+        {
+          "durationMs" : 28001,
+          "purpose" : "sceneRepair",
+          "refusalReasons" : [
+
+          ],
+          "valid" : true
+        }
+      ],
+      "callsUsed" : 2,
+      "durationsMs" : [
+        39729,
+        28001
+      ],
+      "firstTryValid" : false,
+      "index" : 6,
+      "prompt" : "Pixel-art scene: ancient sandstone ruins in a desert oasis with broken columns, palm trees, a small paper-crane bird, and a traveler carrying a lantern; limited 16-colour palette, lowres [135,240], soft vignette.",
+      "refusalReasons" : [
+        "invalidOutput:$.nodes[36].preset:unknownKind"
+      ],
+      "withinCapValid" : true
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 50732,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "invalidOutput:$.nodes[0].preset:unknownKind"
+          ],
+          "valid" : false
+        },
+        {
+          "durationMs" : 22791,
+          "purpose" : "sceneRepair",
+          "refusalReasons" : [
+
+          ],
+          "valid" : true
+        }
+      ],
+      "callsUsed" : 2,
+      "durationsMs" : [
+        50732,
+        22791
+      ],
+      "firstTryValid" : false,
+      "index" : 7,
+      "prompt" : "Pixel-art scene: a quiet country train platform at night with a single lamp, a bench, a suitcase, and a steam locomotive approaching; strong light pools, 10-colour palette, scanlines, no lettering or worded signs.",
+      "refusalReasons" : [
+        "invalidOutput:$.nodes[0].preset:unknownKind"
+      ],
+      "withinCapValid" : true
+    },
+    {
+      "attempted" : false,
+      "attempts" : [
+
+      ],
+      "callsUsed" : 0,
+      "durationsMs" : [
+
+      ],
+      "firstTryValid" : false,
+      "index" : 8,
+      "prompt" : "Pixel-art scene: a cozy attic room with a round window showing stars, a sleeping orange cat, hanging plants, stacked books, and a small desk lamp; warm interior against cool night, lowres [108,192], 20-colour palette.",
+      "refusalReasons" : [
+
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : false,
+      "attempts" : [
+
+      ],
+      "callsUsed" : 0,
+      "durationsMs" : [
+
+      ],
+      "firstTryValid" : false,
+      "index" : 9,
+      "prompt" : "Pixel-art scene: a rooftop garden above a dense city of towers at golden hour, with raised vegetable beds, a watering can, laundry lines, and a child chasing a paper kite; layered skyline depth, lowres [135,240].",
+      "refusalReasons" : [
+
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : false,
+      "attempts" : [
+
+      ],
+      "callsUsed" : 0,
+      "durationsMs" : [
+
+      ],
+      "firstTryValid" : false,
+      "index" : 10,
+      "prompt" : "Pixel-art scene: a retro arcade corner with three generic upright cabinets, a token jar, a potted palm, and patterned carpet; no logos or recognizable game characters, neon glow, 16-colour palette, subtle scanlines.",
+      "refusalReasons" : [
+
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : false,
+      "attempts" : [
+
+      ],
+      "callsUsed" : 0,
+      "durationsMs" : [
+
+      ],
+      "firstTryValid" : false,
+      "index" : 11,
+      "prompt" : "Pixel-art scene: a small family farm at sunrise with a red barn, chickens, a tractor, rows of crops, and hills behind; crisp pixel shapes, lowres [108,192], warm palette, slight parallax on hills and clouds.",
+      "refusalReasons" : [
+
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : false,
+      "attempts" : [
+
+      ],
+      "callsUsed" : 0,
+      "durationsMs" : [
+
+      ],
+      "firstTryValid" : false,
+      "index" : 12,
+      "prompt" : "Pixel-art scene: a volcano island with an erupting crater, a tiny wooden boat with one sailor, flying ash particles, and palm silhouettes in the foreground; dramatic orange and deep purple palette, lowres [135,240].",
+      "refusalReasons" : [
+
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : false,
+      "attempts" : [
+
+      ],
+      "callsUsed" : 0,
+      "durationsMs" : [
+
+      ],
+      "firstTryValid" : false,
+      "index" : 13,
+      "prompt" : "Pixel-art scene: a tall fantasy library interior with curving shelves, floating books, a spiral ladder, and a single reader at a desk; layered depth, 16-colour palette, bloom on the reading lamp, lowres [108,192].",
+      "refusalReasons" : [
+
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : false,
+      "attempts" : [
+
+      ],
+      "callsUsed" : 0,
+      "durationsMs" : [
+
+      ],
+      "firstTryValid" : false,
+      "index" : 14,
+      "prompt" : "Pixel-art scene: a close-up chessboard at night with oversized pieces, a toppled king, a single candle, and a cat's eyes peeking from the dark; restrained monochrome palette plus candle gold, lowres [216,384].",
+      "refusalReasons" : [
+
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : false,
+      "attempts" : [
+
+      ],
+      "callsUsed" : 0,
+      "durationsMs" : [
+
+      ],
+      "firstTryValid" : false,
+      "index" : 15,
+      "prompt" : "Pixel-art scene: an original friendly cave creature made of rounded stones holding a glowing mushroom, with smaller mushroom caps and dripping stalactites around it; 12-colour palette, lowres [108,192], no existing characters.",
+      "refusalReasons" : [
+
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : false,
+      "attempts" : [
+
+      ],
+      "callsUsed" : 0,
+      "durationsMs" : [
+
+      ],
+      "firstTryValid" : false,
+      "index" : 16,
+      "prompt" : "Sparse edge brief: a single red paper lantern floating in an empty dark field at night with three tiny stars and a thin horizon line; use very few nodes, a 6-colour palette, lowres [54,96], and no text.",
+      "refusalReasons" : [
+
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : false,
+      "attempts" : [
+
+      ],
+      "callsUsed" : 0,
+      "durationsMs" : [
+
+      ],
+      "firstTryValid" : false,
+      "index" : 17,
+      "prompt" : "Dense edge brief: a busy harbour festival at dusk with 10 boats, 20 hanging lanterns, 30 birds, stacked crates, a small brass band on a dock, and reflections in the water; keep everything within a strict 16-colour palette and lowres [108,192].",
+      "refusalReasons" : [
+
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : false,
+      "attempts" : [
+
+      ],
+      "callsUsed" : 0,
+      "durationsMs" : [
+
+      ],
+      "firstTryValid" : false,
+      "index" : 18,
+      "prompt" : "Pixel-art retro game start screen for an original game about a moss knight: a 48x48 pixelGrid hero sprite, stone archway, three floating fireflies, and the fixed labels Start, Press Start, Level, and High Score arranged with clear contrast and 6% margins, with no other text.",
+      "refusalReasons" : [
+
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : false,
+      "attempts" : [
+
+      ],
+      "callsUsed" : 0,
+      "durationsMs" : [
+
+      ],
+      "firstTryValid" : false,
+      "index" : 19,
+      "prompt" : "Pixel-art scene: an isometric cutaway of a tiny workshop with a workbench, shelves of jars, a forge, a bellows, and a clockwork robot sweeping the floor; limited 20-colour palette, lowres [135,240], layered shadows.",
+      "refusalReasons" : [
+
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : false,
+      "attempts" : [
+
+      ],
+      "callsUsed" : 0,
+      "durationsMs" : [
+
+      ],
+      "firstTryValid" : false,
+      "index" : 20,
+      "prompt" : "Pixel-art scene: a winter night camp with a glowing tent, a campfire, two mugs, a snow-covered pine forest, and an aurora across the sky; 14-colour palette, parallax layers, gentle snow particles, lowres [108,192], no people or text.",
+      "refusalReasons" : [
+
+      ],
+      "withinCapValid" : false
+    }
+  ],
+  "promptSetDigest" : "e843a432b1140630b1cea5e2bc652d61d6421a741aa232f51b4eb218747db7f9",
+  "prompts" : 20,
+  "route" : "claude",
+  "style" : "pixel",
+  "totalCalls" : 19,
+  "withinCapValid" : 3
+}

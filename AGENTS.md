@@ -17,6 +17,22 @@ moment, so work must survive that: another agent must be able to continue from w
   - decisions made and open questions;
   - live provider calls used so far (count against the task's cap).
 
+## Find code with codebase-memory first
+
+The repo has a code graph (codebase-memory-mcp), which finds symbols, callers and call paths faster than grep and
+whole-file reads. Use it before grep or glob to locate code. Use grep only for string literals, config values, non-code
+files, or when the graph returns too little.
+
+- With the MCP tools (Claude, Codex, OpenCode), call `search_graph`, `trace_path` and `get_code_snippet`.
+- Without them (Pi, Freebuff, any shell), run the same tools through the CLI:
+  `codebase-memory-mcp cli search_graph --project <project> --query "scene preset enum"`,
+  `codebase-memory-mcp cli trace_path --help`, `codebase-memory-mcp cli get_code_snippet --help`.
+- `<project>` is the index of your own worktree. At the start of a task, index it once with
+  `codebase-memory-mcp cli index_repository --repo-path "$PWD" --mode fast`, which prints the project name. Re-index
+  after a rebase that pulls in many changes. The coordinator's checkout of `main` is indexed as
+  `Users-vinhvu-Workspace-CAM-cam-studio`.
+- The graph can lag behind your edits. Before you change a line, confirm it in the file itself.
+
 ## Taking over
 
 - If your worktree or branch has `HANDOFF.md`, WIP commits or uncommitted changes, you are continuing someone's task.
