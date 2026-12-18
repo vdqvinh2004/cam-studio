@@ -63,6 +63,65 @@ struct SceneExportLookAheadTests {
         withExtendedLifetime((first, occupied)) {}
     }
 
+    @Test("translucent still frames start from a defined black matte")
+    func translucentStillMatte() async throws {
+        let scene = SceneV1(style: .flat, background: .init(top: "#00000000", bottom: "#00000000"), nodes: [
+            .init(id: "white", kind: .rect, x: 0.4, y: 0.4, w: 0.2, h: 0.2, fill: "#FFFFFF"),
+        ])
+        let shot = Shot(id: UUID(), range: .init(start: 0, end: 2), visual: .init(
+            template: .scene, palette: .neutral, layers: [.scene(scene)], grade: .neutral))
+        let source = try PortraitMovie.FrameSource([shot], productName: "Test", assets: [], mode: .photoAndNative,
+                                                   in: FileManager.default.temporaryDirectory)
+        let pool = try Self.makePool()
+        func recycle(_ word: UInt32) throws {
+            var pixel = try pool.makeMutablePixelBuffer()
+            pixel.accessUnsafeMutableRawPlaneBytes { planes in
+                let bytes = planes[0].bytes
+                for offset in stride(from: 0, to: bytes.count, by: 4) {
+                    bytes.storeBytes(of: word, toByteOffset: offset, as: UInt32.self)
+                }
+            }
+            var buffer: CVReadOnlyPixelBuffer? = CVReadOnlyPixelBuffer(pixel)
+            buffer = nil
+        }
+        try recycle(0xFF00_00FF) // blue in BGRA
+        try recycle(0xFFFF_0000) // red in BGRA
+        let first = try await source.frame(in: pool)
+        let second = try await source.frame(in: pool)
+        func pixels(_ frame: CVReadOnlyPixelBuffer) -> [UInt8] {
+            frame.accessUnsafeRawPlaneBytes { planes in
+                let bytes = planes[0].bytes
+                let rowBytes = planes[0].properties.bytesPerRow
+                var rgb: [UInt8] = []
+                rgb.reserveCapacity(ShotRenderer.width * ShotRenderer.height * 3)
+                for y in 0..<ShotRenderer.height {
+                    let row = y * rowBytes
+                    for x in 0..<ShotRenderer.width {
+                        let offset = row + x * 4
+                        rgb.append(bytes[offset])
+                        rgb.append(bytes[offset + 1])
+                        rgb.append(bytes[offset + 2])
+                    }
+                }
+                return rgb
+            }
+        }
+        #expect(pixels(first) == pixels(second))
+        #expect(first.accessUnsafeRawPlaneBytes { planes in
+            let bytes = planes[0].bytes
+            let stride = planes[0].properties.bytesPerRow
+            let corner = stride * (ShotRenderer.height - 1) + (ShotRenderer.width - 1) * 4
+            return Array(bytes[corner..<(corner + 3)]) as [UInt8]
+        } == [UInt8](arrayLiteral: 0, 0, 0))
+        #expect(first.accessUnsafeRawPlaneBytes { planes in
+            let bytes = planes[0].bytes
+            let stride = planes[0].properties.bytesPerRow
+            let center = stride * (ShotRenderer.height / 2) + (ShotRenderer.width / 2) * 4
+            return Array(bytes[center..<(center + 3)]) as [UInt8]
+        } == [UInt8](arrayLiteral: 255, 255, 255))
+        withExtendedLifetime((first, second)) {}
+    }
+
     private static func makePool() throws -> CVMutablePixelBuffer.Pool {
         let attributes = CVPixelBufferCreationAttributes(pixelFormatType: .init(rawValue: kCVPixelFormatType_32BGRA),
              size: .init(width: ShotRenderer.width, height: ShotRenderer.height), compatibility: [.cgBitmapContext])

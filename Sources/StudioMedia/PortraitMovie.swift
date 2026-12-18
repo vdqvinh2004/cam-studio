@@ -241,6 +241,9 @@ enum PortraitMovie {
                         bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue) else {
                         throw Issue.encodeFailed
                     }
+                    // Transparent scene pixels must composite over a defined matte, not recycled bytes.
+                    context.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+                    context.fill(ShotRenderer.canvas)
                     renderer.drawSceneImage(image, in: context)
                 }
             }
