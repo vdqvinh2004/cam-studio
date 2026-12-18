@@ -97,8 +97,12 @@ extension StyleRelease {
         return decode(data)
     }
 
+    static func bundledURL(in bundle: Bundle = .module) -> URL? {
+        bundle.url(forResource: resourceName, withExtension: "json")
+    }
+
     static func load(from bundle: Bundle = .module) -> [StyleRelease] {
-        guard let url = bundle.url(forResource: resourceName, withExtension: "json") else { return [] }
+        guard let url = bundledURL(in: bundle) else { return [] }
         return load(from: url)
     }
 
