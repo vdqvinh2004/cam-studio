@@ -31,6 +31,11 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
+# Scene release policy (T085) runs before staging any archive. RELEASE_POLICY_ROOT is a test seam.
+policy_root=${RELEASE_POLICY_ROOT:-$root}
+case "$policy_root" in /*) ;; *) policy_root=$root/$policy_root ;; esac
+if ! python3 "$root/scripts/check-release-scene.py" "$policy_root"; then exit 1; fi
+
 kit="$root/.build/checkouts/cam-kit"
 out="$root/build/release"
 voice_out=${VOICE_RUNTIME_OUT:-$root/build/voice-runtime}
