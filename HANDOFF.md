@@ -1,6 +1,6 @@
 # T084 D1 handoff
 
 - Task `task_0ff4d0659f5d`; `specs/002-scene-dsl/tasks.md` T084, `evidence/ui-qa.md` D1 (native AX query after Add Scene Shot / Approve).
-- Base `c23aa50`. Inherited uncommitted bisection in `SceneShotView.swift`, temporary DEBUG QA host and prototype regression test. The recorded crash and local diagnostics agree on recursive SwiftUI/AppKit AX label resolution. No fix claimed yet.
-- Next: isolate the earliest offending node with the native Cua fixture; verify a minimal fix red/green, host the candidate in an `NSHostingView` regression, and save one native screenshot. Strip fixture injection before merging, run foreground `swift build` and full `swift test`, rebase and push.
-- Decisions: no changes to provider Settings; preserve source labels and working scene interactions. No live provider calls (0/0). No commands running.
+- Base `c23aa50`; `ce08704` preserves inherited in-progress bisection and QA host. Native Cua reproduction before fix: the app crashed after Approve. A per-attribute diagnostic stopped at `camstudio.sceneShot.description`. Removing only its custom label lets native selectable text expose the full description; both draft and refused fixture AX trees now return and exact QA windows quit. Native PNG captured under T084.
+- The hosting-view regression uses actual offline batch completion and reads the AX client tree. With the old modifier, the regression detected the missing full description; both post-Approve outcomes pass after the fix. The built QA host at `/tmp/cs-d1-qualification/CamStudio.app` used an in-memory fake; `/tmp/cs-d1-qualify.sh` stages and drives it. No commands running.
+- Next: remove temporary fixture source from the final changes; document the focused D1 retest; squash WIP, fetch and rebase on main, run foreground build and full test, push and report. T084 matrix/VoiceOver remain open. No provider Settings changes and no live provider calls (0/0).

@@ -44,10 +44,10 @@ struct CamStudioApp: App {
     lazy var updates = StudioUpdates.forRunningApp()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        if QAFakeHost.isActive { return }
+        #endif
         _ = updates
         settings.showTermsNoticeIfNeeded()
-        #if DEBUG
-        QAFakeHost.openFixtureDocument()
-        #endif
     }
 }

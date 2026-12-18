@@ -1,64 +1,107 @@
 import AppKit
 import ApplicationServices
-import Foundation
+import CamKit
 import StudioCore
 import SwiftUI
 import Testing
 @testable import CamStudio
+@testable import StudioProviders
 
-/// D1 regression: an AX label cycle in the scene pane crashed CamStudio (stack overflow) on any AX query.
-@Suite @MainActor struct SceneShotAccessibilityTreeTests {
-    private static let reference = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent()
-        .appending(path: "StudioCoreTests/Fixtures/Scenes/reference/review.json")
+@MainActor struct SceneShotAccessibilityTreeTests {
+    @Test(.serialized, arguments: [true, false])
+    func postApprovePaneExposesNativeAccessibilityTree(validReply: Bool) async throws {
+        let scene = SceneV1(style: .review, palette: ["#101010", "#F0F0F0"],
+                            background: .init(top: "p0", bottom: "p0"), nodes: [
+            .init(id: "bg", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "p0"),
+            .init(id: "title", kind: .text, x: 0.5, y: 0.2, slot: .productName,
+                  size: 0.08, color: "p1", align: .center, weight: .bold),
+        ])
+        let route = try #require(ProviderRoute(provider: .claude, capability: .scene))
+        let executable = try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh")))
+        let identity = ProviderCLIIdentity(executable: executable, version: "1.2.3")
+        let request = SceneApprovalRequest(route: route, identity: identity, shotID: UUID(), baseRevisionID: UUID(),
+                                           style: .review, inputs: .init(shotBrief: "Review the fixture."), context: .init())
+        let authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
+                                                  paidFallbackDisabled: true, cliIdentity: identity)
+        let model = SceneShotModel(approval: SceneApprovalBatch(approving: request))
+        let call = try #require(model.runCall(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
+            try #require(claim.consent.consume(for: claim.operation, executable: executable))
+            claim.consent.reportSpawned()
+            let payload = validReply ? scene.canonicalBytes : Data(#"{"version":2}"#.utf8)
+            return (.init(scene: scene, findings: [], validation: .init()),
+                    ProviderSceneReply(operationID: claim.operation.id, payload: payload))
+        })
+        await call.value
+        try #require((model.candidate != nil) == validReply)
+        #expect(model.actualCallCount == 1)
 
-    /// Walks the live tree through the AX client API (as VoiceOver and cua-driver do), reading label and value.
-    nonisolated private func walk(_ element: AXUIElement, depth: Int, into labels: inout [String]) {
-        #expect(depth < 40, "accessibility tree too deep")
-        guard depth < 40 else { return }
-        func string(_ attribute: String) -> String? {
-            var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
-            return value as? String
+        try await CamLanguage.$override.withValue(false) {
+            let app = NSApplication.shared
+            app.finishLaunching()
+            let wasEnabled = app.isAccessibilityEnabled()
+            app.setAccessibilityEnabled(true)
+            defer { app.setAccessibilityEnabled(wasEnabled) }
+            let host = NSHostingView(rootView: Form { SceneShotView(model: model) }.formStyle(.grouped))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 780),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            let title = "T084 D1 AX \(UUID())"
+            window.title = title
+            defer { window.close() }
+            window.orderBack(nil)
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+
+            // Use the client API off-main so AppKit can serve each label and value on the main thread.
+            let spoken = try await Task.detached { try Self.spokenTree(windowTitle: title) }.value
+            if validReply {
+                let description = SceneDescription.describe(scene)[.en]
+                #expect(spoken["camstudio.sceneShot.preview"]?.contains(description) == true)
+                #expect(spoken["camstudio.sceneShot.description"]?.contains(description) == true)
+                #expect(spoken[SceneShotView.findingsEmptyIdentifier]?.contains("No scene findings") == true)
+                #expect(spoken[SceneShotView.acceptIdentifier]?.contains("Accept scene candidate") == true)
+                #expect(spoken[SceneShotView.discardIdentifier]?.contains("Discard scene candidate") == true)
+            } else {
+                let issue = try #require(spoken["camstudio.sceneShot.failure.issue.0"])
+                #expect(issue.contains(SceneRefusalReason.unsupportedVersion.reasonText.en))
+                #expect(issue.contains("At version"))
+                #expect(spoken[SceneShotView.followUpIdentifier]?.contains("Repair scene") == true)
+            }
         }
-        for attribute in [kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute] {
-            if let text = string(attribute) { labels.append(text) }
-        }
-        var children: CFTypeRef?
-        AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children)
-        for child in children as? [AXUIElement] ?? [] { walk(child, depth: depth + 1, into: &labels) }
     }
 
-    @Test func postApprovePaneAccessibilityTreeResolvesWithoutRecursion() throws {
-        for name in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
-            NSApplication.shared.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: name))
+    private nonisolated static func spokenTree(windowTitle: String) throws -> [String: String] {
+        func attribute(_ element: AXUIElement, _ key: String) throws -> CFTypeRef? {
+            var value: CFTypeRef?
+            switch AXUIElementCopyAttributeValue(element, key as CFString, &value) {
+            case .success: return value
+            case .noValue, .attributeUnsupported: return nil
+            case let error: throw AXReadError(attribute: key, code: error.rawValue)
+            }
         }
-        let scene = try SceneV1.decode(Data(contentsOf: Self.reference))
-        let model = SceneShotModel(shotID: UUID(), baseRevisionID: UUID(), style: .review, acceptedScene: scene)
-        let host = NSHostingView(rootView: SceneShotView(model: model).frame(width: 420, height: 700))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 700),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.orderFrontRegardless()
-        defer { window.close() }
-        host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        // AX requests to our own process are served by the main thread, so walk from a background queue.
-        final class Box: @unchecked Sendable { var labels: [String] = []; var done = false }
-        let box = Box()
-        let pid = getpid()
-        DispatchQueue.global().async {
-            var found: [String] = []
-            self.walk(AXUIElementCreateApplication(pid), depth: 0, into: &found)
-            DispatchQueue.main.async { box.labels = found; box.done = true }
+
+        let application = AXUIElementCreateApplication(getpid())
+        AXUIElementSetMessagingTimeout(application, 2)
+        let windows = try #require(try attribute(application, kAXWindowsAttribute) as? [AXUIElement])
+        let window = try #require(windows.first { try attribute($0, kAXTitleAttribute) as? String == windowTitle })
+        var pending = [window]
+        var visited = Set<AXUIElement>()
+        var spoken: [String: String] = [:]
+        while let element = pending.popLast() {
+            try #require(visited.insert(element).inserted, "Repeated element in the AX children tree")
+            try #require(visited.count < 200, "AX tree walk did not terminate")
+            let text = try [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap {
+                try attribute(element, $0) as? String
+            }
+            if let id = try attribute(element, kAXIdentifierAttribute) as? String { spoken[id] = text.joined(separator: " ") }
+            pending.append(contentsOf: try attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
         }
-        let deadline = Date().addingTimeInterval(45)
-        while !box.done, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-        #expect(box.done, "accessibility walk did not finish")
-        let labels = box.labels
-        print("AXLABELS", labels)
-        #expect(labels.contains("Scene shot pane"))
-        #expect(labels.contains(SceneDescription.describe(scene)[.en]))
+        return spoken
+    }
+
+    private struct AXReadError: Error {
+        let attribute: String
+        let code: Int32
     }
 }
