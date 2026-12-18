@@ -177,11 +177,11 @@ public struct TextPlanning: Sendable {
         let line: ProviderShape = .object(["id": .string, "text": .string, "factID": .anyOf([.string, .null])])
         let script: ProviderShape = .described(
             "Exactly \(lines) lines: the exact product name, then each reviewed fact once, verbatim in this edition's language with its fact ID.",
-            .sized(.array(line), min: lines, max: lines))
+            .array(line)) // shortcut: no minItems/maxItems until a live Claude call proves the CLI accepts them; local validation is exact.
         let edition: ProviderShape = .object(["language": language, "script": script, "captions": .array(.null)])
         return .object(["version": .integer, "baseRevisionID": .string, "id": .string, "canonRevisionID": .string,
                         "shots": .described("3 to 5 shots covering frames 0 to \(Episode.frameCount) with no gaps.",
-                                            .sized(.array(shot), min: 3, max: 5)),
+                                            .array(shot)),
                         "editions": .array(edition)])
     }
 
