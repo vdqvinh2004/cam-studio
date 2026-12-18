@@ -1,17 +1,22 @@
 # T021 final reference frames — pending owner review
 
-Rendered through the real scene path (`ShotRenderer.prepare` / `frame` → `SceneRenderer`) at main commit `14efabd`, 1080 × 1920 sRGB export resolution.
+Rendered through the real scene path (`ShotRenderer.prepare` / `frame` → `SceneRenderer`) at main commit `9832010`, 1080 × 1920 sRGB export resolution. SceneLint reports zero findings for every reference scene in both EN and VI.
 
-Each picture is its Core reference scene plus the approved `host-v1` character placement from `Tests/StudioMediaTests/Fixtures/Scenes/character-styles.json`. Review text uses the EN and VI editions from `slot-text.json`. `motion.png` is at t = 0.5; `motion-strip.png` is the four-frame strip at t = 0, 0.33, 0.66, 1 (frames 0, 33, 66, 100 of a 101-frame shot). Golden hashes are not pinned in tests yet.
+- `pixel.png`: Core pixel reference with its native pixel knight; the host is removed from this frame.
+- `flat.png`: Core flat reference plus the approved `host-v1` placement.
+- `motion.png`: t = 0.5; `motion-strip.png` is the four-frame strip at t = 0, 0.33, 0.66, 1 (frames 0, 33, 66, 100 of a 101-frame shot). The host walks on the floor from left to right, clear of the chef.
+- `review-en.png` / `review-vi.png`: brass coffee-filter art matches the product name; the host is smaller beside the product; pros/cons lines fit inside the card; the price tag has its own row with readable `$39` / `990.000 ₫`.
+
+Golden hashes are not pinned in tests yet.
 
 | File | SHA-256 |
 |---|---|
-| `flat.png` | `0c90c3d52f1c2644742a1d38b9d76e0070b72a154c2a0c00561a0a53e8a4d526` |
-| `motion-strip.png` | `4dae59065a6f17cc06c7410977175a423237c8e03faff15754386d2193231113` |
-| `motion.png` | `afa8475d76ba2abbdc01c56a8c73fe7c20a35cdac22aa37bc12455215032db67` |
-| `pixel.png` | `c0051a80c0c84e4d1253e2fc8bf12d821cfc0d9a65759a187dd4359ab589b5ab` |
-| `review-en.png` | `25ac86442de3270ffc8f8043db1b2a559dfd6149696c929a0d2651e081b94f2b` |
-| `review-vi.png` | `d3b76fe6236c3ed433be0227c031fbc30660d3c9af22788838a54b779d5db2b3` |
+| `flat.png` | `cb46bb2efe055332e03ddf0593e37e7262a2a15e5733055c9203fe94f0fd6618` |
+| `motion-strip.png` | `c736cfc310b1ecae05e4f5196ddeab3736fe3016ae88c567db92f653de0b2d94` |
+| `motion.png` | `6c42daa1f8304f5f0ec23d872a678dc055312d9b38f99125628da6daec504f32` |
+| `pixel.png` | `ef663323bb855539c36247cda1629b8cfffe61eb8df9b7bea300d5819d3743af` |
+| `review-en.png` | `e5191290e61db5b737997bc3c6c2320856270a127251eb43a767a9269a90ab6f` |
+| `review-vi.png` | `38417f9bb611b5c20064a074dec125cdc0c381205c0dc82e304c7398ff128b19` |
 
 Regenerate from the repository root:
 
