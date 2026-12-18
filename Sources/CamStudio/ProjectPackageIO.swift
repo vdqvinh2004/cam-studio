@@ -285,6 +285,11 @@ enum ProjectPackageIO {
         let next = try package.selecting(head: package.graph.project.headRevisionID, token: publicationToken)
         // A killed writer can leave this private sibling. Only a live writer's rename publishes it.
         let parent = target.deletingLastPathComponent().resolvingSymlinksInPath()
+        // Probe the destination volume before staging so a filesystem without F_FULLFSYNC fails
+        // with the unsupported-volume error before any staged or published bytes are written.
+        try withDirectory(path: parent.path) { fd in
+            try performSync(fd, F_FULLFSYNC, sync)
+        }
         try Task.checkCancellation()
         let staging = parent.appending(path: ".camstudio-\(UUID().uuidString).tmp")
         try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -567,7 +572,14 @@ enum ProjectPackageIO {
     private static func isUnsupportedFullSync(_ error: any Error) -> Bool {
         let error = error as NSError
         guard error.domain == NSPOSIXErrorDomain else { return false }
+        // XNU treats ENOTTY, ENOTSUP and EINVAL from a filesystem's VNOP_IOCTL as an unimplemented
+        // sync when promoting F_BARRIERFSYNC to F_FULLFSYNC:
+        // https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_descrip.c
+        // Apple's WebDAV VNOP_IOCTL returns ENOTTY for ioctl commands it does not implement:
+        // https://github.com/apple-oss-distributions/webdavfs/blob/a239d37d7407700119e9c92f66f38ab0a296cb0f/webdav_fs.kextproj/webdav_fs.kmodproj/webdav_vnops.c
+        // EOPNOTSUPP aliases ENOTSUP on Darwin; generic I/O errors such as EIO stay distinct.
         return error.code == Int(ENOTSUP) || error.code == Int(EOPNOTSUPP)
+            || error.code == Int(ENOTTY) || error.code == Int(EINVAL)
     }
 
     private static func syncDescriptor(_ fd: Int32, _ command: Int32) throws {
