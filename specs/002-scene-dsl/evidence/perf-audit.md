@@ -264,3 +264,35 @@ use the save reuse path; its difference is host noise.
 Save now reads only the old package metadata (no asset bytes or `MediaAdmission.admit`), reuses unchanged
 assets by `clonefile` into the staging directory, admits and writes only new or changed asset records,
 checks the disk `manifest.json` token, and still requires the whole staging tree before the atomic rename.
+
+## Item 9 follow-up: full-sync package publication
+
+`ProjectPackageIO` keeps `NSFileCoordinator` for mutual exclusion with coordinated writers and uses
+`renameatx_np` for atomic creation or swap. Apple's [`NSFileCoordinator`][coordinate-write] and
+[`replaceItemAt`][replace-item] docs do not promise device cache flushes or their ordering. The writer
+therefore calls `fcntl(F_FULLFSYNC)` on every staged file (including verified clones) and each staged
+directory after its children, then on the destination parent after rename. There is no `fsync`-only
+fallback. A failure before rename leaves the original at its existing path; a parent flush failure
+reports unconfirmed durability and preserves the swapped-out sibling, if any. SwiftUI may supply a
+replacement destination; these calls cover the writer's rename to that destination, not any later
+replacement that SwiftUI performs itself. No hardware power-cut test was performed.
+
+**Release timing:** Same 50-asset/two-episode fixture shape as above (4 narration/mix WAVs and 46 unique
+cleared WAVs, 4,802,200 media bytes). Baseline is `9075a04` plus the benchmark test only; candidate uses
+the full-sync writer. One untimed resave then ten timed resaves per block; all media unchanged, every
+save reopened outside the timed interval. Four interleaved warm-build blocks per binary. Apple M5,
+macOS 27.0.1, SDK 27.2, internal APFS; heavily shared host (one-minute load ~49–67 during timing).
+
+| 40 resaves per build | Median | Range | Block medians (ms) |
+|---|---:|---:|---|
+| No full sync | 275.04 ms | 155.90–1,722.60 ms | 186.64, 292.38, 381.42, 269.14 |
+| Full sync | 364.91 ms | 188.71–937.65 ms | 412.33, 217.61, 437.28, 346.24 |
+
+Median cost: **+89.87 ms (1.33×)**, below the ~2× target in aggregate. The first adjacent pair was
+2.21×; this loaded-host run is not a latency bound. Per-file device barriers favor durability over
+save speed. Compare these two builds, not the historical item 9 medians from a different workload/run.
+Reproduce on each revision (copy the benchmark test to the baseline) with
+`CAMSTUDIO_MEASURE_PACKAGE_SAVE=1 swift test -c release -Xswiftc -enable-testing --filter measurePackageResave`.
+
+[coordinate-write]: https://developer.apple.com/documentation/foundation/nsfilecoordinator/coordinate(writingitemat:options:error:byaccessor:)
+[replace-item]: https://developer.apple.com/documentation/foundation/filemanager/replaceitemat(_:withitemat:backupitemname:options:)
