@@ -3,6 +3,11 @@ import StudioCore
 import StudioProviders
 import UniformTypeIdentifiers
 
+enum BriefAccessibility {
+    static var productNameLabel: String { studioText("Product name") }
+    static var promptLabel: String { studioText("What should the review cover?") }
+}
+
 struct ReviewView: View {
     let document: StudioDocument
     let settings: StudioSettings
@@ -31,7 +36,6 @@ struct ReviewView: View {
         }
         .formStyle(.grouped)
         .frame(minWidth: 500, minHeight: 480)
-        .background(WindowAccessibilityBridge())
         .onChange(of: document.head?.id, initial: true) { workspace.loadBrief(from: document) }
         .onChange(of: cut?.id) {
             session.cancel()

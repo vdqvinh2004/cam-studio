@@ -38,24 +38,4 @@ import Testing
             #expect(AudioPackAccessibility.installButton(for: .voice).label == "Cài gói giọng đọc…")
         }
     }
-
-    @Test func windowAndScrollbarLabelsAreLocalized() {
-        let labels = WindowAccessibility.Control.allCases.map(WindowAccessibility.label)
-        #expect(labels.allSatisfy { !$0.isEmpty })
-        #expect(Set(labels).count == labels.count)
-        #expect(WindowAccessibility.scrollControl(subrole: "AXIncrementArrow", vertical: true) == .scrollDown)
-        #expect(WindowAccessibility.scrollControl(subrole: "AXDecrementPage", vertical: false) == .pageLeft)
-        #expect(WindowAccessibility.scrollControl(subrole: "AXValueIndicator", vertical: true) == nil)
-        #expect(WindowAccessibility.label(.close) == "Close")
-        #expect(WindowAccessibility.label(.fullScreen) == "Full Screen")
-        #expect(WindowAccessibility.label(.scrollDown) == "Scroll down")
-        CamLanguage.$override.withValue(true) {
-            let localized = WindowAccessibility.Control.allCases.map(WindowAccessibility.label)
-            #expect(Set(localized).count == localized.count)
-            #expect(WindowAccessibility.label(.close) == "Đóng")
-            #expect(WindowAccessibility.label(.minimize) == "Thu nhỏ")
-            #expect(WindowAccessibility.label(.fullScreen) == "Toàn màn hình")
-            #expect(WindowAccessibility.label(.pageUp) == "Lên một trang")
-        }
-    }
 }

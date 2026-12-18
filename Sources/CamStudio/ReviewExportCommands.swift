@@ -853,6 +853,23 @@ struct ReviewExportSection: View {
     }
 }
 
+enum AudioPackAccessibility {
+    struct Control: Equatable {
+        let identifier: String
+        let label: String
+    }
+
+    static func termsLink(for pack: AudioPackConsent.Pack, index: Int) -> Control {
+        Control(identifier: "camstudio.packs.\(pack.rawValue).terms.\(index)",
+                label: studioText("Pack terms and license"))
+    }
+
+    static func installButton(for pack: AudioPackConsent.Pack) -> Control {
+        Control(identifier: "camstudio.packs.\(pack.rawValue).install",
+                label: pack == .music ? studioText("Install Music Pack…") : studioText("Install Voice Pack…"))
+    }
+}
+
 struct AudioPackConsentSection: View {
     @Bindable var packs: AudioPackConsent
 
