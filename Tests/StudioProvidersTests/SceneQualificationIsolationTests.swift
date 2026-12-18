@@ -218,9 +218,9 @@ struct SceneQualificationIsolationTests {
         #expect(log.has("spawned-a") && !log.has("released-a"))
     }
 
-    /// Review-3 finding 8: old records with the schema+probe-only digest must not qualify after binding
-    /// the model-facing spec text and parser/command revision.
-    @Test("scene qualification digest binds spec text and parser revision and refuses legacy records")
+    /// Review-3 finding 8 and review-4 finding 14: the digest derives from the real argv builders and
+    /// parser outputs on a fixed corpus, and old revision-string records no longer qualify.
+    @Test("scene qualification digest binds real argv and parser corpus and refuses legacy records")
     func sceneQualificationDigestBindsSpecAndParser() async throws {
         let files = try FakeProcessDirectory(); defer { files.clean() }
         let exe = try Iso.cli(files)
@@ -228,24 +228,57 @@ struct SceneQualificationIsolationTests {
         _ = try result.get()
         let schema = try JSONSerialization.data(withJSONObject: SceneSchema.jsonSchema, options: [.sortedKeys])
         let prompt = try #require(ProviderQualificationService.prompt(for: .sceneQualification))
-        let legacy = SHA256.hash(data: schema + Data(prompt.utf8))
-            .map { String(format: "%02x", $0) }.joined()
+        let hash = { (data: Data) in SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+        let legacy = hash(schema + Data(prompt.utf8))
+        let previous = hash(schema + Data(SceneSchema.specText.utf8) + Data(prompt.utf8) + Data("scene-parser-v1".utf8))
         let current = ProviderQualificationService.sceneDigest
         #expect(legacy != current)
+        #expect(previous != current)
+
+        let vectors = ProviderQualificationService.sceneArgumentVectors
+        #expect(vectors.map { $0.provider } == [.claude, .codex])
+        #expect(vectors.allSatisfy { $0.arguments == TextCLICommand.arguments(for: $0.provider, schema: schema) })
         #expect(ProviderQualificationService.sceneDigest(
             schema: schema, specText: SceneSchema.specText, scenePrompt: prompt,
-            parserRevision: ProviderQualificationService.sceneParserRevision) == current)
+            argumentVectors: vectors,
+            parserFingerprint: ProviderQualificationService.sceneParserFingerprint) == current)
         #expect(ProviderQualificationService.sceneDigest(
             schema: schema, specText: SceneSchema.specText + " changed", scenePrompt: prompt,
-            parserRevision: ProviderQualificationService.sceneParserRevision) != current)
+            argumentVectors: vectors,
+            parserFingerprint: ProviderQualificationService.sceneParserFingerprint) != current)
+
+        // Finding 14 failing input: drop a fixed Claude option without changing any revision string.
+        let mutated = vectors.map { vector -> (provider: ProviderVendor, arguments: [String]) in
+            guard vector.provider == .claude else { return vector }
+            #expect(vector.arguments.contains("--disable-slash-commands"))
+            return (vector.provider, vector.arguments.filter { $0 != "--disable-slash-commands" })
+        }
+        #expect(mutated.map { $0.arguments } != vectors.map { $0.arguments })
         #expect(ProviderQualificationService.sceneDigest(
             schema: schema, specText: SceneSchema.specText, scenePrompt: prompt,
-            parserRevision: ProviderQualificationService.sceneParserRevision + "-next") != current)
+            argumentVectors: mutated,
+            parserFingerprint: ProviderQualificationService.sceneParserFingerprint) != current)
+
+        #expect(ProviderQualificationService.parserFingerprint(using: SceneAuthoring.parseScene)
+                == ProviderQualificationService.sceneParserFingerprint)
+        let alteredParser: (ProviderTranscript, ProviderVendor) -> Result<SceneV1, ProviderFailure> = { transcript, provider in
+            let parsed = SceneAuthoring.parseScene(transcript, provider: provider)
+            if case .failure = parsed, let scene = ProviderQualificationService.probeScene {
+                return .success(scene)
+            }
+            return parsed
+        }
+        #expect(ProviderQualificationService.parserFingerprint(using: alteredParser)
+                != ProviderQualificationService.sceneParserFingerprint)
+        #expect(ProviderQualificationService.sceneDigest(
+            schema: schema, specText: SceneSchema.specText, scenePrompt: prompt,
+            argumentVectors: vectors,
+            parserFingerprint: ProviderQualificationService.parserFingerprint(using: alteredParser)) != current)
 
         let file = files.root.appending(path: "ProviderQualification/codex-scene-\(Iso.version).json")
         let record = try String(contentsOf: file, encoding: .utf8)
         #expect(record.contains(current))
-        try Data(record.replacingOccurrences(of: current, with: legacy).utf8).write(to: file)
+        try Data(record.replacingOccurrences(of: current, with: previous).utf8).write(to: file)
         #expect(await Iso.service(files, exe).hasEvidence(for: Iso.sceneRoute,
                                                          authorization: Iso.auth(Iso.sceneRoute, request?.identity)) == false)
     }

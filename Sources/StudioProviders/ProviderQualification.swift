@@ -174,23 +174,53 @@ public struct ProviderQualificationService: Sendable {
     private static let scenePrompt = "Return exactly this JSON object and nothing else: \(probeSceneJSON) Do not use tools, shell, web, or attachments."
     static let probeScene: SceneV1? = try? SceneV1.decode(Data(probeSceneJSON.utf8))
 
-    /// Bump when the scene reply parser or the fixed scene CLI arguments change.
-    static let sceneParserRevision = "scene-parser-v1"
+    /// Actual argv builder outputs for both scene vendors on the fixed qualification schema.
+    static let sceneArgumentVectors: [(provider: ProviderVendor, arguments: [String])] = {
+        let schema = (try? JSONSerialization.data(withJSONObject: SceneSchema.jsonSchema, options: [.sortedKeys])) ?? Data()
+        return [.claude, .codex].map { ($0, TextCLICommand.arguments(for: $0, schema: schema)) }
+    }()
 
-    /// Binds a scene record to the schema, model-facing spec, fixed probe and parser/command revision it passed.
-    static func sceneDigest(schema: Data, specText: String, scenePrompt: String, parserRevision: String) -> String {
+    /// Hashes the parser's canonical outputs on a fixed corpus, so behavior changes force requalification.
+    static func parserFingerprint(using parse: (ProviderTranscript, ProviderVendor) -> Result<SceneV1, ProviderFailure>) -> String {
+        var hash = SHA256()
+        for entry in SceneParserCorpus.entries {
+            hash.update(data: Data("\(entry.name)\0\(entry.provider.rawValue)\0".utf8))
+            switch parse(entry.transcript, entry.provider) {
+            case .success(let scene):
+                hash.update(data: Data("success\0".utf8))
+                hash.update(data: scene.canonicalBytes)
+            case .failure(let failure):
+                hash.update(data: Data("failure\0\(failure)\0".utf8))
+            }
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    static let sceneParserFingerprint: String = parserFingerprint(using: SceneAuthoring.parseScene)
+
+    /// Binds a scene record to the schema, model-facing spec, fixed probe, real argv vectors and parser outputs.
+    static func sceneDigest(schema: Data, specText: String, scenePrompt: String,
+                            argumentVectors: [(provider: ProviderVendor, arguments: [String])],
+                            parserFingerprint: String) -> String {
         var hash = SHA256()
         hash.update(data: schema)
         hash.update(data: Data(specText.utf8))
         hash.update(data: Data(scenePrompt.utf8))
-        hash.update(data: Data(parserRevision.utf8))
+        for vector in argumentVectors {
+            hash.update(data: Data("argv\0\(vector.provider.rawValue)\0".utf8))
+            for argument in vector.arguments {
+                hash.update(data: Data("\(argument.utf8.count):".utf8))
+                hash.update(data: Data(argument.utf8))
+            }
+        }
+        hash.update(data: Data(parserFingerprint.utf8))
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     static let sceneDigest: String = {
         let schema = (try? JSONSerialization.data(withJSONObject: SceneSchema.jsonSchema, options: [.sortedKeys])) ?? Data()
         return sceneDigest(schema: schema, specText: SceneSchema.specText, scenePrompt: scenePrompt,
-                           parserRevision: sceneParserRevision)
+                           argumentVectors: sceneArgumentVectors, parserFingerprint: sceneParserFingerprint)
     }()
     private static let schema: ProviderShape = .object(["ok": .boolean])
 }
@@ -367,5 +397,66 @@ struct RuntimeQualificationStore: Sendable {
         defer { close(fd); _ = unlinkat(dir, temporary, 0) }
         return data.withUnsafeBytes { write(fd, $0.baseAddress!, $0.count) == $0.count }
             && fsync(fd) == 0 && renameat(dir, temporary, dir, filename(exact)) == 0 && fsync(dir) == 0
+    }
+}
+
+/// Fixed transcripts covering the scene parser's acceptance and refusal paths.
+private enum SceneParserCorpus {
+    typealias Entry = (name: String, provider: ProviderVendor, transcript: ProviderTranscript)
+
+    static let entries: [Entry] = {
+        let valid = ProviderQualificationService.probeSceneJSON
+        let number = valid.replacingOccurrences(of: "\"version\":1", with: "\"version\":1.0000000000000001")
+        let version = valid.replacingOccurrences(of: "\"version\":1", with: "\"version\":2")
+        let duplicate = valid.replacingOccurrences(of: "\"version\":1", with: "\"version\":1,\"version\":1")
+        return [
+            ("codex-valid", .codex, codexTranscript(valid)),
+            ("codex-code-fence", .codex, codexTranscript("```json\n\(valid)\n```")),
+            ("codex-prose", .codex, codexTranscript("Here is the scene:\n\(valid)\nDone.")),
+            ("codex-truncated", .codex, codexTranscript(String(valid.dropLast()))),
+            ("codex-multiple", .codex, codexTranscript(valid + "\n" + valid)),
+            ("codex-array", .codex, codexTranscript("[\(valid)]")),
+            ("codex-empty", .codex, codexTranscript("")),
+            ("codex-version", .codex, codexTranscript(version)),
+            ("codex-invalid-json", .codex, codexTranscript("{not json")),
+            ("codex-unknown-completion", .codex, transcript("")),
+            ("claude-valid", .claude, claudeTranscript(valid)),
+            ("claude-original-number", .claude, claudeTranscript(number)),
+            ("claude-missing-structured", .claude, claudeTranscript(nil)),
+            ("claude-invalid-json", .claude, claudeTranscript("{not json")),
+            ("claude-unknown-completion", .claude, transcript("")),
+            ("claude-prose", .claude, claudeTranscript(valid + " trailing")),
+            ("claude-duplicate-property", .claude, claudeTranscript(duplicate)),
+        ]
+    }()
+
+    private static func transcript(_ stdout: String) -> ProviderTranscript {
+        ProviderTranscript(exitStatus: 0, stdout: Data(stdout.utf8), stderrSummary: nil)
+    }
+
+    private static func record(_ fields: [String: Any]) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
+        return String(decoding: data, as: UTF8.self) + "\n"
+    }
+
+    private static func codexTranscript(_ text: String) -> ProviderTranscript {
+        transcript(
+            record(["type": "thread.started", "thread_id": "fingerprint"])
+                + record(["type": "turn.started"])
+                + record(["type": "item.completed", "item": ["id": "1", "type": "agent_message", "text": text]])
+                + record(["type": "turn.completed", "usage": ["input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 1]])
+        )
+    }
+
+    private static func claudeTranscript(_ structured: String?) -> ProviderTranscript {
+        let head = record(["type": "system", "subtype": "init", "tools": ["StructuredOutput"], "mcp_servers": [],
+                           "apiKeySource": "none", "permissionMode": "dontAsk"])
+        guard let structured else {
+            let result = "{\"is_error\":false,\"stop_reason\":\"tool_use\",\"subtype\":\"success\",\"type\":\"result\"}\n"
+            return transcript(head + result)
+        }
+        let assistant = "{\"message\":{\"content\":[{\"input\":\(structured),\"name\":\"StructuredOutput\",\"type\":\"tool_use\"}]},\"type\":\"assistant\"}\n"
+        let result = "{\"is_error\":false,\"stop_reason\":\"tool_use\",\"structured_output\":\(structured),\"subtype\":\"success\",\"type\":\"result\"}\n"
+        return transcript(head + assistant + result)
     }
 }
