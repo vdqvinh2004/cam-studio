@@ -55,6 +55,10 @@ public struct CharacterPropose: Sendable {
         async -> Result<CharacterDefinition, ProviderFailure> {
         guard operation.purpose == .characterPropose, operation.route.capability == .text,
               operation.attachmentDigests.isEmpty else { return .failure(.denied) }
+        let promptBytes = operation.prompt.utf8.count
+        guard promptBytes > 0, promptBytes <= 65_536 else {
+            return .failure(.invalidOutput(at: "stdin", rule: "character prompt must be 1 to 64 KiB"))
+        }
         switch await qualification.authorizedInstallation(operation.route, authorization: authorization,
                                                           explicitChoice: explicitChoice) {
         case .failure(let failure):
