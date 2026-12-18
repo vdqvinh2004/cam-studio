@@ -143,7 +143,7 @@ Freeze Core values and the validator first; other lanes build against them with 
 - [x] T067 [US5] (Core) After T064: extend the scoped-edit model for scene shots in `Sources/StudioCore/ScopedEdit.swift` (FR-018).
 - [x] T068 [US5] (Media) After T065, T067: extend selective rendering for scene shots in `Sources/StudioMedia/SelectiveRender.swift` (FR-018).
 - [x] T069 [US5] (App) After T066, T067: add the scene shot to the edit sheet scope preview and a clear refusal message for packages this version cannot read in `Sources/CamStudio/PromptEditView.swift` and `Sources/CamStudio/ProjectPackageIO.swift` (FR-018, FR-020).
-- [ ] T070 [US5] (App) Join: after T068 and T069, run T064, T065, T066 and the four-shot mixed-cut byte-identity check (SC-009). Record the run in `specs/002-scene-dsl/evidence/join-us5.md`.
+- [x] T070 [US5] (App) Join: after T068 and T069, run T064, T065, T066 and the four-shot mixed-cut byte-identity check (SC-009). Record the run in `specs/002-scene-dsl/evidence/join-us5.md`.
 
 **Checkpoint**: Mixed cut edits touch only the target; compatibility cases pass.
 
@@ -163,7 +163,7 @@ The live trials use 20 prompts per style, so the 95% gate (19 of 20) is meaningf
 - [ ] T080 (App) LIVE, user-approved, after T079: run the motion trial on the codex route if qualified; record evidence in `specs/002-scene-dsl/evidence/motion-codex.json` and the decision in `evidence/motion-codex.md` (SC-006).
 - [ ] T081 (App) LIVE, user-approved, after T080, T072: run the review trial on the claude route; record evidence in `specs/002-scene-dsl/evidence/review-claude.json` and the decision in `evidence/review-claude.md` (SC-006).
 - [ ] T082 (App) LIVE, user-approved, after T081: run the review trial on the codex route if qualified; record evidence in `specs/002-scene-dsl/evidence/review-codex.json` and the decision in `evidence/review-codex.md` (SC-006).
-- [ ] T083 [P] (Media) After T070: record per style on the target Mac the frame draw time (median and worst), 5 s shot export time and peak memory in `specs/002-scene-dsl/evidence/measurements.md`; mark unmeasured items unverified (SC-004, SC-005).
+- [x] T083 [P] (Media) After T070: record per style on the target Mac the frame draw time (median and worst), 5 s shot export time and peak memory in `specs/002-scene-dsl/evidence/measurements.md`; mark unmeasured items unverified (SC-004, SC-005).
 - [ ] T084 (App) After T070: run the native QA flow (add scene shot, preview, accept, regenerate one, approve a character, decline approval, force a failure) in EN and VI, Light and Dark, keyboard and VoiceOver, small and large windows; record results and gaps in `specs/002-scene-dsl/evidence/ui-qa.md` (SC-011).
 - [x] T085 (App) After T074, T057: extend release checks so a build fails when a shipped style lacks a passing release record, when any shipped asset lacks recorded provenance, or when a third-party art pack is present, in `scripts/release.sh` (OD-1, OD-3, FR-017).
 - [x] T086 [P] (App) Document the scene feature, call cap and style availability for users in `README.md` (FR-011, OD-2).
