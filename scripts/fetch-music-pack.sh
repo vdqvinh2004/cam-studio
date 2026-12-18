@@ -58,6 +58,37 @@ full_archive_sha=2d33ad556b82581530868cc3ecedc8ac3bbcc09d79ce935f99122982c7cf6c7
 fail() { printf >&2 'MUSIC_PACK_FAIL: %s\n' "$*"; exit 1; }
 note() { printf 'MUSIC_PACK: %s\n' "$*"; }
 
+# Owned temporary paths; EXIT always removes them, and signals clean up then exit non-zero.
+part=""
+tmp=""
+verify_tmp=""
+tmp_archive=""
+tmp_tar=""
+sha_tmp=""
+cleanup() {
+    trap - EXIT HUP INT TERM
+    [ -z "${tmp:-}" ] || rm -rf "$tmp"
+    [ -z "${verify_tmp:-}" ] || rm -rf "$verify_tmp"
+    [ -z "${part:-}" ] || rm -f "$part"
+    [ -z "${tmp_archive:-}" ] || rm -f "$tmp_archive"
+    [ -z "${tmp_tar:-}" ] || rm -f "$tmp_tar"
+    [ -z "${sha_tmp:-}" ] || rm -f "$sha_tmp"
+}
+on_exit() {
+    _status=$?
+    cleanup
+    exit "$_status"
+}
+on_signal() { # name code
+    printf >&2 'MUSIC_PACK_FAIL: interrupted by %s\n' "$1"
+    cleanup
+    exit "$2"
+}
+trap on_exit EXIT
+trap 'on_signal INT 130' INT
+trap 'on_signal TERM 143' TERM
+trap 'on_signal HUP 129' HUP
+
 command -v python3 >/dev/null 2>&1 || fail "python3 is required for manifest/SF2 checks"
 python_bin=$(command -v python3)
 
@@ -120,6 +151,7 @@ fetch_bank() {
         fail "downloaded FluidR3 GM did not match the pin"
     fi
     mv "$part" "$bank_cache"
+    part=""
 }
 
 verify_internal_manifest() { # pack-root
@@ -325,6 +357,7 @@ verify_archive() { # expected-subset-csv
     [ "${_actual%% *}" = "$_expected_sha" ] || fail "pack archive SHA-256 mismatch"
 
     _v=$(mktemp -d "${TMPDIR:-/tmp}/camstudio-music-verify.XXXXXXXX") || fail "cannot create verify directory"
+    verify_tmp=$_v
     if ! (
         tar -xzf "$archive" -C "$_v" || exit 1
         _top=$(cd "$_v" && find . -mindepth 1 -maxdepth 1 -print)
@@ -351,7 +384,6 @@ fetch_bank
 note "verified pinned FluidR3 GM bank ($source_bytes bytes, $source_sha)"
 
 tmp=$(mktemp -d "$out/.work.XXXXXXXX") || fail "cannot create work directory"
-trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 pack_root="$tmp/root/$pack_dir_name"
 mkdir -p "$pack_root"
 cp "$bank_cache" "$pack_root/FluidR3_GM.sf2"
@@ -816,9 +848,12 @@ case "$archive_name" in
         [ "$archive_sha" = "$subset_archive_sha" ] || { rm -f "$tmp_archive"; fail "$archive_name SHA-256 does not match its pin"; }
         ;;
 esac
-printf '%s  %s\n' "$archive_sha" "$archive_name" > "$sha_file.tmp.$$"
+sha_tmp="$sha_file.tmp.$$"
+printf '%s  %s\n' "$archive_sha" "$archive_name" > "$sha_tmp"
 mv "$tmp_archive" "$archive"
-mv "$sha_file.tmp.$$" "$sha_file"
+mv "$sha_tmp" "$sha_file"
+sha_tmp=""
+tmp_archive=""
 
 verify_archive "$subset"
 note "archive: $archive"

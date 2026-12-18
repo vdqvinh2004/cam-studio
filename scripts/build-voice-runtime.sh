@@ -69,7 +69,7 @@ archive_stamp=$(TZ=UTC date -u -r "$SOURCE_DATE_EPOCH" +%Y%m%d%H%M.%S)
 # Pins: composite hash of the pinned input manifests/sources and unsigned payload hash.
 # Updated only after two clean builds in separate empty output dirs match.
 voice_inputs_sha=71b7c0d1a2c08217157b87220d09a1f4544172e1e973d5e714fa8d2ad949afd3
-voice_payload_sha=6d999616908c94c8f6543984ca129b7eebffb78171f51da790342dd92000637e
+voice_payload_sha=f715bb03cd6367005bffb26aa44d52ea0abda4568491e3a01df794c25b3227c6
 kit="$root/.build/checkouts/cam-kit"
 lock="$root/Sources/StudioMedia/VoiceRuntime/python-arm64.lock"
 requirements="$root/Sources/StudioMedia/VoiceRuntime/requirements-arm64.lock"
@@ -287,6 +287,14 @@ verify_runtime_files() { # runtime-root
     [ -f "$_root/render.py" ] || fail "missing render.py"
     [ -x "$_root/bin/python3.12" ] || fail "missing executable interpreter"
     [ -f "$_root/Licenses/THIRD-PARTY-NOTICES.md" ] || fail "missing THIRD-PARTY-NOTICES.md"
+    grep -q 'MPL-2.0 source location: Eigen in ONNX Runtime 1.23.2' "$_root/Licenses/THIRD-PARTY-NOTICES.md" \
+        || fail "missing ONNX Runtime 1.23.2 Eigen MPL-2.0 source note"
+    grep -q 'https://github.com/microsoft/onnxruntime/tree/v1.23.2' "$_root/Licenses/THIRD-PARTY-NOTICES.md" \
+        || fail "missing ONNX Runtime tag source URL in Eigen MPL-2.0 note"
+    grep -q 'include/onnxruntime/core/platform/EigenNonBlockingThreadPool.h' "$_root/Licenses/THIRD-PARTY-NOTICES.md" \
+        || fail "missing ONNX Runtime Eigen MPL-2.0 file location in note"
+    grep -q 'https://github.com/eigen-mirror/eigen/tree/1d8b82b0740839c0de7f1242a3585e3390ff5f33' "$_root/Licenses/THIRD-PARTY-NOTICES.md" \
+        || fail "missing Eigen upstream file-level source URL in MPL-2.0 note"
     [ -f "$_root/Licenses/GPL-AUDIT.txt" ] || fail "missing GPL-AUDIT.txt"
     [ -f "$_root/Licenses/CPython-LICENSE.txt" ] || fail "missing CPython license"
     [ -f "$_root/Licenses/VieNeu-LICENSE.txt" ] || fail "missing VieNeu model license"
@@ -780,6 +788,23 @@ notice += [
     "  `sea_g2p_rs.abi3.so`. No eSpeak/eSpeak-NG library or binary is included.",
     "- **Weights**: no weight files are part of this runtime archive; no cloning",
     "  encoder, reference audio, Torch, or network installer is included.",
+    "",
+    "## MPL-2.0 source location: Eigen in ONNX Runtime 1.23.2",
+    "",
+    "The bundled ONNX Runtime 1.23.2 binaries (`onnxruntime/capi/onnxruntime_pybind11_state.so`",
+    "and `onnxruntime/capi/libonnxruntime.1.23.2.dylib`) contain Eigen code under MPL-2.0",
+    "(see `onnxruntime/ThirdPartyNotices.txt`). ONNX Runtime version 1.23.2 source is at",
+    "https://github.com/microsoft/onnxruntime/tree/v1.23.2",
+    "(commit a83fc4d58cb48eb68890dd689f94f28288cf2278). The MPL-2.0 Eigen-derived source",
+    "file in that tag is `include/onnxruntime/core/platform/EigenNonBlockingThreadPool.h`;",
+    "Eigen headers are included via `include/onnxruntime/core/common/eigen_common_wrapper.h`.",
+    "ONNX Runtime fetches Eigen at `cmake/external/eigen.cmake` using the `eigen;` entry",
+    "in `cmake/deps.txt`, pinning Eigen commit",
+    "https://github.com/eigen-mirror/eigen/tree/1d8b82b0740839c0de7f1242a3585e3390ff5f33",
+    "(archive: https://gitlab.com/libeigen/eigen/-/archive/3.4/eigen-3.4.zip). The",
+    "corresponding Eigen MPL-2.0 source files at that commit include `Eigen/Core`,",
+    "`Eigen/src/Core/`, and `unsupported/Eigen/CXX11/Tensor/`, with `COPYING.MPL2`.",
+    "The matching ONNX Runtime source is available from the upstream GitHub URL above.",
     "",
     "## Audit and redistribution notes",
     "",

@@ -41,7 +41,7 @@ subset_programs=0,32,48,73
 
 voice_name=camstudio-voice-runtime-arm64.tar.gz
 # Signed CMS bytes vary across clean builds. Pin inputs and unsigned payload, not the signed archive.
-voice_payload_sha=6d999616908c94c8f6543984ca129b7eebffb78171f51da790342dd92000637e
+voice_payload_sha=f715bb03cd6367005bffb26aa44d52ea0abda4568491e3a01df794c25b3227c6
 voice_inputs_sha=71b7c0d1a2c08217157b87220d09a1f4544172e1e973d5e714fa8d2ad949afd3
 subset_name=camstudio-fluidr3-gm-subset-0-32-48-73.tar.gz
 subset_bytes=14237704
