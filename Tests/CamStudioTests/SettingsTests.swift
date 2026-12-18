@@ -167,6 +167,7 @@ import Testing
             launches.append(request.identity)
             let attributes = try? FileManager.default.attributesOfItem(atPath: storage.path)
             guard attributes?[.posixPermissions] as? Int == 0o700,
+                  authorization.cliIdentity == request.identity,
                   authorization.failure(for: request.operation.route) == nil, consent.consume(for: request.operation) else {
                 return .failure(.denied)
             }

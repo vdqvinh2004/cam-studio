@@ -117,9 +117,8 @@ public struct ProviderQualificationService: Sendable {
         return false
     }
 
-    func authorizedInstallation(_ route: ProviderRoute, authorization: ProviderAuthorization?, explicitChoice: URL?) async
+    func authorizedInstallation(_ route: ProviderRoute, authorization: ProviderAuthorization, explicitChoice: URL?) async
         -> Result<RuntimeInstallation, ProviderFailure> {
-        guard let authorization else { return .failure(.denied) }
         if let failure = authorization.failure(for: route) { return .failure(failure) }
         guard authorization.cliIdentity != nil || testInstallation != nil else { return .failure(.notCleared) }
         let result = await installation(route, explicitChoice: explicitChoice ?? authorization.cliIdentity?.executableURL)

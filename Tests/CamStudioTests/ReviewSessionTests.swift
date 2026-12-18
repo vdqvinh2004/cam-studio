@@ -84,7 +84,8 @@ import Testing
 
     @Test(arguments: [ProviderCapability.text, .still])
     func productionProviderRequiresEveryGateAndForwardsAuthorization(capability: ProviderCapability) async throws {
-        let route = try #require(ProviderRoute(provider: .codex, capability: capability))
+        let vendor: ProviderVendor = capability == .text ? .claude : .codex
+        let route = try #require(ProviderRoute(provider: vendor, capability: capability))
         let (document, _) = try prepared()
         let undo = UndoManager()
         let episode = try #require(document.activeEpisode)
@@ -100,62 +101,65 @@ import Testing
             defaults.removePersistentDomain(forName: name)
             try? FileManager.default.removeItem(at: root)
         }
-        let file = root.appending(path: "not-a-Codex-installation")
+        let file = root.appending(path: "unsigned-offline-fixture")
         try Data("unsigned offline fixture".utf8).write(to: file)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
-        let token = ProviderCLIIdentity(executable: try #require(ExecutableIdentity.inspect(file)), version: "0.178.0")
-        let ready = ProviderRouteStatus(route: route, availability: .ready, reason: .none, version: token.version, cliIdentity: token)
-        let settings = StudioSettings(defaults: defaults, discover: { [ready] })
-        await settings.providers.refresh()
-        let client = ReviewProviderClient.installed(storage: root)
+        let token = ProviderCLIIdentity(executable: try #require(ExecutableIdentity.inspect(file)), version: "9.9.9")
+        let expected = ProviderAuthorization(route: route, termsRead: true, enabled: true, paidFallbackDisabled: true,
+                                             cliIdentity: token)
+        let runner = AuthorizationRecorder()
+        let client = ReviewProviderClient(plan: { operation, consent, _, authorization, _ in
+            #expect(operation.purpose == .plan)
+            await runner.record(authorization, consent: consent, operation: operation)
+            return .failure(.refused)
+        }, still: { operation, consent, authorization, _ in
+            #expect(operation.purpose == .still)
+            await runner.record(authorization, consent: consent, operation: operation)
+            return .failure(.refused)
+        })
+        func settingsWithStatus(_ status: ProviderRouteStatus) async -> StudioSettings {
+            let settings = StudioSettings(defaults: defaults, discover: { [status] }, providerStorage: root, providerClient: client)
+            await settings.providers.refresh()
+            return settings
+        }
+        let settings = await settingsWithStatus(.init(route: route, availability: .ready, reason: .none,
+                                                      version: token.version, cliIdentity: token))
         let session = ReviewSession()
-        let activity = settings.providers.activity
 
         func propose() throws -> ReviewSession.Proposal {
             if capability == .still { return try session.prepareStill(in: document) }
             return try session.preparePlan(via: route, visuals: .photosAndGraphics, selectedPhotos: [], in: document)
         }
-        func authorization(_ route: ProviderRoute) -> ProviderAuthorization? {
-            settings.providers.authorization(for: route, termsRead: !settings.showsTermsNotice)
-        }
-        func checkRefusal(using gate: @escaping @MainActor (ProviderRoute) -> ProviderAuthorization?) throws {
-            let request = try propose()
-            #expect(session.confirm(request, in: document, undo: undo, client: client,
-                                    activity: activity, authorize: gate) == nil)
+        func checkRefusal(using settings: StudioSettings) async throws {
+            let task = session.confirm(try propose(), in: document, undo: undo, settings: settings)
+            #expect(task == nil)
+            await task?.value
             #expect(session.status == .failure(.notCleared))
+            #expect(await runner.authorizations.isEmpty)
         }
 
         settings.providers.setEnabled(true, for: route)
-        settings.providers.setBillingAttestation(true, for: .codex)
-        try checkRefusal(using: authorization) // Terms not acknowledged.
+        settings.providers.setBillingAttestation(true, for: vendor)
+        try await checkRefusal(using: settings) // Terms not acknowledged.
         settings.acknowledgeTermsNotice()
         settings.providers.setEnabled(false, for: route)
-        try checkRefusal(using: authorization) // Toggle off.
+        try await checkRefusal(using: settings) // Toggle off.
         settings.providers.setEnabled(true, for: route)
-        settings.providers.setBillingAttestation(false, for: .codex)
-        settings.providers.setBillingAttestation(true, for: .claude)
-        try checkRefusal(using: authorization) // Another vendor's attestation is insufficient.
-        settings.providers.setBillingAttestation(true, for: .codex)
+        settings.providers.setBillingAttestation(false, for: vendor)
+        settings.providers.setBillingAttestation(true, for: vendor == .codex ? .claude : .codex)
+        try await checkRefusal(using: settings) // Another vendor's attestation is insufficient.
+        settings.providers.setBillingAttestation(true, for: vendor)
 
-        let unqualified = StudioProviderSettings(defaults: defaults, discover: {
-            [.init(route: route, availability: .detected, reason: .qualificationMissing, version: token.version, cliIdentity: token)]
-        })
-        await unqualified.refresh()
-        try checkRefusal { unqualified.authorization(for: $0, termsRead: true) }
-        let noIdentity = StudioProviderSettings(defaults: defaults, discover: {
-            [.init(route: route, availability: .ready, reason: .none, version: token.version)]
-        })
-        await noIdentity.refresh()
-        try checkRefusal { noIdentity.authorization(for: $0, termsRead: true) }
+        let unqualified = await settingsWithStatus(.init(route: route, availability: .detected, reason: .qualificationMissing,
+                                                         version: token.version, cliIdentity: token))
+        try await checkRefusal(using: unqualified)
+        let noIdentity = await settingsWithStatus(.init(route: route, availability: .ready, reason: .none, version: token.version))
+        try await checkRefusal(using: noIdentity)
 
-        let request = try propose()
-        let approved = try #require(authorization(route))
-        #expect(approved.cliIdentity == token && approved.paidFallbackDisabled)
-        let work = session.confirm(request, in: document, undo: undo, client: client, activity: activity, authorize: authorization)
+        let work = session.confirm(try propose(), in: document, undo: undo, settings: settings)
         await (try #require(work)).value
-        // The real adapter received authorization and reached the executable identity gate, not the nil-authorization denial.
-        #expect(session.status == .failure(.notCleared))
-        #expect(!FileManager.default.fileExists(atPath: root.appending(path: "ProviderAdmission").path))
+        #expect(session.status == .failure(.refused))
+        #expect(await runner.authorizations == [expected])
     }
 
     @Test(arguments: [true, false])
@@ -211,6 +215,15 @@ import Testing
 
 func fixtureProviderAuthorization(_ route: ProviderRoute) -> ProviderAuthorization {
     ProviderAuthorization(route: route, termsRead: true, enabled: true, paidFallbackDisabled: true)
+}
+
+private actor AuthorizationRecorder {
+    private(set) var authorizations: [ProviderAuthorization] = []
+
+    func record(_ authorization: ProviderAuthorization, consent: ProviderConsent, operation: ProviderOperation) {
+        authorizations.append(authorization)
+        #expect(consent.consume(for: operation))
+    }
 }
 
 private actor HeldPlan {

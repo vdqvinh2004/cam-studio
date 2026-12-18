@@ -91,7 +91,7 @@ public struct CodexStills: Sendable {
     }
 
     public func generate(_ operation: ProviderOperation, consent: ProviderConsent, references: [StillReference],
-                         authorization: ProviderAuthorization? = nil,
+                         authorization: ProviderAuthorization,
                          progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in }) async
         -> Result<CodexStillCandidate, ProviderFailure> {
         guard operation.route == Self.route, operation.purpose == .still,
@@ -99,7 +99,6 @@ public struct CodexStills: Sendable {
               references.allSatisfy({ $0.approvedForUpload && !$0.digest.isEmpty }),
               references.reduce(0, { $0 + $1.png.count }) <= StillPNG.byteLimit,
               operation.attachmentDigests == references.map(\.digest) else { return .failure(.denied) }
-        guard let authorization else { return .failure(.denied) }
         if let failure = authorization.failure(for: Self.route) { return .failure(failure) }
         guard let rights,
               !rights.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

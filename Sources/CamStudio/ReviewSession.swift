@@ -130,7 +130,14 @@ struct ReviewProviderClient: Sendable {
                         canon: try SeriesStore.pinnedCanon(in: document, for: episode))
     }
 
-    /// Only the affirmative consent button enters this method. Check route policy again before beginning work.
+    /// Called from the affirmative consent button with the same Settings used to offer the route.
+    @discardableResult
+    func confirm(_ request: Proposal, in document: StudioDocument, undo: UndoManager,
+                 settings: StudioSettings) -> Task<Void, Never>? {
+        confirm(request, in: document, undo: undo, client: settings.providers.client,
+                activity: settings.providers.activity, authorize: settings.providerAuthorization)
+    }
+
     @discardableResult
     func confirm(_ request: Proposal, in document: StudioDocument, undo: UndoManager, client: ReviewProviderClient,
                  activity: ProviderActivity,
