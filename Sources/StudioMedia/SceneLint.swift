@@ -146,6 +146,7 @@ enum SceneLint {
             let bounds: CGRect
             let members: Set<Int>
             let lastIndex: Int
+            let characterOnly: Bool
         }
         let shapeKinds: Set<SceneNode.Kind> = [.rect, .ellipse, .poly, .path, .pixelGrid, .gradient]
         var targets: [Target] = []
@@ -153,7 +154,13 @@ enum SceneLint {
             guard let bounds = nodeBounds(node, input: input, palette: palette, canvas: canvas),
                   bounds.width > 0, bounds.height > 0 else { continue }
             targets.append(Target(en: "the image \(node.id)", vi: "hình ảnh \(node.id)",
-                                  bounds: bounds, members: [index], lastIndex: index))
+                                  bounds: bounds, members: [index], lastIndex: index, characterOnly: false))
+        }
+        for (index, node) in scene.nodes.enumerated() where node.kind == .character {
+            guard let bounds = nodeBounds(node, input: input, palette: palette, canvas: canvas),
+                  bounds.width > 0, bounds.height > 0 else { continue }
+            targets.append(Target(en: "the character \(node.id)", vi: "nhân vật \(node.id)",
+                                  bounds: bounds, members: [index], lastIndex: index, characterOnly: true))
         }
         if scene.style == .review,
            let firstText = scene.nodes.firstIndex(where: { $0.kind == .text }) {
@@ -161,22 +168,57 @@ enum SceneLint {
             var boxes: [CGRect] = []
             for (index, node) in scene.nodes.enumerated() where index < firstText && shapeKinds.contains(node.kind) {
                 guard let bounds = nodeBounds(node, input: input, palette: palette, canvas: canvas),
-                      bounds.width > 0, bounds.height > 0 else { continue }
+                      bounds.width > 0, bounds.height > 0,
+                      bounds.width < canvas.width * 0.8, bounds.height < canvas.height * 0.8 else { continue }
                 members.insert(index)
                 boxes.append(bounds)
             }
             if let box = unionBox(boxes), let last = members.max(),
                box.width > 0, box.height > 0 {
                 targets.append(Target(en: "the hero product", vi: "sản phẩm chính",
-                                      bounds: box, members: members, lastIndex: last))
+                                      bounds: box, members: members, lastIndex: last, characterOnly: false))
             }
         }
+        // Large contiguous figures (for example the flat chef) are drawn as many shapes between
+        // full-span background bands.
+        var runMembers = Set<Int>()
+        var runBoxes: [CGRect] = []
+        var runLast = 0
+        func flushFigure() {
+            defer {
+                runMembers.removeAll()
+                runBoxes.removeAll()
+                runLast = 0
+            }
+            guard runMembers.count >= 3, let box = unionBox(runBoxes),
+                  box.width > 0, box.height > 0,
+                  box.width * box.height >= canvas.width * canvas.height * 0.05 else { return }
+            targets.append(Target(en: "the figure group", vi: "nhóm hình nhân vật",
+                                  bounds: box, members: runMembers, lastIndex: runLast, characterOnly: true))
+        }
+        for (index, node) in scene.nodes.enumerated() {
+            guard shapeKinds.contains(node.kind),
+                  let bounds = nodeBounds(node, input: input, palette: palette, canvas: canvas),
+                  bounds.width > 0, bounds.height > 0 else {
+                flushFigure()
+                continue
+            }
+            if bounds.width >= canvas.width * 0.9 || bounds.height >= canvas.height * 0.9 {
+                flushFigure()
+                continue
+            }
+            runMembers.insert(index)
+            runBoxes.append(bounds)
+            runLast = index
+        }
+        flushFigure()
         guard !targets.isEmpty else { return [] }
         var result: [Finding] = []
         for (index, node) in scene.nodes.enumerated() where node.kind != .text && node.kind != .particles {
             guard let bounds = nodeBounds(node, input: input, palette: palette, canvas: canvas),
                   bounds.width > 0, bounds.height > 0 else { continue }
             for target in targets {
+                if target.characterOnly && node.kind != .character { continue }
                 guard !target.members.contains(index), index > target.lastIndex else { continue }
                 let intersection = bounds.intersection(target.bounds)
                 guard !intersection.isNull, !intersection.isEmpty else { continue }
@@ -267,8 +309,9 @@ enum SceneLint {
             return unionBox(boxes)
         case .character:
             guard let x = node.x, let y = node.y, let size = node.size else { return nil }
+            let boxWidth = size * canvas.width
             return CGRect(x: x * canvas.width, y: y * canvas.height,
-                          width: size * canvas.width, height: size * canvas.height)
+                          width: boxWidth, height: boxWidth * 4 / 3)
         }
     }
 

@@ -241,6 +241,37 @@ struct SceneLintBehaviourTests {
         #expect(imageFindings.contains { $0.kind == .overlap && $0.nodeID == "panel" })
     }
 
+    @Test("a host character over the flat chef figure group reports object overlap")
+    func characterOverFigureGroup() throws {
+        let flat = try SceneReferenceFixtures.scene("flat")
+        let hero = SceneNode(id: "hero", kind: .character, x: 0.26, y: 0.16, size: 0.48,
+                             ref: "mira", pose: "point", expression: "happy")
+        let covered = SceneV1(style: flat.style, palette: flat.palette,
+                              background: flat.background, lowres: flat.lowres,
+                              nodes: flat.nodes + [hero], camera: flat.camera, effects: flat.effects)
+        let result = findings(covered, makeInput())
+        expectBilingualLintFindings(result)
+        #expect(result.contains { $0.kind == .overlap && $0.nodeID == "hero" })
+
+        let safeHero = SceneNode(id: "hero", kind: .character, x: 0.62, y: 0.82, size: 0.18,
+                                 ref: "mira", pose: "point", expression: "happy")
+        let safe = SceneV1(style: flat.style, palette: flat.palette,
+                           background: flat.background, lowres: flat.lowres,
+                           nodes: flat.nodes + [safeHero], camera: flat.camera, effects: flat.effects)
+        #expect(!findings(safe, makeInput()).contains { $0.kind == .overlap && $0.nodeID == "hero" })
+    }
+
+    @Test("a character covering another character reports object overlap")
+    func characterOverCharacter() {
+        let back = SceneNode(id: "back", kind: .character, x: 0.2, y: 0.2, size: 0.3,
+                             ref: "mira", pose: "idle", expression: "neutral")
+        let front = SceneNode(id: "front", kind: .character, x: 0.25, y: 0.25, size: 0.3,
+                              ref: "mira", pose: "idle", expression: "neutral")
+        let result = findings(SceneV1(style: .flat, nodes: [back, front]), makeInput())
+        expectBilingualLintFindings(result)
+        #expect(result.contains { $0.kind == .overlap && $0.nodeID == "front" })
+    }
+
     @Test("all four reference scenes lint clean in both editions")
     func referenceScenesLintClean() throws {
         let text = try SceneReferenceFixtures.slotTextInput()
@@ -249,6 +280,23 @@ struct SceneLintBehaviourTests {
             let scene = try SceneReferenceFixtures.scene(style)
             let result = findings(scene, input)
             #expect(result.isEmpty, "\(style) findings: \(result)")
+        }
+
+        struct Placement: Decodable { let ref: String; let pose: String; let expression: String; let x: Double; let y: Double; let size: Double }
+        struct Fixture: Decodable { let placements: [String: Placement] }
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf:
+            SceneReferenceFixtures.mediaFixtureDirectory.appending(path: "character-styles.json")))
+        for style in SceneReferenceFixtures.styles where style != "pixel" {
+            let scene = try SceneReferenceFixtures.scene(style)
+            let placement = try #require(fixture.placements[style])
+            let hero = SceneNode(id: "hero", kind: .character, x: placement.x, y: placement.y,
+                                 size: placement.size, ref: placement.ref, pose: placement.pose,
+                                 expression: placement.expression)
+            let evidence = SceneV1(style: scene.style, palette: scene.palette,
+                                   background: scene.background, lowres: scene.lowres,
+                                   nodes: scene.nodes + [hero], camera: scene.camera, effects: scene.effects)
+            let result = findings(evidence, input)
+            #expect(result.isEmpty, "\(style) evidence findings: \(result)")
         }
     }
 

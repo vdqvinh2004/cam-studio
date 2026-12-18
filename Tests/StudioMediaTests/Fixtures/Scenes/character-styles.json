@@ -47,9 +47,9 @@
       "ref": "mira",
       "pose": "point",
       "expression": "happy",
-      "x": 0.26,
-      "y": 0.16,
-      "size": 0.48
+      "x": 0.62,
+      "y": 0.82,
+      "size": 0.18
     },
     "motion": {
       "ref": "mira",

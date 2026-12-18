@@ -3,7 +3,7 @@
 Rendered through the real scene path (`ShotRenderer.prepare` / `frame` → `SceneRenderer`) at main commit `9832010`, 1080 × 1920 sRGB export resolution. SceneLint reports zero findings for every reference scene in both EN and VI.
 
 - `pixel.png`: Core pixel reference with its native pixel knight; the host is removed from this frame.
-- `flat.png`: Core flat reference plus the approved `host-v1` placement.
+- `flat.png`: Core flat reference plus the approved `host-v1` placement standing on the floor beside the chef, clear of the figure.
 - `motion.png`: t = 0.5; `motion-strip.png` is the four-frame strip at t = 0, 0.33, 0.66, 1 (frames 0, 33, 66, 100 of a 101-frame shot). The host walks on the floor from left to right, clear of the chef.
 - `review-en.png` / `review-vi.png`: brass coffee-filter art matches the product name; the host is smaller beside the product; pros/cons lines fit inside the card; the price tag has its own row with readable `$39` / `990.000 ₫`.
 
@@ -11,7 +11,7 @@ Golden hashes are not pinned in tests yet.
 
 | File | SHA-256 |
 |---|---|
-| `flat.png` | `cb46bb2efe055332e03ddf0593e37e7262a2a15e5733055c9203fe94f0fd6618` |
+| `flat.png` | `4d3c663928f85e302c82bca40a9facfed46d91ad73fadd3b7c5dfddc646d6f6f` |
 | `motion-strip.png` | `c736cfc310b1ecae05e4f5196ddeab3736fe3016ae88c567db92f653de0b2d94` |
 | `motion.png` | `6c42daa1f8304f5f0ec23d872a678dc055312d9b38f99125628da6daec504f32` |
 | `pixel.png` | `ef663323bb855539c36247cda1629b8cfffe61eb8df9b7bea300d5819d3743af` |
