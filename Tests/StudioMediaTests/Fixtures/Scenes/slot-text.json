@@ -1,0 +1,38 @@
+{
+  "productName": {
+    "en": "Bình Sao brass filter",
+    "vi": "Phin lọc đồng Bình Sao"
+  },
+  "lines": {
+    "l1": {
+      "en": "Fresh coffee, brewed at home in two minutes.",
+      "vi": "Cà phê tươi, pha ngay tại nhà trong hai phút."
+    },
+    "l2": {
+      "en": "Easy to clean and ready for the next cup.",
+      "vi": "Dễ dàng vệ sinh và sẵn sàng cho tách tiếp theo."
+    }
+  },
+  "facts": {
+    "f1": {
+      "en": "The brass filter keeps the brew hot and even.",
+      "vi": "Phin đồng giữ nhiệt ổn định cho từng giọt cà phê."
+    },
+    "f2": {
+      "en": "It holds 500 millilitres for sharing.",
+      "vi": "Bình chứa được 500 mililít để chia sẻ."
+    },
+    "f3": {
+      "en": "The handle stays cool while pouring.",
+      "vi": "Tay cầm luôn mát tay khi rót."
+    },
+    "f4": {
+      "en": "The lid seals tightly between uses.",
+      "vi": "Nắp đậy kín chắc chắn giữa các lần dùng."
+    },
+    "f5": {
+      "en": "Every part separates for quick washing.",
+      "vi": "Mọi bộ phận tháo rời để vệ sinh nhanh."
+    }
+  }
+}
