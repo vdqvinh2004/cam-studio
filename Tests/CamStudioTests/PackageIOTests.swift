@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import StudioCore
 import Testing
@@ -157,22 +158,53 @@ import Testing
     @Test func copiedPhotoReopensButChangedBytesDoNot() throws {
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Photo.camstudio")
-            let bytes = try #require(Data(base64Encoded:
-                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jOVsAAAAASUVORK5CYII="))
-            let emptyPackage = ProjectPackage.empty()
-            let empty = emptyPackage.graph
-            let asset = Asset(digest: Asset.sha256(of: bytes), kind: .photo, format: .png,
-                              provenance: .init(origin: .userImport, source: "Fixture", rights: "Original"), exportUse: .cleared)
-            let revision = Revision(id: empty.project.headRevisionID, parentID: nil,
-                                    snapshot: .init(episodes: [], canonRevisionID: empty.canonRevisionIDs[0],
-                                                    assetDigests: [asset.digest]))
-            let package = ProjectPackage(graph: .init(project: empty.project, revisions: [revision], episodes: [],
-                                                      canonRevisionIDs: empty.canonRevisionIDs, assets: [asset]),
-                                         media: [asset.digest: bytes], canon: emptyPackage.canon)
-            _ = try ProjectPackageIO.save(package, to: url, expecting: nil)
-            #expect(try ProjectPackageIO.read(from: url).media[asset.digest] == bytes)
+            let package = try saveAndReopen(packageWithPhoto(), to: url)
+            let asset = try #require(package.graph.assets.first)
+            let bytes = try #require(package.media[asset.digest])
             try Data(repeating: 0, count: bytes.count).write(to: url.appending(path: asset.relativePath()))
             #expect(throws: ProjectValidationError.assetDigestMismatch) { try ProjectPackageIO.read(from: url) }
+        }
+    }
+
+    @Test(arguments: ["same-size", "empty", "missing"])
+    func changedDiskAssetIsRewrittenFromSnapshot(change: String) throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Photo.camstudio")
+            let snapshot = try saveAndReopen(packageWithPhoto(), to: url)
+            let asset = try #require(snapshot.graph.assets.first)
+            let path = try asset.relativePath()
+            let leaf = url.appending(path: path)
+            switch change {
+            case "same-size":
+                var corrupted = try #require(snapshot.media[asset.digest])
+                corrupted[0] ^= 0xff
+                try corrupted.write(to: leaf)
+            case "empty": try Data().write(to: leaf)
+            default: try FileManager.default.removeItem(at: leaf)
+            }
+            var fullWrites: [String] = []
+            let repaired = try ProjectPackageIO.save(snapshot, to: url, expecting: snapshot.graph.project.saveToken,
+                                                      onAssetWrite: { fullWrites.append($0) })
+            #expect(fullWrites == [path])
+            try expectReopened(repaired, at: url)
+            #expect(repaired.media == snapshot.media)
+            #expect(repaired.graph.project.saveToken != snapshot.graph.project.saveToken)
+        }
+    }
+
+    @Test func badSnapshotBytesCannotBeMaskedByAnUnchangedDiskAsset() throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "Photo.camstudio")
+            let snapshot = try saveAndReopen(packageWithPhoto(), to: url)
+            let asset = try #require(snapshot.graph.assets.first)
+            var bytes = try #require(snapshot.media[asset.digest])
+            bytes[0] ^= 0xff
+            let invalid = ProjectPackage(graph: snapshot.graph, media: [asset.digest: bytes],
+                                         episodes: snapshot.episodes, canon: snapshot.canon)
+            #expect(throws: ProjectValidationError.assetDigestMismatch) {
+                try ProjectPackageIO.save(invalid, to: url, expecting: snapshot.graph.project.saveToken)
+            }
+            try expectReopened(snapshot, at: url)
         }
     }
 
@@ -262,6 +294,35 @@ import Testing
         }
     }
 
+    @Test(.timeLimit(.minutes(1))) func killedWriterLeavesPreviousPackageReadableAndCanBeRetried() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let manager = FileManager.default
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: directory) }
+        let url = directory.appending(path: "Photo.camstudio")
+        let original = try saveAndReopen(packageWithPhoto(), to: url)
+
+        try await #require(processExitsWith: .signal(SIGKILL)) { [url = url as URL] in
+            let snapshot = try ProjectPackageIO.read(from: url)
+            let next = try appendingRevision(to: snapshot)
+            try ProjectPackageIO.save(next, to: url, expecting: snapshot.graph.project.saveToken,
+                                      beforePublish: { kill(getpid(), SIGKILL) })
+        }
+
+        // SIGKILL skips defer. The staged package is not the live path and recovery never promotes it.
+        let siblings = try manager.contentsOfDirectory(atPath: directory.path)
+        let stage = try #require(siblings.first { $0.hasPrefix(".camstudio-") && $0.hasSuffix(".tmp") })
+        #expect(siblings.count == 2)
+        let staged = try ProjectPackageIO.read(from: directory.appending(path: stage))
+        #expect(staged.graph.project.headRevisionID != original.graph.project.headRevisionID)
+        #expect(staged.media == original.media)
+        try expectReopened(original, at: url)
+
+        let replacement = try saveAndReopen(appendingRevision(to: original), to: url,
+                                            expecting: original.graph.project.saveToken)
+        #expect(replacement.graph.project.headRevisionID != staged.graph.project.headRevisionID)
+    }
+
     @Test func nativeWriterChecksOriginalBeforeWritingToAnEmptyReplacementDirectory() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -302,6 +363,35 @@ import Testing
         #expect(redone.package.graph.project.headRevisionID == candidate.graph.project.headRevisionID)
         #expect(redone.package.graph.project.saveToken != undone.package.graph.project.saveToken)
     }
+}
+
+private func packageWithPhoto() throws -> ProjectPackage {
+    let bytes = try #require(Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jOVsAAAAASUVORK5CYII="))
+    let empty = ProjectPackage.empty()
+    let asset = Asset(digest: Asset.sha256(of: bytes), kind: .photo, format: .png,
+                      provenance: .init(origin: .userImport, source: "Fixture", rights: "Original"), exportUse: .cleared)
+    let revision = Revision(id: empty.graph.project.headRevisionID, parentID: nil,
+                            snapshot: .init(episodes: [], canonRevisionID: empty.graph.canonRevisionIDs[0],
+                                            assetDigests: [asset.digest]))
+    return ProjectPackage(graph: .init(project: empty.graph.project, revisions: [revision], episodes: [],
+                                       canonRevisionIDs: empty.graph.canonRevisionIDs, assets: [asset]),
+                          media: [asset.digest: bytes], canon: empty.canon)
+}
+
+@discardableResult
+private func saveAndReopen(_ package: ProjectPackage, to url: URL, expecting token: UUID? = nil) throws -> ProjectPackage {
+    let saved = try ProjectPackageIO.save(package, to: url, expecting: token)
+    try expectReopened(saved, at: url)
+    return saved
+}
+
+private func expectReopened(_ saved: ProjectPackage, at url: URL) throws {
+    let reopened = try ProjectPackageIO.read(from: url)
+    #expect(reopened.graph.project == saved.graph.project)
+    #expect(reopened.graph.assets == saved.graph.assets)
+    #expect(reopened.episodes == saved.episodes)
+    #expect(reopened.media == saved.media)
 }
 
 func withPackageDirectory<T>(_ body: (URL) throws -> T) throws -> T {
