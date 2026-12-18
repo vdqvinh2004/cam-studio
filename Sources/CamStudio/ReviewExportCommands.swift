@@ -439,6 +439,7 @@ struct ReviewExportRequest: Equatable, Sendable {
                     throw Issue.stalePreview
                 }
                 self.previewStatus = .ready(movie: result.movie, captions: result.captions, folder: result.directory)
+                self.previewBasis = PreviewBasis(headID: headID, epoch: epoch)
                 self.installPlayer(movie: result.movie)
             } catch is CancellationError {
                 try? FileManager.default.removeItem(at: root)
@@ -523,11 +524,21 @@ struct ReviewExportRequest: Equatable, Sendable {
 
     /// Stops playback and removes private preview files. Never touches accepted project media or exports.
     func stopPreview() {
+        previewBasis = nil
         previewTask?.cancel()
         previewTask = nil
         previewTicket = nil
         stopPlayback(removeFiles: true)
         previewStatus = .idle
+    }
+
+    private struct PreviewBasis: Equatable { let headID: UUID?; let epoch: UUID }
+    @ObservationIgnored private var previewBasis: PreviewBasis?
+
+    /// Drops a ready preview built from an older accepted head or edit epoch (scoped edit applied or undone).
+    func invalidateStalePreview(in document: StudioDocument) {
+        guard let basis = previewBasis, basis != PreviewBasis(headID: document.head?.id, epoch: document.editEpoch) else { return }
+        stopPreview()
     }
 
     private func stopPlayback(removeFiles: Bool) {

@@ -73,6 +73,28 @@ import Testing
         #expect(StudioUpdates.blocker(activity: activity, documentsOpen: false) == "installationNotQualified")
     }
 
+    @Test func productionRecoveryHoldsRealLeaseAndActivityChangesRefreshTheBlocker() async throws {
+        let activity = StudioActivity()
+        let probe = FixtureReleaseProbe()
+        let updates = StudioUpdates.controller(defaults: MemoryPreferences(), now: { .now }, probe: { probe },
+                                               installer: FixtureInstaller(), version: "1.0.0") {
+            StudioUpdates.blocker(activity: activity, documentsOpen: false)
+        }
+        StudioUpdates.observeActivity(activity, refreshing: updates)
+        updates.check()
+        #expect(!updates.canInstall)
+        let blockers = Blockers()
+        activity.observe { blockers.record(activity.blockingReason) }
+        _ = try? StudioDocument.recoverPackage(from: URL(fileURLWithPath: "/nonexistent/\(UUID()).camstudio"), activity: activity)
+        #expect(blockers.seen.contains("recoveringProject"))
+        #expect(activity.blockingReason == nil)
+        let lease = activity.begin(.saving)
+        StudioUpdates.observeActivity(activity, refreshing: updates)
+        await Task.yield()
+        #expect(StudioUpdates.blocker(activity: activity, documentsOpen: false) == "savingDocument")
+        activity.end(.saving, lease)
+    }
+
     @Test(arguments: ["signature", "signer", "identity", "version", "checksum", "insecure"])
     func sharedTrustRejectsBadReleaseFixtures(_ fault: String) throws {
         try withPackageDirectory { root in
@@ -138,6 +160,12 @@ import Testing
 }
 
 @MainActor private final class FixtureClock { var now = Date(timeIntervalSinceReferenceDate: 90_000) }
+private final class Blockers: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String?] = []
+    func record(_ value: String?) { lock.withLock { values.append(value) } }
+    var seen: [String?] { lock.withLock { values } }
+}
 @MainActor private final class FixtureActivity { var blocker: String? }
 
 @MainActor private final class FixtureReleaseProbe: UpdateProbeDriver {

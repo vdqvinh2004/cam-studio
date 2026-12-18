@@ -13,11 +13,18 @@ import CamKit
     static func forRunningApp() -> UpdateController {
         let identity = CamStudioApp.identity
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        return controller(defaults: UserDefaults.standard, now: { .now },
-                          probe: { GitHubReleaseFeed(identity: identity, currentVersion: version) },
-                          installer: NoUpdateInstaller(), version: version) {
+        let updates = controller(defaults: UserDefaults.standard, now: { .now },
+                                 probe: { GitHubReleaseFeed(identity: identity, currentVersion: version) },
+                                 installer: NoUpdateInstaller(), version: version) {
             blocker(activity: .shared, documentsOpen: !NSDocumentController.shared.documents.isEmpty)
         }
+        observeActivity(StudioActivity.shared, refreshing: updates)
+        return updates
+    }
+
+    /// Re-reads the install blocker whenever render, save or recovery work starts or ends.
+    static func observeActivity(_ activity: StudioActivity, refreshing updates: UpdateController) {
+        activity.observe { [weak updates] in Task { @MainActor in updates?.refreshSafety() } }
     }
 
     /// Active work always defers an install; unqualified in-app install stays closed after that.

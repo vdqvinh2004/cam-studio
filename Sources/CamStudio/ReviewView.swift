@@ -38,6 +38,8 @@ struct ReviewView: View {
             workspace.resetPhotoSelection()
             workspace.loadBrief(from: document)
         }
+        .onChange(of: document.head?.id) { exporter.invalidateStalePreview(in: document) }
+        .onChange(of: document.editEpoch) { exporter.invalidateStalePreview(in: document) }
         .onChange(of: workspace.language) { exporter.stopPreview() }
         .onChange(of: workspace.previewVoice) { exporter.stopPreview() }
         .onDisappear {

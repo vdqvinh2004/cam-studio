@@ -92,10 +92,15 @@ import os
         }
     }
 
+    /// Opening a project is recovery: it holds the recovery lease so an update cannot replace the app mid-read.
+    static func recoverPackage(from source: URL, activity: StudioActivity = .shared) throws -> ProjectPackage {
+        try activity.withLease(.recovering) { try ProjectPackageIO.readCoordinated(from: source) }
+    }
+
     struct Reader: DocumentReader {
         @concurrent func read(from source: sending URL, progress: consuming Subprogress) async throws -> sending Snapshot {
             do {
-                let package = try ProjectPackageIO.readCoordinated(from: source)
+                let package = try StudioDocument.recoverPackage(from: source)
                 let token = package.graph.project.saveToken
                 return Snapshot(package: package, publicationToken: token, openedToken: token, documentURL: nil)
             } catch ProjectValidationError.unsupportedFormat {

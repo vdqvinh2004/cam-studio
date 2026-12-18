@@ -3,6 +3,7 @@ import Foundation
 import StudioCore
 import StudioMedia
 import Testing
+import UniformTypeIdentifiers
 @testable import CamStudio
 
 @Suite @MainActor struct ReviewExportCommandsTests {
@@ -168,6 +169,23 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: folder.path))
         #expect(exporter.player == nil)
         #expect(exporter.previewStatus == .idle)
+    }
+
+    @Test func readyPreviewIsDroppedWhenAcceptedHeadOrEditEpochChanges() async throws {
+        let document = StudioDocument()
+        try document.accept(try exportFixturePackage(extending: document.package), undoManager: UndoManager())
+        let exporter = ReviewExportController()
+        let task = try #require(exporter.preview(in: document, workspace: ReviewWorkspace()))
+        await task.value
+        guard case .ready(_, _, let folder) = exporter.previewStatus else { return #expect(Bool(false), "preview not ready") }
+        exporter.invalidateStalePreview(in: document)
+        #expect(exporter.player != nil)
+        let snapshot = try await document.snapshot(contentType: .package)
+        try await document.apply(snapshot: snapshot, previous: nil)
+        exporter.invalidateStalePreview(in: document)
+        #expect(exporter.previewStatus == .idle)
+        #expect(exporter.player == nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 
     @Test func audioPackConsentShowsExactOfferAndRefusesUnqualifiedVoice() throws {

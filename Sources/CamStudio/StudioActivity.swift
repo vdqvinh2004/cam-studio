@@ -12,11 +12,17 @@ final class StudioActivity: Sendable {
 
     private let leases = OSAllocatedUnfairLock(initialState: [UUID: Kind]())
 
+    private let observer = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+
     init() {}
+
+    /// Called after every lease start or end, on the calling thread. One observer; a new one replaces the old.
+    func observe(_ changed: (@Sendable () -> Void)?) { observer.withLock { $0 = changed } }
 
     func begin(_ kind: Kind) -> UUID {
         let id = UUID()
         leases.withLock { $0[id] = kind }
+        observer.withLock { $0 }?()
         return id
     }
 
@@ -24,6 +30,7 @@ final class StudioActivity: Sendable {
         leases.withLock { active in
             if active[id] == kind { active.removeValue(forKey: id) }
         }
+        observer.withLock { $0 }?()
     }
 
     func isActive(_ kind: Kind) -> Bool {
