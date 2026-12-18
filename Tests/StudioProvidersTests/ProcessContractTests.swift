@@ -68,6 +68,31 @@ private func operation(_ prompt: String = "Private $(false)\nTiếng Việt") ->
                              command: command).failure == .invalidOutput)
 }
 
+@Test(arguments: [ProviderPurpose.sceneDraft, .sceneRepair, .sceneRevise])
+func scenePurposesRequireAnExactOneUseConsentAndKeepSeparateDeadline(purpose: ProviderPurpose) async throws {
+    let files = try FakeProcessDirectory()
+    defer { files.clean() }
+    let executable = try files.script("exec /bin/cat")
+    let changedExecutable = try files.script("exit 12")
+    let command = ProcessCommand(executable: executable, arguments: [])
+    let route = try #require(ProviderRoute(provider: .claude, capability: .scene))
+    let request = ProviderOperation(id: UUID(), baseRevisionID: UUID(), route: route, purpose: purpose, prompt: "approved scene")
+    let runner = ProviderProcess(storage: files.root)
+    let consent = ProviderConsent(approvingScene: request, identity: .init(executable: executable, version: "1.2.3")) { true }
+    #expect(route.capability.timeout == .seconds(240))
+    #expect(ProviderCapability.text.timeout == .seconds(120) && ProviderCapability.still.timeout == .seconds(300))
+    #expect(ProviderRoute(provider: .opencode, capability: .scene) == nil)
+    let wrongPurpose = ProviderOperation(id: request.id, baseRevisionID: request.baseRevisionID, route: route,
+                                         purpose: .plan, prompt: request.prompt)
+    #expect(await runner.run(wrongPurpose, consent: consent, command: command).failure == .denied)
+    #expect(await runner.run(request, consent: ProviderConsent(approving: request), command: command).failure == .denied)
+    #expect(await runner.run(request, consent: consent,
+                             command: ProcessCommand(executable: changedExecutable, arguments: [])).failure == .denied)
+    let result = try await runner.run(request, consent: consent, command: command).get()
+    #expect(result.stdout == Data(request.prompt.utf8))
+    #expect(await runner.run(request, consent: consent, command: command).failure == .denied)
+}
+
 @Test func outputLimitsDrainBothStreamsAndNegotiateNoRetry() async throws {
     let files = try FakeProcessDirectory()
     defer { files.clean() }

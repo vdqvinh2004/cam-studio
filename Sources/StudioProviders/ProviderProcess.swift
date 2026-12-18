@@ -50,9 +50,9 @@ struct ProviderProcess: Sendable {
                                    finish: (ProviderTranscript, URL) -> Result<Artifact, ProviderFailure>)
         throws(ProviderFailure) -> Artifact {
         guard !Task.isCancelled else { throw .cancelled }
-        guard (operation.purpose == .still) == (operation.route.capability == .still),
+        guard operation.purpose.capability == operation.route.capability,
               operation.route.capability == .still || operation.attachmentDigests.isEmpty,
-              consent.consume(for: operation) else { throw .denied }
+              consent.consume(for: operation, executable: command.executable) else { throw .denied }
         let stdin = Data(operation.prompt.utf8.prefix(65_537))
         guard !stdin.isEmpty, stdin.count <= 65_536 else { throw .invalidOutput }
         let deadline = ContinuousClock.now.advanced(by: min(timeout ?? operation.route.capability.timeout,
