@@ -53,19 +53,19 @@
     },
     "motion": {
       "ref": "mira",
-      "pose": "point",
+      "pose": "walk",
       "expression": "happy",
-      "x": 0.26,
-      "y": 0.16,
-      "size": 0.48
+      "x": 0.04,
+      "y": 0.83,
+      "size": 0.18
     },
     "review": {
       "ref": "mira",
       "pose": "point",
       "expression": "happy",
-      "x": 0.26,
-      "y": 0.16,
-      "size": 0.48
+      "x": 0.775,
+      "y": 0.36,
+      "size": 0.18
     }
   }
 }

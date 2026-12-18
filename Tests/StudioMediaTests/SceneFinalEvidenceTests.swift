@@ -37,12 +37,25 @@ struct SceneFinalEvidenceTests {
         for style in SceneReferenceFixtures.styles {
             let reference = try SceneReferenceFixtures.scene(style)
             let placement = try #require(fixture.placements[style])
-            let hero = SceneNode(id: "hero", kind: .character, x: placement.x, y: placement.y,
-                                 size: placement.size, ref: placement.ref, pose: placement.pose,
-                                 expression: placement.expression)
+            // Pixel reference keeps its native pixel knight; the host is removed there.
+            let nodes: [SceneNode]
+            if style == "pixel" {
+                nodes = reference.nodes
+            } else {
+                let motion = style == "motion"
+                    ? [SceneAnimationTrack(prop: "x", keys: [
+                        .init(t: 0, value: .number(placement.x)),
+                        .init(t: 1, value: .number(0.62)),
+                    ], ease: .linear)]
+                    : []
+                let hero = SceneNode(id: "hero", kind: .character, anim: motion, x: placement.x, y: placement.y,
+                                     size: placement.size, ref: placement.ref, pose: placement.pose,
+                                     expression: placement.expression)
+                nodes = reference.nodes + [hero]
+            }
             let scene = SceneV1(style: reference.style, palette: reference.palette,
                                 background: reference.background, lowres: reference.lowres,
-                                nodes: reference.nodes + [hero], camera: reference.camera,
+                                nodes: nodes, camera: reference.camera,
                                 effects: reference.effects)
             let shot = Shot(id: UUID(), range: .init(start: 0, end: 101),
                             visual: .init(template: .scene, palette: .neutral, layers: [.scene(scene)]))
