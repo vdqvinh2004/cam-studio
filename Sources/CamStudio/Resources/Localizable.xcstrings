@@ -395,7 +395,18 @@
     "The character proposal does not match the shipped character choices, so nothing was added to canon.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đề xuất nhân vật không khớp với các lựa chọn nhân vật đi kèm, nên không có gì được thêm vào kinh điển."}}}},
     "The project changed. Review the character proposal again.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Dự án đã thay đổi. Hãy xem xét lại đề xuất nhân vật."}}}},
     "The provider returned values outside the shipped character choices. Nothing was added to canon.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Nhà cung cấp trả về giá trị nằm ngoài các lựa chọn nhân vật đi kèm. Không có gì được thêm vào kinh điển."}}}},
-    "This provider route is not enabled and qualified for character proposals.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Phương thức nhà cung cấp này chưa được bật và chưa đủ điều kiện cho đề xuất nhân vật."}}}}
+    "This provider route is not enabled and qualified for character proposals.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Phương thức nhà cung cấp này chưa được bật và chưa đủ điều kiện cho đề xuất nhân vật."}}}},
+    "Close": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đóng"}}}},
+    "Minimize": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Thu nhỏ"}}}},
+    "Full Screen": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Toàn màn hình"}}}},
+    "Scroll up": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Cuộn lên"}}}},
+    "Scroll down": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Cuộn xuống"}}}},
+    "Page up": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Lên một trang"}}}},
+    "Page down": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Xuống một trang"}}}},
+    "Scroll left": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Cuộn sang trái"}}}},
+    "Scroll right": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Cuộn sang phải"}}}},
+    "Page left": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Sang trái một trang"}}}},
+    "Page right": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Sang phải một trang"}}}}
   },
   "version": "1.0"
 }

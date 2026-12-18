@@ -31,6 +31,7 @@ struct ReviewView: View {
         }
         .formStyle(.grouped)
         .frame(minWidth: 500, minHeight: 480)
+        .background(WindowAccessibilityBridge())
         .onChange(of: document.head?.id, initial: true) { workspace.loadBrief(from: document) }
         .onChange(of: cut?.id) {
             session.cancel()
@@ -81,10 +82,14 @@ struct ReviewView: View {
     private var briefSection: some View {
         @Bindable var workspace = workspace
         return Section(studioText("Product brief")) {
-            TextField(studioText("Product name"), text: $workspace.productName)
+            TextField(BriefAccessibility.productNameLabel, text: $workspace.productName)
+                .accessibilityLabel(BriefAccessibility.productNameLabel)
+                .accessibilityIdentifier("camstudio.brief.productName")
                 .disabled(hasCut || cut.flatMap { try? SeriesStore.pinnedCanon(in: document, for: $0)?.productName } != nil)
-            TextField(studioText("What should the review cover?"), text: $workspace.prompt, axis: .vertical)
+            TextField(BriefAccessibility.promptLabel, text: $workspace.prompt, axis: .vertical)
                 .lineLimit(3...7)
+                .accessibilityLabel(BriefAccessibility.promptLabel)
+                .accessibilityIdentifier("camstudio.brief.prompt")
                 .disabled(hasCut)
             if !hasCut {
                 Button(studioText("Accept Brief")) {

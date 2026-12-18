@@ -881,23 +881,28 @@ struct AudioPackConsentSection: View {
     }
 
     private func packRow(_ pack: AudioPackConsent.Pack, offer: AudioPackConsent.PackOffer) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let install = AudioPackAccessibility.installButton(for: pack)
+        return VStack(alignment: .leading, spacing: 4) {
             LabeledContent(pack == .music ? studioText("Music pack") : studioText("Preset voice pack"), value: offer.name)
             Text(offer.detail).font(.caption).foregroundStyle(.secondary)
             Text(String(format: studioText("Pack size: %@"), offer.sizeLabel))
-            ForEach(offer.termsURLs, id: \.self) { url in
-                Link(studioText("Pack terms and license"), destination: url)
+            ForEach(Array(offer.termsURLs.enumerated()), id: \.offset) { index, url in
+                let terms = AudioPackAccessibility.termsLink(for: pack, index: index)
+                Link(terms.label, destination: url)
+                    .accessibilityLabel(terms.label)
+                    .accessibilityIdentifier(terms.identifier)
             }
             if let reason = offer.unavailableReason {
                 Text(reason).font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("camstudio.packs.unavailable")
             }
-            Button(pack == .music ? studioText("Install Music Pack…") : studioText("Install Voice Pack…")) {
+            Button(install.label) {
                 do { try packs.beginConsent(for: pack) } catch {}
             }
+            .accessibilityLabel(install.label)
+            .accessibilityIdentifier(install.identifier)
             .disabled(!offer.installable || packs.installing != nil)
         }
-        .accessibilityIdentifier("camstudio.packs.\(pack.rawValue)")
     }
 
     private func consentSheet(_ pack: AudioPackConsent.Pack) -> some View {
