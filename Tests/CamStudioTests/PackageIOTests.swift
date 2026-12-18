@@ -1,3 +1,4 @@
+import CamKit
 import Darwin
 import Foundation
 import StudioCore
@@ -270,6 +271,7 @@ import Testing
             let parentInode = try inode(at: parent.path)
             var flushed: [ino_t] = []
             var stagedCount = 0
+            var parentProbeCount = 0
             var publishedToken: UUID?
             let saved = try ProjectPackageIO.save(original ?? fixture, to: url, expecting: originalToken,
                 beforePublish: {
@@ -280,6 +282,7 @@ import Testing
                     let paths = [root] + contents.compactMap { ($0 as? String).map { root + "/" + $0 } }
                     let byInode = try Dictionary(uniqueKeysWithValues: paths.map { (try inode(at: $0), $0) })
                     stagedCount = paths.count
+                    #expect(parentProbeCount == 1)
                     #expect(Set(flushed) == Set(byInode.keys))
                     #expect(flushed.count == stagedCount)
                     var seen: [String] = []
@@ -291,6 +294,10 @@ import Testing
                 }, sync: { fd, command in
                     #expect(command == F_FULLFSYNC)
                     let item = try inode(of: fd)
+                    if item == parentInode && parentProbeCount == 0 {
+                        parentProbeCount = 1
+                        return
+                    }
                     if item == parentInode {
                         #expect(flushed.count == stagedCount)
                         publishedToken = try ProjectPackageIO.manifestCoordinated(at: url).saveToken
@@ -300,6 +307,7 @@ import Testing
                     }
                     flushed.append(item)
                 })
+            #expect(parentProbeCount == 1)
             #expect(flushed.last == parentInode)
             #expect(flushed.count == stagedCount + 1)
             #expect(publishedToken == saved.graph.project.saveToken)
@@ -315,8 +323,15 @@ import Testing
             let original = try saveAndReopen(packageWithPhoto(), to: url)
             let next = try appendingRevision(to: original)
             let parentInode = try inode(at: parent.path)
+            var parentSyncs = 0
             let sync: ProjectPackageIO.Sync = { fd, _ in
-                if (try inode(of: fd) == parentInode) == failAfterRename { throw POSIXError(.EIO) }
+                if try inode(of: fd) == parentInode {
+                    parentSyncs += 1
+                    // The first parent flush probes the volume; the second follows publication.
+                    if failAfterRename && parentSyncs > 1 { throw POSIXError(.EIO) }
+                } else if !failAfterRename {
+                    throw POSIXError(.EIO)
+                }
             }
             func save() throws {
                 try ProjectPackageIO.save(next, to: url, expecting: original.graph.project.saveToken, sync: sync)
@@ -327,12 +342,87 @@ import Testing
                 #expect(try ProjectPackageIO.read(from: url).graph.project.headRevisionID == next.graph.project.headRevisionID)
                 let backup = try #require(try siblings().first { $0.hasSuffix(".tmp") })
                 try expectReopened(original, at: parent.appending(path: backup))
+                #expect(parentSyncs == 2)
             } else {
                 #expect(throws: POSIXError(.EIO), performing: save)
                 try expectReopened(original, at: url)
                 #expect(try siblings() == [url.lastPathComponent])
+                #expect(parentSyncs == 1)
             }
         }
+    }
+
+    @Test(arguments: [POSIXErrorCode.ENOTSUP, .EIO])
+    func unsupportedFullSyncVolumeIsDistinctFromIOFailure(code: POSIXErrorCode) throws {
+        try withPackageDirectory { directory in
+            let parent = directory.resolvingSymlinksInPath()
+            let url = parent.appending(path: "Photo.camstudio")
+            let original = try saveAndReopen(packageWithPhoto(), to: url)
+            let next = try appendingRevision(to: original)
+            let before = try ProjectPackageIO.read(from: url).graph.project
+            let sync: ProjectPackageIO.Sync = { _, _ in throw POSIXError(code) }
+            if code == .ENOTSUP {
+                #expect(throws: ProjectPackageIO.Issue.unsupportedSaveVolume) {
+                    try ProjectPackageIO.save(next, to: url, expecting: original.graph.project.saveToken, sync: sync)
+                }
+            } else {
+                #expect(throws: POSIXError(.EIO)) {
+                    try ProjectPackageIO.save(next, to: url, expecting: original.graph.project.saveToken, sync: sync)
+                }
+            }
+            #expect(try ProjectPackageIO.read(from: url).graph.project == before)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: parent.path) == [url.lastPathComponent])
+        }
+    }
+
+    @Test func unsupportedFullSyncDuringStagingLeavesPackageIntact() throws {
+        try withPackageDirectory { directory in
+            let parent = directory.resolvingSymlinksInPath()
+            let url = parent.appending(path: "Photo.camstudio")
+            let original = try saveAndReopen(packageWithPhoto(), to: url)
+            let next = try appendingRevision(to: original)
+            let before = try ProjectPackageIO.read(from: url).graph.project
+            let parentInode = try inode(at: parent.path)
+            let sync: ProjectPackageIO.Sync = { fd, _ in
+                if try inode(of: fd) != parentInode { throw POSIXError(.ENOTSUP) }
+            }
+            #expect(throws: ProjectPackageIO.Issue.unsupportedSaveVolume) {
+                try ProjectPackageIO.save(next, to: url, expecting: original.graph.project.saveToken, sync: sync)
+            }
+            #expect(try ProjectPackageIO.read(from: url).graph.project == before)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: parent.path) == [url.lastPathComponent])
+        }
+    }
+
+    @Test func unsupportedSaveVolumeExplainsLocalVolumeInBothLanguages() {
+        CamLanguage.$override.withValue(false) {
+            #expect(ProjectPackageIO.Issue.unsupportedSaveVolume.errorDescription ==
+                    "CamStudio can’t save to this volume because it doesn’t support secure disk flushes. Save the project to a supported local volume.")
+        }
+        CamLanguage.$override.withValue(true) {
+            #expect(ProjectPackageIO.Issue.unsupportedSaveVolume.errorDescription ==
+                    "CamStudio không thể lưu vào ổ đĩa này vì ổ đĩa không hỗ trợ ghi đồng bộ an toàn xuống đĩa. Hãy lưu dự án vào một ổ đĩa cục bộ được hỗ trợ.")
+        }
+    }
+
+    @Test func cancellationDuringHistoryValidationDoesNotPublish() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let manager = FileManager.default
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: directory) }
+        let url = directory.appending(path: "Review.camstudio")
+        let initial = try saveAndReopen(.empty(), to: url)
+        let next = try appendingRevision(to: initial)
+        let task = Task {
+            try ProjectPackageIO.save(next, to: url, expecting: initial.graph.project.saveToken,
+                                      beforePublish: {
+                                          withUnsafeCurrentTask { $0?.cancel() }
+                                          return ()
+                                      })
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(try ProjectPackageIO.read(from: url).graph.project == initial.graph.project)
+        #expect(try manager.contentsOfDirectory(atPath: directory.path) == [url.lastPathComponent])
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CAMSTUDIO_MEASURE_PACKAGE_SAVE"] == "1"))

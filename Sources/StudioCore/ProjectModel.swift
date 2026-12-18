@@ -196,6 +196,7 @@ public struct PackageGraph: Sendable {
     /// Pass the last accepted graph on save to reject history changes. The app separately compares the observed
     /// disk save token under file coordination. Moving the head for undo is not a history change.
     public func validate(extending previous: PackageGraph? = nil) throws {
+        try Task.checkCancellation()
         guard project.formatVersion == Project.currentFormatVersion else {
             throw ProjectValidationError.unsupportedFormat(project.formatVersion)
         }
@@ -208,14 +209,19 @@ public struct PackageGraph: Sendable {
         guard project.episodeIDs == head.snapshot.episodes.map(\.episodeID) else {
             throw ProjectValidationError.invalidEpisodeIndex
         }
-        try assets.forEach { try $0.validate() }
+        for asset in assets {
+            try Task.checkCancellation()
+            try asset.validate()
+        }
 
         let order = try ancestry(in: revisionsByID)
         var canonAncestry: [UUID: [Range<Int>]] = [:]
         for revision in revisions {
+            try Task.checkCancellation()
             if let interval = order[revision.id] { canonAncestry[revision.snapshot.canonRevisionID, default: []].append(interval) }
         }
         for episode in episodes {
+            try Task.checkCancellation()
             guard let origin = revisionsByID[episode.reference.revisionID],
                   let position = order[origin.id]?.lowerBound,
                   origin.snapshot.episodes.contains(episode.reference) else {
@@ -229,6 +235,7 @@ public struct PackageGraph: Sendable {
             }
         }
         for revision in revisions {
+            try Task.checkCancellation()
             let snapshot = revision.snapshot
             let episodeIDs = snapshot.episodes.map(\.episodeID)
             let parentIDs = revision.parentID.flatMap { revisionsByID[$0]?.snapshot.episodes.map(\.episodeID) } ?? []
@@ -244,6 +251,7 @@ public struct PackageGraph: Sendable {
                   }) else { throw ProjectValidationError.missingEpisode }
         }
         if let previous {
+            try Task.checkCancellation()
             guard previous.project.id == project.id else { throw ProjectValidationError.projectChanged }
             guard previous.project.saveToken != project.saveToken else { throw ProjectValidationError.saveTokenReused }
             guard previous.revisions.allSatisfy({ revisionsByID[$0.id] == $0 }),

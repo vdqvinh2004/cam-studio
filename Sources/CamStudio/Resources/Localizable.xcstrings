@@ -78,6 +78,7 @@
     "Approve Canon": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Duyệt dữ kiện của loạt video"}}}},
     "Approved": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đã duyệt"}}}},
     "CamStudio can’t open this damaged or unsafe project.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"CamStudio không thể mở dự án bị hỏng hoặc không an toàn này."}}}},
+    "CamStudio can’t save to this volume because it doesn’t support secure disk flushes. Save the project to a supported local volume.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"CamStudio không thể lưu vào ổ đĩa này vì ổ đĩa không hỗ trợ ghi đồng bộ an toàn xuống đĩa. Hãy lưu dự án vào một ổ đĩa cục bộ được hỗ trợ."}}}},
     "CamStudio couldn’t confirm the save reached disk. Reopen the project before saving again.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"CamStudio không thể xác nhận dự án đã được lưu xuống ổ đĩa. Hãy mở lại dự án trước khi lưu lần nữa."}}}},
     "CamStudio couldn’t save this project. The original hasn’t been replaced.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"CamStudio không thể lưu dự án này. Bản gốc chưa bị thay thế."}}}},
     "Cancel": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Hủy"}}}},

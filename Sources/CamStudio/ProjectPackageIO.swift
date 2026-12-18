@@ -15,7 +15,9 @@ struct ProjectPackage: Sendable {
     }
 
     func validate(extending previous: Self? = nil) throws {
+        try Task.checkCancellation()
         try graph.validate(extending: previous?.graph)
+        try Task.checkCancellation()
         try graph.validateCanon(canon, extending: previous?.canon ?? [])
         guard episodes.count == graph.episodes.count else { throw ProjectPackageIO.Issue.invalidLayout }
         if let previous, !previous.episodes.allSatisfy({ episodes[$0.key] == $0.value }) {
@@ -23,6 +25,7 @@ struct ProjectPackage: Sendable {
         }
         let canonByID = Dictionary(uniqueKeysWithValues: canon.map { ($0.id, $0) })
         for record in graph.episodes {
+            try Task.checkCancellation()
             guard let episode = episodes[record.reference],
                   episode.record(revisionID: record.reference.revisionID) == record,
                   let canon = canonByID[episode.canonRevisionID] else { throw ProjectPackageIO.Issue.invalidLayout }
@@ -121,6 +124,7 @@ private extension Shot {
 enum ProjectPackageIO {
     enum Issue: LocalizedError, Equatable {
         case invalidLayout, boundsExceeded, unsafeFile, saveConflict, unsupportedVersion, saveFailed, saveDurabilityUnconfirmed
+        case unsupportedSaveVolume
 
         var errorDescription: String? {
             switch self {
@@ -131,6 +135,8 @@ enum ProjectPackageIO {
             case .saveFailed: studioText("CamStudio couldn’t save this project. The original hasn’t been replaced.")
             case .saveDurabilityUnconfirmed:
                 studioText("CamStudio couldn’t confirm the save reached disk. Reopen the project before saving again.")
+            case .unsupportedSaveVolume:
+                studioText("CamStudio can’t save to this volume because it doesn’t support secure disk flushes. Save the project to a supported local volume.")
             }
         }
     }
@@ -267,10 +273,14 @@ enum ProjectPackageIO {
         }
     }
 
+    /// Stages a new package in a private sibling and publishes it with `renameatx_np`.
+    /// Cancellation is honored through staging and validation and immediately before rename;
+    /// after `renameatx_np` succeeds the new package is visible and cancellation cannot roll the save back.
     static func saveCoordinated(_ package: ProjectPackage, to destination: URL, original: URL?, expecting token: UUID?,
                                 publicationToken: UUID, beforePublish: () throws -> Void = {},
                                 onAssetWrite: ((String) throws -> Void)? = nil,
                                 sync: @escaping Sync = syncDescriptor) throws -> ProjectPackage {
+        try Task.checkCancellation()
         let target = destination.standardizedFileURL
         let base = original?.standardizedFileURL
         let manager = FileManager.default
@@ -278,6 +288,12 @@ enum ProjectPackageIO {
         let next = try package.selecting(head: package.graph.project.headRevisionID, token: publicationToken)
         // A killed writer can leave this private sibling. Only a live writer's rename publishes it.
         let parent = target.deletingLastPathComponent().resolvingSymlinksInPath()
+        // Probe the destination volume before staging so a filesystem without F_FULLFSYNC fails
+        // with the unsupported-volume error before any staged or published bytes are written.
+        try withDirectory(path: parent.path) { fd in
+            try performSync(fd, F_FULLFSYNC, sync)
+        }
+        try Task.checkCancellation()
         let staging = parent.appending(path: ".camstudio-\(UUID().uuidString).tmp")
         try manager.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         var discardStaging = true
@@ -287,7 +303,9 @@ enum ProjectPackageIO {
             previous = try readCoordinated(from: base, includingMedia: false)
         }
         try write(next, to: staging, base: base, previous: previous, onAssetWrite: onAssetWrite)
+        try Task.checkCancellation()
         try withDirectory(path: staging.path) { _ = try scan($0, sync: sync) }
+        try Task.checkCancellation()
         try beforePublish()
 
         // Compare after staging, under SwiftUI's (or the standalone caller's) write coordination.
@@ -298,6 +316,7 @@ enum ProjectPackageIO {
         } else if token != nil {
             throw Issue.saveConflict
         }
+        try Task.checkCancellation()
 
         let targetExists = try entryExists(at: target)
         if targetExists && !(target == base && token != nil) {
@@ -308,6 +327,9 @@ enum ProjectPackageIO {
         }
         let flags = targetExists ? UInt32(RENAME_SWAP) : UInt32(RENAME_EXCL)
         try withDirectory(path: parent.path) { fd in
+            // This is the final cancellation check. After renameatx_np succeeds the new package is
+            // published and cancellation can no longer roll the save back.
+            try Task.checkCancellation()
             guard renameatx_np(fd, staging.lastPathComponent, fd, target.lastPathComponent, flags) == 0 else {
                 throw posixError()
             }
@@ -333,6 +355,7 @@ enum ProjectPackageIO {
             try bytes.write(to: url, options: .withoutOverwriting)
         }
         func put(_ path: String, _ bytes: Data) throws {
+            try Task.checkCancellation()
             try budget.add(size: bytes.count, path: path)
             try writeBytes(bytes, to: root.appending(path: path))
         }
@@ -353,6 +376,7 @@ enum ProjectPackageIO {
         } ?? [:]
         guard snapshot.media.count == graph.assets.count else { throw Issue.invalidLayout }
         for asset in graph.assets {
+            try Task.checkCancellation()
             guard let bytes = snapshot.media[asset.digest] else { throw ProjectValidationError.missingAsset }
             guard bytes.count <= mediaLimit else { throw Issue.boundsExceeded }
             let path = try asset.relativePath()
@@ -406,9 +430,11 @@ enum ProjectPackageIO {
         var budget = Budget()
         var directoryCount = 0
         func visit(_ fd: Int32, parts: [String]) throws {
+            try Task.checkCancellation()
             directoryCount += 1
             guard directoryCount <= fileLimit + 5 else { throw Issue.boundsExceeded }
             try entries(in: fd) { name in
+                try Task.checkCancellation()
                 let components = parts + [name]
                 let path = components.joined(separator: "/")
                 var info = stat()
@@ -424,13 +450,15 @@ enum ProjectPackageIO {
                     try budget.add(size: size, path: path)
                     files[path] = size
                     if let sync {
-                        try withRegularFile(at: name, in: fd, size: size) { try sync($0, F_FULLFSYNC) }
+                        try withRegularFile(at: name, in: fd, size: size) {
+                            try performSync($0, F_FULLFSYNC, sync)
+                        }
                     }
                 default: throw Issue.unsafeFile
                 }
             }
             // Directory entries must reach disk after their files and subdirectories.
-            try sync?(fd, F_FULLFSYNC)
+            if let sync { try performSync(fd, F_FULLFSYNC, sync) }
         }
         try visit(root, parts: [])
         return files
@@ -536,6 +564,17 @@ enum ProjectPackageIO {
         if lstat(url.path, &info) == 0 { return true }
         if errno == ENOENT { return false }
         throw posixError()
+    }
+
+    private static func performSync(_ fd: Int32, _ command: Int32, _ sync: Sync) throws {
+        do { try sync(fd, command) }
+        catch let error where isUnsupportedFullSync(error) { throw Issue.unsupportedSaveVolume }
+    }
+
+    private static func isUnsupportedFullSync(_ error: any Error) -> Bool {
+        let error = error as NSError
+        guard error.domain == NSPOSIXErrorDomain else { return false }
+        return error.code == Int(ENOTSUP) || error.code == Int(EOPNOTSUPP)
     }
 
     private static func syncDescriptor(_ fd: Int32, _ command: Int32) throws {

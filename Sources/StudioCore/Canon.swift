@@ -219,6 +219,7 @@ public extension PackageGraph {
         var byID: [UUID: CanonRevision] = [:]
         let assets = try canonAssetIndex(assets)
         for snapshot in snapshots {
+            try Task.checkCancellation()
             guard byID.updateValue(snapshot, forKey: snapshot.id) == nil else { throw ProjectValidationError.duplicateCanon }
             _ = try snapshot.approved(assets: assets)
         }
