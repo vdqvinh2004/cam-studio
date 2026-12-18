@@ -19,6 +19,7 @@ public enum ShotRenderer {
         let input: SceneText.Input
         let language: EditionLanguage
         let assets: [MediaAdmission.Admitted]
+        let characters: [String: CharacterDefinition]
     }
 
     public struct Prepared: Sendable {
@@ -66,7 +67,7 @@ public enum ShotRenderer {
             let count = shot.range.end - shot.range.start
             let time = count <= 1 ? 0 : Double(frame - shot.range.start) / Double(count - 1)
             return try SceneRenderer.render(state.scene, input: state.input, language: state.language,
-                                            time: time, assets: state.assets)
+                                            time: time, assets: state.assets, characters: state.characters)
         }
 
         func draw(frame: Int, in context: CGContext) throws {
@@ -168,15 +169,18 @@ public enum ShotRenderer {
                                mode: Mode,
                                language: EditionLanguage = .en,
                                lines: [String: LocalizedText] = [:],
-                               facts: [String: LocalizedText] = [:]) throws -> Prepared {
+                               facts: [String: LocalizedText] = [:],
+                               characters: [String: CharacterDefinition] = [:],
+                               localizedProductName: LocalizedText? = nil) throws -> Prepared {
         let photo = try checkedPhoto(for: shot, productName: productName, assets: assets, mode: mode)
         if shot.visual.template == .scene {
             guard shot.visual.layers.count == 1,
                   case let .scene(scene)? = shot.visual.layers.first else { throw Issue.invalidVisual }
-            let input = SceneText.Input(productName: LocalizedText(en: productName, vi: productName),
+            let input = SceneText.Input(productName: localizedProductName ?? LocalizedText(en: productName, vi: productName),
                                         lines: lines, facts: facts)
             return Prepared(shot: shot, productName: productName, image: nil, illustrative: false,
-                            scene: .init(scene: scene, input: input, language: language, assets: assets))
+                            scene: .init(scene: scene, input: input, language: language, assets: assets,
+                                         characters: characters))
         }
         let image = try photo.map { try MediaAdmission.orientedPhoto($0.asset.bytes) }
         return Prepared(shot: shot, productName: productName, image: image, illustrative: photo?.illustrative ?? false)
