@@ -38,7 +38,7 @@ public enum ProviderAvailability: Equatable, Sendable {
 
 public enum ProviderFailure: Error, Equatable, Sendable {
     case missing, unsupported, signInNeeded, notCleared, denied, quotaBlocked, refused
-    case busy, providerUnavailable, invalidOutput, timeout, cancelled, unknownCompletion, ownershipUncertain
+    case busy, providerUnavailable, invalidOutput, invalidShotRanges, wrongScriptLineCount, timeout, cancelled, unknownCompletion, ownershipUncertain
 }
 
 public enum ProviderPurpose: Sendable {

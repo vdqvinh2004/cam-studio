@@ -52,6 +52,8 @@
     "The installed CLI cannot run this request safely.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"CLI đã cài đặt không thể chạy yêu cầu này một cách an toàn."}}}},
     "The project changed before the result arrived. No result was accepted.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Dự án đã thay đổi trước khi nhận được kết quả. Không có kết quả nào được chấp nhận."}}}},
     "The provider did not return a valid result for this project.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Nhà cung cấp không trả về kết quả hợp lệ cho dự án này."}}}},
+    "The provider returned the wrong number of script lines. No result was accepted.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Nhà cung cấp trả về sai số dòng lời thoại. Không có kết quả nào được chấp nhận."}}}},
+    "The provider's shot timing did not cover the 30-second video exactly. No result was accepted.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Thời lượng các cảnh do nhà cung cấp trả về không phủ đúng video 30 giây. Không có kết quả nào được chấp nhận."}}}},
     "The provider is unavailable. No result was accepted.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Nhà cung cấp không khả dụng. Không có kết quả nào được chấp nhận."}}}},
     "The provider refused this request.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Nhà cung cấp đã từ chối yêu cầu này."}}}},
     "The provider request timed out. No result was accepted.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Yêu cầu tới nhà cung cấp đã hết thời gian chờ. Không có kết quả nào được chấp nhận."}}}},

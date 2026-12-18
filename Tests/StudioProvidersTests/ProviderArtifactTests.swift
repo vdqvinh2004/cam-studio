@@ -104,11 +104,14 @@ private let planContext = ProviderPlanContext(episodeID: episodeID, canonRevisio
     var nested = original
     shots[0]["renderAssetDigest"] = NSNull()
     nested["shots"] = shots
-    for candidate in [unknown, stale, forged, nested] {
+    for candidate in [unknown, stale, nested] {
         let result = TextPlanning.decodePlan(fixtureTranscript(try envelope(.codex, payload: candidate)),
                                              operation: operation, context: planContext)
         #expect(result.failure == .invalidOutput)
     }
+    let ranged = TextPlanning.decodePlan(fixtureTranscript(try envelope(.codex, payload: forged)),
+                                         operation: operation, context: planContext)
+    #expect(ranged.failure == .invalidShotRanges)
     let stream = try envelope(.claude, payload: original)
     let duplicate = stream.replacingOccurrences(of: "\"version\":1", with: "\"version\":1,\"ver\\u0073ion\":1")
     #expect(duplicate != stream)
@@ -274,4 +277,39 @@ private func syntheticPNG() throws -> Data {
                                    authorization: authorization).failure == .denied)
     #expect(await adapter.generate(boundOperation, consent: ProviderConsent(approving: boundOperation),
                                    references: [reference], authorization: authorization).failure == nil)
+}
+
+/// Regression from the first live Claude run: inclusive ranges (0-299 ... 600-899) and one script line per edition.
+@Test func inclusiveRangesAndShortScriptsGetSpecificFailures() throws {
+    let fact = ProductFact(id: UUID(), text: .init(en: "Warm light.", vi: "Ánh đèn ấm."))
+    let context = ProviderPlanContext(episodeID: episodeID, canonRevisionID: canon,
+                                      brief: ProductBrief(text: brief.text, productName: brief.productName, facts: [fact]))
+    #expect(context.scriptLineCount == 2)
+    let operation = planOperation(.claude)
+    var payload = try planPayload()
+    func decode() throws -> Result<Episode, ProviderFailure> {
+        TextPlanning.decodePlan(fixtureTranscript(try envelope(.claude, payload: payload)), operation: operation, context: context)
+    }
+    // One line per edition although the brief has a fact.
+    #expect(try decode().failure == .wrongScriptLineCount)
+    var editions = try #require(payload["editions"] as? [[String: Any]])
+    for index in editions.indices {
+        var script = try #require(editions[index]["script"] as? [[String: Any]])
+        let language = editions[index]["language"] as? String == "vi" ? "vi" : "en"
+        script.append(["id": UUID().uuidString, "text": language == "vi" ? "Ánh đèn ấm." : "Warm light.",
+                       "factID": fact.id.uuidString])
+        editions[index]["script"] = script
+    }
+    payload["editions"] = editions
+    _ = try decode().get()
+    var shots = try #require(payload["shots"] as? [[String: Any]])
+    for index in shots.indices { shots[index]["range"] = ["start": index * 300, "end": index * 300 + 299] }
+    payload["shots"] = shots
+    #expect(try decode().failure == .invalidShotRanges)
+}
+
+@Test func planSchemaStatesHalfOpenRangesAndExactLineCount() throws {
+    let schema = String(decoding: try JSONSerialization.data(withJSONObject: TextPlanning.planSchema(lines: 3)), as: UTF8.self)
+    #expect(schema.contains("\"minItems\":3") && schema.contains("\"maxItems\":3"))
+    #expect(schema.contains("Half-open frame range") && schema.contains("last end is 900"))
 }

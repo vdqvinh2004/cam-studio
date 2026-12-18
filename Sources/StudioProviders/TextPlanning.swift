@@ -16,6 +16,9 @@ public struct ProviderPlanContext: Sendable {
         self.approvedFacts = approvedFacts
         self.selectedAssets = selectedAssets
     }
+
+    /// One exact product-name line plus one line per distinct reviewed fact in every edition.
+    public var scriptLineCount: Int { 1 + Set((brief.facts + approvedFacts).map(\.id)).count }
 }
 
 public struct ProviderEditContext: Sendable {
@@ -49,7 +52,7 @@ public struct TextPlanning: Sendable {
                      progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in }) async -> Result<Episode, ProviderFailure> {
         guard operation.purpose == .plan else { return .failure(.denied) }
         return await run(operation, consent: consent, authorization: authorization, explicitChoice: explicitChoice,
-                         shape: Self.planShape, progress: progress) { payload in
+                         shape: Self.planShape(lines: context.scriptLineCount), progress: progress) { payload in
             Self.plan(payload, operation: operation, context: context)
         }
     }
@@ -82,7 +85,7 @@ public struct TextPlanning: Sendable {
                            context: ProviderPlanContext) -> Result<Episode, ProviderFailure> {
         guard operation.route.capability == .text, operation.purpose == .plan else { return .failure(.denied) }
         return Result { () throws(ProviderFailure) -> [String: Any] in
-            try TextCLICommand.payload(from: transcript, provider: operation.route.provider, shape: planShape)
+            try TextCLICommand.payload(from: transcript, provider: operation.route.provider, shape: planShape(lines: context.scriptLineCount))
         }.flatMap { plan($0, operation: operation, context: context) }
     }
 
@@ -91,6 +94,14 @@ public struct TextPlanning: Sendable {
         Result { () throws(ProviderFailure) -> Episode in
             let output: PlanOutput = try decode(payload)
             guard output.version == 1, output.baseRevisionID == operation.baseRevisionID else { throw .invalidOutput }
+            // Half-open [start, end): contiguous from frame 0 to exactly the episode length.
+            var next = 0
+            for shot in output.shots {
+                guard shot.range.start == next, shot.range.end > next else { throw .invalidShotRanges }
+                next = shot.range.end
+            }
+            guard (3...5).contains(output.shots.count), next == Episode.frameCount else { throw .invalidShotRanges }
+            guard output.editions.allSatisfy({ $0.script.count == context.scriptLineCount }) else { throw .wrongScriptLineCount }
             let episode = Episode(id: output.id, brief: context.brief, canonRevisionID: output.canonRevisionID,
                                   shots: output.shots, editions: output.editions)
             do {
@@ -147,7 +158,9 @@ public struct TextPlanning: Sendable {
     private static let grade: ProviderShape = .anyOf([.literal("neutral"), .literal("darker"), .literal("brighter")])
     private static let language: ProviderShape = .anyOf([.literal("en"), .literal("vi")])
 
-    private static let planShape: ProviderShape = {
+    static func planSchema(lines: Int) -> [String: Any] { planShape(lines: lines).schema }
+
+    private static func planShape(lines: Int) -> ProviderShape {
         let layer: ProviderShape = .anyOf([
             .object(["photo": .object(["_0": .object(["assetDigest": .string, "illustrative": .boolean])])]),
             .object(["productName": .object([:])]), .object(["accent": .object([:])]),
@@ -157,12 +170,20 @@ public struct TextPlanning: Sendable {
             "palette": .anyOf([.literal("neutral"), .literal("warm"), .literal("cool")]), "grade": grade,
             "layers": .array(layer), "keyframes": .array(.object(["frame": .integer, "scale": .number, "x": .number, "y": .number])),
         ])
-        let shot: ProviderShape = .object(["id": .string, "range": .object(["start": .integer, "end": .integer]), "visual": visual])
+        let range: ProviderShape = .described(
+            "Half-open frame range [start, end): end is exclusive and equals the next shot's start. The first start is 0 and the last end is \(Episode.frameCount). Example: {\"start\":0,\"end\":300} then {\"start\":300,\"end\":600}.",
+            .object(["start": .integer, "end": .integer]))
+        let shot: ProviderShape = .object(["id": .string, "range": range, "visual": visual])
         let line: ProviderShape = .object(["id": .string, "text": .string, "factID": .anyOf([.string, .null])])
-        let edition: ProviderShape = .object(["language": language, "script": .array(line), "captions": .array(.null)])
+        let script: ProviderShape = .described(
+            "Exactly \(lines) lines: the exact product name, then each reviewed fact once, verbatim in this edition's language with its fact ID.",
+            .sized(.array(line), min: lines, max: lines))
+        let edition: ProviderShape = .object(["language": language, "script": script, "captions": .array(.null)])
         return .object(["version": .integer, "baseRevisionID": .string, "id": .string, "canonRevisionID": .string,
-                        "shots": .array(shot), "editions": .array(edition)])
-    }()
+                        "shots": .described("3 to 5 shots covering frames 0 to \(Episode.frameCount) with no gaps.",
+                                            .sized(.array(shot), min: 3, max: 5)),
+                        "editions": .array(edition)])
+    }
 
     private static let editShape: ProviderShape = {
         let preset: ProviderShape = .object(["engine": .string, "modelRevision": .string, "preset": .string])
