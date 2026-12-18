@@ -46,7 +46,8 @@ private actor CharacterCapture {
         ])
         let characterVisual = ShotVisual(template: .scene, palette: .neutral, layers: [.scene(scene)])
         var shots = planned.shots
-        shots[0] = Shot(id: shots[0].id, range: .init(start: 0, end: 2), visual: characterVisual)
+        shots[0] = Shot(id: shots[0].id, range: .init(start: 0, end: 2), visual: characterVisual,
+                        sceneValidation: .init())
         shots[1] = Shot(id: shots[1].id, range: .init(start: 2, end: 450), visual: shots[1].visual)
         shots[2] = Shot(id: shots[2].id, range: .init(start: 450, end: 900), visual: shots[2].visual)
         let withScene = Episode(id: planned.id, brief: planned.brief, canonRevisionID: planned.canonRevisionID,

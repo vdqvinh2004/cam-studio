@@ -112,6 +112,7 @@ struct ReviewProviderClient: Sendable {
     @ObservationIgnored private var sceneBatch: ProviderBatchConsent?
     @ObservationIgnored private var lastSceneJSON: String?
     @ObservationIgnored private var activeSceneTicket: UUID?
+    @ObservationIgnored private var activeSceneAcceptTicket: UUID?
     @ObservationIgnored private var activeSceneSnapshot: SceneSnapshot?
     var isSceneRunning: Bool { sceneTask != nil }
     var sceneFollowUpKind: SceneFollowUpKind? {
@@ -458,17 +459,18 @@ struct ReviewProviderClient: Sendable {
         let canon = try SeriesStore.pinnedCanon(in: document, for: episode)
         let scopedStyle = SceneStyle(rawValue: style.rawValue) ?? .review
         let assets = document.package.graph.assets
-        let context = Self.sceneValidationContext(for: episode, canon: canon, assets: assets, language: language, style: scopedStyle)
-        let approvedFacts = canon?.productFacts ?? episode.brief.facts
+        let context = Self.sceneValidationContext(for: episode, canon: canon, assets: assets, style: scopedStyle)
+        let approvedFacts = episode.sceneProductFacts(approvedFacts: canon?.productFacts ?? [])
         let inputs = SceneApprovalInputs(shotBrief: episode.brief.text,
                                          approvedFacts: approvedFacts.map { $0.text[language] },
                                          characterNames: canon?.characters.keys.sorted() ?? [],
                                          permittedPoseExpressionIDs: [])
         let request = SceneApprovalRequest(route: route, identity: identity, shotID: shotID,
                                            baseRevisionID: base.id, style: style, inputs: inputs, context: context)
-        let productName = context.productName ?? episode.brief.productName
+        let productName = episode.brief.productName
+        let slots = episode.sceneTextSlots(approvedFacts: canon?.productFacts ?? [])
         let lintInput = SceneLint.Input(productName: LocalizedText(en: productName, vi: productName),
-                                        lines: context.lineTexts ?? [:], facts: context.factTexts ?? [:])
+                                        lines: slots.lines, facts: slots.facts)
         let operation = ProviderOperation(id: UUID(), baseRevisionID: base.id, route: route, purpose: .sceneDraft,
                                           prompt: try Self.scenePrompt(style: style, inputs: inputs,
                                                                        followUp: nil, baseRevisionID: base.id))
@@ -583,6 +585,7 @@ struct ReviewProviderClient: Sendable {
         guard let job = sceneTask else { return }
         sceneBatch?.cancel()
         activeSceneTicket = nil
+        activeSceneAcceptTicket = nil
         sceneTask = nil
         job.cancel()
         if let snapshot = activeSceneSnapshot { restoreScene(snapshot) }
@@ -704,6 +707,7 @@ struct ReviewProviderClient: Sendable {
     /// Discard only the preview candidate; the accepted cut and document revision are never changed here.
     func discardSceneCandidate() {
         activeSceneTicket = nil
+        activeSceneAcceptTicket = nil
         activeSceneSnapshot = nil
         sceneTask?.cancel()
         sceneTask = nil
@@ -721,7 +725,8 @@ struct ReviewProviderClient: Sendable {
     /// with the hashed shot render asset. Until this succeeds the document is untouched.
     @discardableResult
     func acceptSceneCandidate(_ candidate: SceneCandidate, in document: StudioDocument, undo: UndoManager,
-                              activity: ProviderActivity = ProviderActivity()) -> Task<Void, Never>? {
+                              activity: ProviderActivity = ProviderActivity(),
+                              studioActivity: StudioActivity = .shared) -> Task<Void, Never>? {
         guard !isRunning, !isEditing, sceneTask == nil, sceneStatus == .ready,
               sceneCandidate?.id == candidate.id else { return nil }
         guard let base = document.head, base.id == candidate.baseRevisionID,
@@ -746,9 +751,19 @@ struct ReviewProviderClient: Sendable {
         let characters = canon?.characters ?? [:]
         let mode = ReviewExportController.renderMode(for: episode, assets: graph)
         guard activity.claim(candidate.id) else { sceneStatus = .failure(.busy); return nil }
+        let ticket = UUID()
+        activeSceneAcceptTicket = ticket
+        let lease = studioActivity.begin(.rendering)
         sceneStatus = .accepting
         let job = Task { [self] in
-            defer { activity.release(candidate.id); sceneTask = nil }
+            defer {
+                studioActivity.end(.rendering, lease)
+                activity.release(candidate.id)
+                if activeSceneAcceptTicket == ticket {
+                    activeSceneAcceptTicket = nil
+                    sceneTask = nil
+                }
+            }
             do {
                 let witness = try await document.captureDiskBase()
                 let digests = Set(episode.record(revisionID: UUID()).assetDigests).union(intent.prospectiveInputAssetDigests)
@@ -756,12 +771,15 @@ struct ReviewProviderClient: Sendable {
                 let rendered = try await SelectiveRender.apply(intent, to: episode,
                                                                acceptedHead: candidate.baseRevisionID,
                                                                approvedScope: scope, assets: admitted, approvedFacts: facts,
-                                                               mode: mode, characters: characters)
+                                                               mode: mode, characters: characters,
+                                                               sceneValidation: candidate.validation)
                 try await document.commit(checking: witness) {
-                    guard self.sceneCandidate?.id == candidate.id,
+                    guard self.activeSceneAcceptTicket == ticket,
+                          self.sceneCandidate?.id == candidate.id,
                           document.head?.id == candidate.baseRevisionID,
                           document.activeEpisode?.id == candidate.episodeID,
                           document.editEpoch == candidate.epoch else { throw ProjectPackageIO.Issue.saveConflict }
+                    try Task.checkCancellation()
                     try intent.validateResult(rendered.episode, against: episode,
                                               acceptedHead: candidate.baseRevisionID, assets: graph)
                     try self.commit(rendered.episode, adding: rendered.createdAssets, in: document, undo: undo)
@@ -775,6 +793,7 @@ struct ReviewProviderClient: Sendable {
                     self.observeEditHistory(undo)
                 }
             } catch {
+                guard activeSceneAcceptTicket == ticket else { return }
                 if error as? ProjectPackageIO.Issue == .saveConflict || error as? ScopedEditError == .staleBase
                     || error as? SelectiveRender.Issue == .scopeChanged { sceneStatus = .stale }
                 else if Task.isCancelled || error is CancellationError { sceneStatus = .failure(.cancelled) }
@@ -791,30 +810,9 @@ struct ReviewProviderClient: Sendable {
     }
 
     private static func sceneValidationContext(for episode: Episode, canon: ApprovedCanon?, assets: [Asset],
-                                                language: EditionLanguage, style: SceneStyle) -> SceneValidationContext {
-        let assetInfo = assets.reduce(into: [String: SceneValidationContext.AssetInfo]()) { result, asset in
-            result[asset.digest] = .init(kind: asset.kind.rawValue,
-                                         exportUse: asset.exportUse == .cleared ? "cleared" : "pending")
-        }
-        let facts = canon?.productFacts ?? episode.brief.facts
-        let factTexts = facts.reduce(into: [String: LocalizedText]()) { $0[$1.id.uuidString] = $1.text }
-        var lineTexts: [String: LocalizedText] = [:]
-        for edition in episode.editions {
-            for line in edition.script {
-                let id = line.id.uuidString
-                let existing = lineTexts[id]
-                let en = edition.language == .en ? line.text : existing?.en ?? line.text
-                let vi = edition.language == .vi ? line.text : existing?.vi ?? line.text
-                lineTexts[id] = LocalizedText(en: en, vi: vi)
-            }
-        }
-        let characterChoices = (canon?.characters ?? [:]).mapValues {
-            SceneValidationContext.CharacterChoices(poses: $0.poses, expressions: $0.expressions)
-        }
-        return SceneValidationContext(lines: lineTexts.keys.sorted(), facts: factTexts.keys.sorted(),
-                                      characters: characterChoices, assets: assetInfo, releasedStyles: Set([style]),
-                                      productName: canon?.productName ?? episode.brief.productName,
-                                      lineTexts: lineTexts, factTexts: factTexts)
+                                                style: SceneStyle) -> SceneValidationContext {
+        episode.sceneValidationContext(approvedFacts: canon?.productFacts ?? [], assets: assets,
+                                       characters: canon?.characters ?? [:], releasedStyles: [style])
     }
 
     private static func scenePrompt(style: StyleRelease.Style, inputs: SceneApprovalInputs,

@@ -97,7 +97,8 @@ import Testing
         let first = shots[0]
         let visual = ShotVisual(template: .scene, palette: .neutral, layers: [.scene(scene)],
                                 keyframes: scene.cameraKeyframes(frameCount: first.range.end - first.range.start))
-        shots[0] = Shot(id: first.id, range: first.range, visual: visual, renderAssetDigest: first.renderAssetDigest)
+        shots[0] = Shot(id: first.id, range: first.range, visual: visual, renderAssetDigest: first.renderAssetDigest,
+                        sceneValidation: .init())
         let updated = Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID,
                               shots: shots, editions: episode.editions)
         var episodes = base.episodes

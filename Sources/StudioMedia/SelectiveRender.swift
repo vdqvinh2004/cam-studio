@@ -18,7 +18,8 @@ public enum SelectiveRender {
                                         measuredRanges: [UUID: AudioSampleRange] = [:],
                                         acceptedMusic: MediaAdmission.Admitted? = nil,
                                         acceptedEffects: [ReviewAudio.EffectCue] = [],
-                                        characters: [String: CharacterDefinition] = [:]) async throws -> Candidate {
+                                        characters: [String: CharacterDefinition] = [:],
+                                        sceneValidation: ValidationReport? = nil) async throws -> Candidate {
         try Task.checkCancellation()
         let records = assets.map(\.asset)
         let scope = try intent.scope(in: episode, acceptedHead: acceptedHead, assets: records,
@@ -30,6 +31,7 @@ public enum SelectiveRender {
         var editions = episode.editions
         let sceneSlots = ReviewExport.sceneTextSlots(for: episode, approvedFacts: approvedFacts)
         let sceneLanguage = episode.edition(.en)?.language ?? episode.editions.first?.language ?? .en
+        let sceneContext = episode.sceneValidationContext(approvedFacts: approvedFacts, assets: records, characters: characters)
         let output: MediaAdmission.Admitted
         switch intent.operation {
         case let .gradeScene(shotID, grade):
@@ -43,7 +45,11 @@ public enum SelectiveRender {
                                                        mode: mode, language: sceneLanguage,
                                                        lines: sceneSlots.lines, facts: sceneSlots.facts,
                                                        characters: characters)
-            shots[i] = Shot(id: shotID, range: original.range, visual: replacement, renderAssetDigest: output.asset.digest)
+            let report = visual.layers.compactMap { layer -> SceneV1? in
+                if case let .scene(scene) = layer { scene } else { nil }
+            }.first.map { SceneValidator.validate($0, context: sceneContext, mode: .draft) }
+            shots[i] = Shot(id: shotID, range: original.range, visual: replacement, renderAssetDigest: output.asset.digest,
+                            sceneValidation: report)
         case let .changeNarrator(language, voice):
             guard scope.targetIDs == [.narration(language: language)],
                   scope.dependentIDs.contains(.captions(language: language)), scope.dependentIDs.contains(.mix(language: language)),
@@ -67,7 +73,10 @@ public enum SelectiveRender {
                                                        mode: mode, language: sceneLanguage,
                                                        lines: sceneSlots.lines, facts: sceneSlots.facts,
                                                        characters: characters)
-            shots[i] = Shot(id: shotID, range: original.range, visual: replacement, renderAssetDigest: output.asset.digest)
+            let report = sceneValidation?.isPass == true
+                ? sceneValidation! : SceneValidator.validate(scene, context: sceneContext, mode: .draft)
+            shots[i] = Shot(id: shotID, range: original.range, visual: replacement, renderAssetDigest: output.asset.digest,
+                            sceneValidation: report)
         }
         try Task.checkCancellation()
         let candidate = Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID,

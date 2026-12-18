@@ -63,7 +63,7 @@ import Testing
             shots[0] = Shot(id: first.id, range: first.range,
                             visual: .init(template: .scene, palette: .neutral, layers: [.scene(scene)],
                                           keyframes: scene.cameraKeyframes(frameCount: first.range.end - first.range.start)),
-                            renderAssetDigest: first.renderAssetDigest)
+                            renderAssetDigest: first.renderAssetDigest, sceneValidation: .init())
             let updated = Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID,
                                   shots: shots, editions: episode.editions)
             var episodes = base.episodes
