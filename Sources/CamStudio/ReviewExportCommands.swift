@@ -227,7 +227,7 @@ struct ReviewExportRequest: Equatable, Sendable {
         do { _ = try ReviewExport.srt(for: edition) } catch { return .blocked(.invalidCut) }
         do {
             try episode.validatePlan(expectedBrief: episode.brief, approvedFacts: approvedFacts, assets: assets,
-                                     characters: characters)
+                                     characters: characters, requirePairedScriptLines: episode.hasSceneShot)
         } catch { return .blocked(.invalidCut) }
         return .ready(ReviewExportRequest(episode: episode, edition: edition, language: language))
     }

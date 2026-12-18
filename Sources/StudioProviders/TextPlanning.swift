@@ -198,11 +198,14 @@ public struct TextPlanning: Sendable {
         let range: ProviderShape = .described(
             "Half-open frame range [start, end): end is exclusive and equals the next shot's start. The first start is 0 and the last end is \(Episode.frameCount). Example: {\"start\":0,\"end\":300} then {\"start\":300,\"end\":600}.",
             .object(["start": .integer, "end": .integer]))
-        let newID: ProviderShape = .described("A fresh UUID (8-4-4-4-12 hexadecimal digits), not a numbered label.", .uuid)
-        let shot: ProviderShape = .object(["id": newID, "range": range, "visual": visual])
-        let line: ProviderShape = .object(["id": newID, "text": .string, "factID": .anyOf([.uuid, .null])])
+        let shotID: ProviderShape = .described("A fresh UUID (8-4-4-4-12 hexadecimal digits), not a numbered label.", .uuid)
+        let shot: ProviderShape = .object(["id": shotID, "range": range, "visual": visual])
+        let lineID: ProviderShape = .described(
+            "A UUID shared by the corresponding script line in both en and vi editions: each script line uses the same id in en and vi, not a numbered label.",
+            .uuid)
+        let line: ProviderShape = .object(["id": lineID, "text": .string, "factID": .anyOf([.uuid, .null])])
         let script: ProviderShape = .described(
-            "Exactly \(lines) lines: the exact product name, then each reviewed fact once, verbatim in this edition's language with its fact ID.",
+            "Exactly \(lines) lines: the exact product name, then each reviewed fact once, in the same order, verbatim in this edition's language with its fact ID. Corresponding lines in the en and vi scripts must use the same id, matching one-to-one by position.",
             .array(line)) // Claude's schema does not support exact array lengths; validate locally.
         let edition: ProviderShape = .object(["language": language, "script": script, "captions": .array(.null)])
         return .object(["version": .integer, "baseRevisionID": .uuid, "id": .uuid, "canonRevisionID": .uuid,

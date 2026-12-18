@@ -246,6 +246,16 @@ public struct Episode: Codable, Equatable, Sendable {
 
     public func edition(_ language: EditionLanguage) -> CutEdition? { editions.first { $0.language == language } }
 
+    /// True when a shot uses the 002 scene template and therefore resolves script line slots through paired editions.
+    public var hasSceneShot: Bool {
+        shots.contains { shot in
+            shot.visual.layers.contains { layer in
+                if case .scene = layer { return true }
+                return false
+            }
+        }
+    }
+
     /// Pairs script lines across language editions only when their explicit line ID matches one-to-one
     /// with the same claim identity in every edition. Unpaired, conflicting or position-only lines are
     /// omitted so scenes referencing them are refused as bad references.
@@ -330,39 +340,45 @@ public struct Episode: Codable, Equatable, Sendable {
             if edition.mixAssetDigest != nil { throw .init(.unexpectedOutput, path + ".mixAssetDigest", "mixes are not allowed in plans") }
         }
         try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets,
-                     characters: characters, quality: .plan)
+                     characters: characters, quality: .plan, requirePairedScriptLines: true)
     }
 
     public func validatePlan(expectedBrief: ProductBrief, approvedFacts: [ProductFact] = [], assets: [Asset],
-                             characters: [String: CharacterDefinition] = [:]) throws {
+                             characters: [String: CharacterDefinition] = [:],
+                             requirePairedScriptLines: Bool = true) throws {
         do throws(CutPlanViolation) {
             try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets,
-                         characters: characters, quality: .plan)
+                         characters: characters, quality: .plan,
+                         requirePairedScriptLines: requirePairedScriptLines)
         } catch { throw error.error }
     }
 
     public func validateCompleted(expectedBrief: ProductBrief, approvedFacts: [ProductFact] = [], assets: [Asset],
-                                  characters: [String: CharacterDefinition] = [:]) throws {
+                                  characters: [String: CharacterDefinition] = [:],
+                                  requirePairedScriptLines: Bool = true) throws {
         do throws(CutPlanViolation) {
             try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets,
-                         characters: characters, quality: .completed)
+                         characters: characters, quality: .completed,
+                         requirePairedScriptLines: requirePairedScriptLines)
         } catch { throw error.error }
     }
 
     /// Drafts may be empty or have one edition; every populated field is still validated.
     public func validateDraft(expectedBrief: ProductBrief, approvedFacts: [ProductFact] = [], assets: [Asset],
-                              characters: [String: CharacterDefinition] = [:]) throws {
+                              characters: [String: CharacterDefinition] = [:],
+                              requirePairedScriptLines: Bool = true) throws {
         do throws(CutPlanViolation) {
             try validate(expectedBrief: expectedBrief, approvedFacts: approvedFacts, assets: assets,
-                         characters: characters, quality: .draft)
+                         characters: characters, quality: .draft,
+                         requirePairedScriptLines: requirePairedScriptLines)
         } catch { throw error.error }
     }
 
     private enum Quality { case draft, plan, completed }
 
     private func validate(expectedBrief: ProductBrief, approvedFacts: [ProductFact], assets: [Asset],
-                          characters: [String: CharacterDefinition], quality: Quality)
-        throws(CutPlanViolation) {
+                          characters: [String: CharacterDefinition], quality: Quality,
+                          requirePairedScriptLines: Bool) throws(CutPlanViolation) {
         guard brief == expectedBrief else { throw .init(.invalidBrief, "$.brief", "must match the approved brief") }
         guard validCutText(brief.text, limit: 8192) else { throw .init(.invalidBrief, "$.brief.text", "invalid brief text") }
         guard validCutText(brief.productName, limit: 256) else { throw .init(.invalidBrief, "$.brief.productName", "invalid product name") }
@@ -379,6 +395,9 @@ public struct Episode: Codable, Equatable, Sendable {
             guard assetsByDigest.updateValue(asset, forKey: asset.digest) == nil else {
                 throw .init(.duplicateAsset, "$.selectedAssets[\(i)].digest", "duplicate asset digest")
             }
+        }
+        if requirePairedScriptLines {
+            try validatePairedScriptLineIDs(in: editions)
         }
         let sceneContexts = sceneValidationContexts(productName: expectedBrief.productName, facts: facts,
                                                     assets: assetsByDigest, characters: characters)
@@ -410,6 +429,24 @@ public struct Episode: Codable, Equatable, Sendable {
         for (i, edition) in editions.enumerated() {
             try edition.validate(productName: expectedBrief.productName, facts: facts, assets: assetsByDigest,
                                  completed: quality == .completed, path: "$.editions[\(i)]")
+        }
+    }
+
+    /// Pairing is only possible when EN and VI scripts carry the same line IDs in corresponding positions.
+    private func validatePairedScriptLineIDs(in editions: [CutEdition]) throws(CutPlanViolation) {
+        guard editions.filter({ $0.language == .en }).count == 1,
+              editions.filter({ $0.language == .vi }).count == 1,
+              let enIndex = editions.firstIndex(where: { $0.language == .en }),
+              let viIndex = editions.firstIndex(where: { $0.language == .vi }) else { return }
+        let en = editions[enIndex].script
+        let vi = editions[viIndex].script
+        guard en.count == vi.count else {
+            throw .init(.invalidEditions, "$.editions[\(viIndex)].script",
+                        "expected \(en.count) script lines with IDs matching the EN edition")
+        }
+        for index in en.indices where en[index].id != vi[index].id {
+            throw .init(.invalidEditions, "$.editions[\(viIndex)].script[\(index)].id",
+                        "must match the EN edition's script line ID")
         }
     }
 

@@ -136,8 +136,9 @@ private struct FourShotFixture {
                                layers: [.accent, .productName]),
                  renderAssetDigest: preserved[index].asset.digest)
         }
+        let lineID = UUID()
         let editions = [EditionLanguage.en, .vi].map { language in
-            CutEdition(language: language, script: [ScriptLine(id: UUID(), text: brief.productName)])
+            CutEdition(language: language, script: [ScriptLine(id: lineID, text: brief.productName)])
         }
         episode = Episode(id: UUID(), brief: brief, canonRevisionID: UUID(), shots: shots, editions: editions)
     }

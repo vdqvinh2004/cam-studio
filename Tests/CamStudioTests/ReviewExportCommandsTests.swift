@@ -250,15 +250,18 @@ private func temporaryExportFolder() throws -> URL {
     return folder
 }
 
-func exportFixturePackage(extending base: ProjectPackage = .empty(), languages: [EditionLanguage] = [.en, .vi]) throws -> ProjectPackage {
+func exportFixturePackage(extending base: ProjectPackage = .empty(), languages: [EditionLanguage] = [.en, .vi],
+                          separateEditionLineIDs: Bool = false) throws -> ProjectPackage {
     let canon = try #require(base.graph.canonRevisionIDs.first)
     let name = "Đèn Mini"
     let fact = ProductFact(id: UUID(), text: .init(en: "Warm light.", vi: "Ánh đèn ấm."))
     var assets: [Asset] = []
     var media: [String: Data] = [:]
+    let productLineID = UUID(), factLineID = UUID()
     let editions = try languages.map { language -> CutEdition in
-        let nameLine = ScriptLine(id: UUID(), text: name)
-        let claim = ScriptLine(id: UUID(), text: fact.text[language], factID: fact.id)
+        let nameLine = ScriptLine(id: separateEditionLineIDs ? UUID() : productLineID, text: name)
+        let claim = ScriptLine(id: separateEditionLineIDs ? UUID() : factLineID,
+                               text: fact.text[language], factID: fact.id)
         let script = [nameLine, claim]
         let frequency: Double = language == .en ? 700 : 900
         let narration = try FixtureMediaCache.recording("fixture-recording-\(language.rawValue)") {

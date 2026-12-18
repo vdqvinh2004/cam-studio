@@ -14,6 +14,7 @@ import Testing
         let pending = try session.preparePlan(via: provider, visuals: .photosAndGraphics, selectedPhotos: [], in: document)
         #expect(pending.operation.prompt.contains(episode.brief.text))
         #expect(pending.operation.prompt.contains(episode.id.uuidString))
+        #expect(pending.operation.prompt.contains("same id in the en and vi editions"))
         #expect(pending.operation.attachmentDigests.isEmpty)
         #expect(document.activeEpisode == episode)
         let plan = candidate(for: episode)
@@ -208,7 +209,8 @@ import Testing
             Shot(id: UUID(), range: .init(start: i * 300, end: (i + 1) * 300),
                  visual: .init(template: .productCard, palette: .neutral, layers: [.productName]))
         }
-        let editions = [EditionLanguage.en, .vi].map { CutEdition(language: $0, script: [.init(id: UUID(), text: episode.brief.productName)]) }
+        let lineID = UUID()
+        let editions = [EditionLanguage.en, .vi].map { CutEdition(language: $0, script: [.init(id: lineID, text: episode.brief.productName)]) }
         return Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID, shots: shots, editions: editions)
     }
 }

@@ -11,12 +11,14 @@ private let episodeID = UUID(uuidString: "6153a4d4-8dee-4e19-acb2-ddb972b5562b")
 private let canon = UUID(uuidString: "33f05bdd-3ef5-47f3-bc72-89ec5289116c")!
 private let brief = ProductBrief(text: "Review this lamp", productName: "Đèn Lúa")
 
+private let productLineID = UUID()
+
 private func plannedEpisode() -> Episode {
     Episode(id: episodeID, brief: brief, canonRevisionID: canon, shots: (0..<3).map { index in
         Shot(id: UUID(), range: FrameRange(start: index * 300, end: (index + 1) * 300),
              visual: ShotVisual(template: .productCard, palette: .warm, layers: [.productName]))
     }, editions: [.en, .vi].map { language in
-        CutEdition(language: language, script: [ScriptLine(id: UUID(), text: brief.productName)])
+        CutEdition(language: language, script: [ScriptLine(id: productLineID, text: brief.productName)])
     })
 }
 
@@ -134,9 +136,10 @@ private let planContext = ProviderPlanContext(episodeID: episodeID, canonRevisio
                                       brief: ProductBrief(text: brief.text, productName: brief.productName, facts: facts))
     var original = try planPayload()
     var approvedEditions = try #require(original["editions"] as? [[String: Any]])
+    let factLineIDs = facts.map { ($0, UUID()) }
     for (i, language) in [EditionLanguage.en, .vi].enumerated() {
         var script = try #require(approvedEditions[i]["script"] as? [[String: Any]])
-        script += facts.map { ["id": UUID().uuidString, "text": $0.text[language], "factID": $0.id.uuidString] }
+        script += factLineIDs.map { entry in ["id": entry.1.uuidString, "text": entry.0.text[language], "factID": entry.0.id.uuidString] }
         approvedEditions[i]["script"] = script
     }
     original["editions"] = approvedEditions
@@ -375,10 +378,11 @@ private func syntheticPNG() throws -> Data {
     // One line per edition although the brief has a fact.
     #expect(try decode().failure == .wrongScriptLineCount(.init(path: "$.editions[0].script", rule: "expected exactly 2 reviewed lines")))
     var editions = try #require(payload["editions"] as? [[String: Any]])
+    let factLineID = UUID()
     for index in editions.indices {
         var script = try #require(editions[index]["script"] as? [[String: Any]])
         let language = editions[index]["language"] as? String == "vi" ? "vi" : "en"
-        script.append(["id": UUID().uuidString, "text": language == "vi" ? "Ánh đèn ấm." : "Warm light.",
+        script.append(["id": factLineID.uuidString, "text": language == "vi" ? "Ánh đèn ấm." : "Warm light.",
                        "factID": fact.id.uuidString])
         editions[index]["script"] = script
     }
@@ -394,4 +398,17 @@ private func syntheticPNG() throws -> Data {
     let schema = String(decoding: try JSONSerialization.data(withJSONObject: TextPlanning.planSchema(lines: 3)), as: UTF8.self)
     #expect(schema.contains("Exactly 3 lines"))
     #expect(schema.contains("Half-open frame range") && schema.contains("last end is 900"))
+    #expect(schema.contains("same id in en and vi"))
+}
+
+@Test func planWithPerEditionScriptLineIDsIsRefusedWithClearReason() throws {
+    var payload = try planPayload()
+    var editions = try #require(payload["editions"] as? [[String: Any]])
+    var script = try #require(editions[1]["script"] as? [[String: Any]])
+    script[0]["id"] = UUID().uuidString
+    editions[1]["script"] = script
+    payload["editions"] = editions
+    let stream = try envelope(.claude, payload: payload)
+    let result = TextPlanning.decodePlan(fixtureTranscript(stream), operation: planOperation(.claude), context: planContext)
+    #expect(result.failure == .invalidOutput(at: "$.editions[1].script[0].id", rule: "must match the EN edition's script line ID"))
 }

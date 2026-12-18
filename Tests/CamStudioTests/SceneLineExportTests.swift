@@ -94,7 +94,7 @@ import Testing
         #expect(slots.lines[a.uuidString] == nil)
         #expect(slots.lines[b.uuidString] == nil)
         #expect(slots.lines[c.uuidString] == nil)
-        #expect(throws: CutPlanError.invalidVisual) {
+        #expect(throws: CutPlanError.invalidEditions) {
             try episode.validatePlan(expectedBrief: brief, assets: [])
         }
         let oneFrame = Shot(id: shots[0].id, range: .init(start: 0, end: 4), visual: shots[0].visual)

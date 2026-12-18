@@ -11,7 +11,7 @@ import Testing
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appending(path: "Pre002.camstudio")
-        let package = try exportFixturePackage()
+        let package = try exportFixturePackage(separateEditionLineIDs: true)
         let saved = try ProjectPackageIO.save(package, to: url, expecting: nil)
         let before = try packageFiles(at: url)
 

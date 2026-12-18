@@ -12,11 +12,12 @@ private struct Review {
     func episode(ranges: [FrameRange] = [.init(start: 0, end: 300), .init(start: 300, end: 600), .init(start: 600, end: 900)],
                  visual: ShotVisual = .init(template: .productCard, palette: .neutral, layers: [.productName]),
                  claim: UUID? = nil) -> Episode {
-        .init(id: identity, brief: brief, canonRevisionID: canon,
+        let lineID = UUID()
+        return .init(id: identity, brief: brief, canonRevisionID: canon,
               shots: ranges.map { .init(id: UUID(), range: $0, visual: visual) },
               editions: [
-                .init(language: .en, script: [.init(id: UUID(), text: fact.text.en, factID: claim ?? fact.id)]),
-                .init(language: .vi, script: [.init(id: UUID(), text: fact.text.vi, factID: claim ?? fact.id)]),
+                .init(language: .en, script: [.init(id: lineID, text: fact.text.en, factID: claim ?? fact.id)]),
+                .init(language: .vi, script: [.init(id: lineID, text: fact.text.vi, factID: claim ?? fact.id)]),
               ])
     }
 }
@@ -65,7 +66,7 @@ private struct Review {
     try plan.validatePlan(expectedBrief: fixture.brief, approvedFacts: [canonFact], assets: [])
     let falseClaim = Episode(id: plan.id, brief: plan.brief, canonRevisionID: plan.canonRevisionID, shots: plan.shots,
                              editions: [plan.editions[0], .init(language: .vi, script: [
-                                .init(id: UUID(), text: "Nặng 500 g.", factID: canonFact.id),
+                                .init(id: plan.editions[0].script[0].id, text: "Nặng 500 g.", factID: canonFact.id),
                              ])])
     #expect(throws: CutPlanError.unverifiedClaim) {
         try falseClaim.validatePlan(expectedBrief: fixture.brief, approvedFacts: [canonFact], assets: [])
@@ -160,4 +161,25 @@ func briefMustBeTrimmedAndBoundedInUTF8(text: String) {
         try completed(captionEnd: 1_440_001).validateCompleted(expectedBrief: fixture.brief, assets: [narration, mix])
     }
     #expect(throws: CutPlanError.invalidVoice) { try valid.validateCompleted(expectedBrief: fixture.brief, assets: [mix]) }
+}
+
+@Test func planRefusesPerEditionScriptLineIDsWithAClearReason() throws {
+    let fixture = Review()
+    let plan = fixture.episode()
+    let perEdition = Episode(id: plan.id, brief: plan.brief, canonRevisionID: plan.canonRevisionID, shots: plan.shots,
+                             editions: plan.editions.map { edition in
+        CutEdition(language: edition.language, script: edition.script.map { line in
+            ScriptLine(id: UUID(), text: line.text, factID: line.factID)
+        })
+    })
+    let error = #expect(throws: CutPlanError.invalidEditions) {
+        try perEdition.validatePlan(expectedBrief: fixture.brief, assets: [])
+    }
+    #expect(error == .invalidEditions)
+    #expect(throws: CutPlanError.invalidEditions) {
+        try perEdition.validateCandidate(expectedEpisodeID: fixture.identity, expectedCanonRevisionID: fixture.canon,
+                                         expectedBrief: fixture.brief, assets: [])
+    }
+    // Legacy photo/product-card exports may explicitly skip pairing; scene plans cannot.
+    try plan.validatePlan(expectedBrief: fixture.brief, assets: [], requirePairedScriptLines: false)
 }

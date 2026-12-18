@@ -35,8 +35,8 @@ private struct SceneEditFixture {
         }
         episode = Episode(id: UUID(), brief: .init(text: "Review the Cam Flask.", productName: "Cam Flask"),
                           canonRevisionID: UUID(), shots: shots,
-                          editions: [.init(language: .en, script: [.init(id: UUID(), text: "Cam Flask")]),
-                                     .init(language: .vi, script: [.init(id: UUID(), text: "Cam Flask")])])
+                          editions: { let lineID = UUID(); return [.init(language: .en, script: [.init(id: lineID, text: "Cam Flask")]),
+                                                                     .init(language: .vi, script: [.init(id: lineID, text: "Cam Flask")])] }())
     }
 
     static func scene(label: String, style: SceneStyle = .review,
@@ -274,8 +274,9 @@ struct SceneScopedEditTests {
                       .init(start: 300, end: 600), .init(start: 600, end: 900)]
         let shots = ranges.map { Shot(id: UUID(), range: $0, visual: product) }
         let canonID = UUID()
+        let lineID = UUID()
         let editions = [EditionLanguage.en, .vi].map { language in
-            CutEdition(language: language, script: [ScriptLine(id: UUID(), text: brief.productName)])
+            CutEdition(language: language, script: [ScriptLine(id: lineID, text: brief.productName)])
         }
         let episode = Episode(id: UUID(), brief: brief, canonRevisionID: canonID, shots: shots, editions: editions)
         let target = shots[0].id

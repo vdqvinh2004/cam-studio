@@ -38,10 +38,12 @@ enum ReviewFixture {
                  visual: .init(template: .productCard, palette: palettes[index],
                                layers: [.accent, .productName]))
         }
+        let productLineID = UUID()
+        let factLines = brief.facts.map { fact in (fact: fact, id: UUID()) }
         let editions = [EditionLanguage.en, .vi].map { language -> CutEdition in
-            var script = [ScriptLine(id: UUID(), text: brief.productName)]
-            script += brief.facts.map { fact in
-                ScriptLine(id: UUID(), text: fact.text[language], factID: fact.id)
+            var script = [ScriptLine(id: productLineID, text: brief.productName)]
+            script += factLines.map { entry in
+                ScriptLine(id: entry.id, text: entry.fact.text[language], factID: entry.fact.id)
             }
             return CutEdition(language: language, script: script)
         }

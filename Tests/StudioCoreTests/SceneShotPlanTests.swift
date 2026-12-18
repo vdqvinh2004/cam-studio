@@ -199,10 +199,10 @@ struct SceneShotPlanTests {
             }
         }
 
-        // Distinct EN/VI script line IDs are not paired; scenes referencing either are refused.
+        // Distinct EN/VI script line IDs are not paired and are refused with the closed edition reason.
         let viLineID = UUID()
         let distinct = fixture.episode(visuals: [product, sceneVisual, product], viLineID: viLineID)
-        #expect(throws: CutPlanError.invalidVisual) {
+        #expect(throws: CutPlanError.invalidEditions) {
             try distinct.validatePlan(expectedBrief: fixture.brief, assets: fixture.assets)
         }
         #expect(distinct.sceneLineTexts[fixture.lineID.uuidString] == nil)
@@ -218,7 +218,7 @@ struct SceneShotPlanTests {
                                       .init(language: .en, script: [.init(id: fixture.lineID, text: fixture.fact.text.en, factID: fixture.factID)]),
                                       .init(language: .vi, script: [.init(id: UUID(), text: fixture.brief.productName)]),
                                   ])
-        #expect(throws: CutPlanError.invalidVisual) {
+        #expect(throws: CutPlanError.invalidEditions) {
             try englishOnly.validatePlan(expectedBrief: fixture.brief, assets: fixture.assets)
         }
     }
@@ -252,11 +252,11 @@ struct SceneShotPlanTests {
         #expect(crossed.episode.sceneLineTexts[b.uuidString] == nil)
         #expect(crossed.episode.sceneLineTexts[c.uuidString] == nil)
         #expect(crossed.episode.sceneLineIDs(for: .en).isEmpty)
-        #expect(throws: CutPlanError.invalidVisual) { try crossed.episode.validatePlan(expectedBrief: crossed.brief, assets: []) }
+        #expect(throws: CutPlanError.invalidEditions) { try crossed.episode.validatePlan(expectedBrief: crossed.brief, assets: []) }
         let crossedB = makeEpisode(lineID: b, scripts: crossedScripts, facts: [price, weight])
         let crossedC = makeEpisode(lineID: c, scripts: crossedScripts, facts: [price, weight])
-        #expect(throws: CutPlanError.invalidVisual) { try crossedB.episode.validatePlan(expectedBrief: crossedB.brief, assets: []) }
-        #expect(throws: CutPlanError.invalidVisual) { try crossedC.episode.validatePlan(expectedBrief: crossedC.brief, assets: []) }
+        #expect(throws: CutPlanError.invalidEditions) { try crossedB.episode.validatePlan(expectedBrief: crossedB.brief, assets: []) }
+        #expect(throws: CutPlanError.invalidEditions) { try crossedC.episode.validatePlan(expectedBrief: crossedC.brief, assets: []) }
 
         // EN [x:A], VI [x:A, y:A]: x pairs one-to-one; y has no EN occurrence and is refused.
         let x = UUID(), y = UUID()
@@ -269,9 +269,9 @@ struct SceneShotPlanTests {
         #expect(oneToOne.episode.sceneLineTexts[y.uuidString] == nil)
         #expect(oneToOne.episode.sceneLineIDs(for: .en) == [x.uuidString])
         #expect(oneToOne.episode.sceneLineIDs(for: .vi) == [x.uuidString])
-        try oneToOne.episode.validatePlan(expectedBrief: oneToOne.brief, assets: [])
+        #expect(throws: CutPlanError.invalidEditions) { try oneToOne.episode.validatePlan(expectedBrief: oneToOne.brief, assets: []) }
         let unpairedY = makeEpisode(lineID: y, scripts: asymmetricScripts, facts: [price])
-        #expect(throws: CutPlanError.invalidVisual) { try unpairedY.episode.validatePlan(expectedBrief: unpairedY.brief, assets: []) }
+        #expect(throws: CutPlanError.invalidEditions) { try unpairedY.episode.validatePlan(expectedBrief: unpairedY.brief, assets: []) }
 
         // Explicit product-name line IDs pair regardless of script position.
         let productLineID = UUID(), factLineID = UUID()
@@ -283,7 +283,7 @@ struct SceneShotPlanTests {
         ]
         let movedProduct = makeEpisode(lineID: productLineID, scripts: movedProductScripts, facts: [price])
         #expect(movedProduct.episode.sceneLineTexts[productLineID.uuidString] == .init(en: "Cam Flask", vi: "Cam Flask"))
-        try movedProduct.episode.validatePlan(expectedBrief: movedProduct.brief, assets: [])
+        #expect(throws: CutPlanError.invalidEditions) { try movedProduct.episode.validatePlan(expectedBrief: movedProduct.brief, assets: []) }
     }
 
     @Test("scene camera track converts to frame-based CameraKeyframes")

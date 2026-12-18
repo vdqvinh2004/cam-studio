@@ -13,13 +13,18 @@ import Testing
 
 private struct EditFixture {
     let base = UUID()
-    let episode = Episode(id: UUID(), brief: .init(text: "Review the Cam Flask.", productName: "Cam Flask"),
+    let episode: Episode
+
+    init() {
+        let lineID = UUID()
+        episode = Episode(id: UUID(), brief: .init(text: "Review the Cam Flask.", productName: "Cam Flask"),
                           canonRevisionID: UUID(), shots: (0..<3).map { index in
-        .init(id: UUID(), range: .init(start: index * 300, end: (index + 1) * 300),
-              visual: .init(template: .productCard, palette: .neutral, layers: [.productName]),
-              renderAssetDigest: Asset.sha256(of: Data("shot \(index)".utf8)))
-    }, editions: [.init(language: .en, script: [.init(id: UUID(), text: "Cam Flask")]),
-                  .init(language: .vi, script: [.init(id: UUID(), text: "Cam Flask")])])
+            .init(id: UUID(), range: .init(start: index * 300, end: (index + 1) * 300),
+                  visual: .init(template: .productCard, palette: .neutral, layers: [.productName]),
+                  renderAssetDigest: Asset.sha256(of: Data("shot \(index)".utf8)))
+        }, editions: [.init(language: .en, script: [.init(id: lineID, text: "Cam Flask")]),
+                      .init(language: .vi, script: [.init(id: lineID, text: "Cam Flask")])])
+    }
 
     var grade: EditIntent {
         .init(baseRevisionID: base, episodeID: episode.id, operation: .gradeScene(shotID: episode.shots[2].id, grade: .darker))

@@ -30,10 +30,10 @@ private struct Series {
         return .init(id: id, brief: brief, canonRevisionID: canon, shots: (0..<3).map { index in
             .init(id: UUID(), range: .init(start: index * 300, end: (index + 1) * 300),
                   visual: .init(template: .photoMotion, palette: palette, layers: [.photo(.init(assetDigest: photo.digest, illustrative: false))]))
-        }, editions: [
-            .init(language: .en, script: [.init(id: UUID(), text: "500 mL", factID: claim)], voice: recording),
-            .init(language: .vi, script: [.init(id: UUID(), text: "500 mi-li-lít", factID: claim)]),
-        ])
+        }, editions: { let lineID = UUID(); return [
+            .init(language: .en, script: [.init(id: lineID, text: "500 mL", factID: claim)], voice: recording),
+            .init(language: .vi, script: [.init(id: lineID, text: "500 mi-li-lít", factID: claim)]),
+        ] }())
     }
 
     private static func asset(_ kind: Asset.Kind, _ format: Asset.Format, _ text: String) -> Asset {
