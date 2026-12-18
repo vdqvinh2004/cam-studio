@@ -67,4 +67,71 @@ import Testing
         }
         #expect(!StyleRelease.isOffered(.pixel, releases: []))
     }
+    private func runTrialSummary(evidence: URL, output: URL) throws -> (Int32, String) {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let process = Process()
+        process.executableURL = URL(filePath: "/bin/sh")
+        process.arguments = [root.appending(path: "scripts/scene-trial-summary.sh").path,
+                             evidence.path, output.path]
+        let stdout = Pipe()
+        let stderr = Pipe()
+        process.standardOutput = stdout
+        process.standardError = stderr
+        try process.run()
+        process.waitUntilExit()
+        let text = String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            + String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        return (process.terminationStatus, text)
+    }
+
+    private func writeTrialEvidence(style: StyleRelease.Style, route: String,
+                                    firstTryValid: Int, withinCapValid: Int,
+                                    to url: URL) throws {
+        let entries: [[String: Any]] = (0..<20).map { index in
+            ["index": index + 1, "prompt": "prompt \(index + 1)", "attempted": true,
+             "firstTryValid": index < firstTryValid, "withinCapValid": index < withinCapValid,
+             "callsUsed": 1, "durationsMs": [1], "refusalReasons": []]
+        }
+        let evidence: [String: Any] = ["style": style.rawValue, "route": route, "prompts": 20,
+                                       "perPrompt": entries]
+        try JSONSerialization.data(withJSONObject: evidence, options: [.sortedKeys]).write(to: url)
+    }
+
+    @Test func trialSummaryWritesShippedStyleReleaseRecordAtGateBoundaries() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "SceneStyleRelease-\(UUID())",
+                                                                    directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let keys: Set<String> = ["style", "route", "prompts", "firstTryValid", "afterFollowUpsValid",
+                                 "promptSetDigest", "released"]
+        let cases: [(style: StyleRelease.Style, route: String, first: Int, final: Int, released: Bool, label: String)] = [
+            (.pixel, "claude", 16, 19, true, "16/20 first try and 19/20 within cap pass"),
+            (.flat, "codex", 19, 20, true, "19/20 first try and 20/20 within cap pass"),
+            (.pixel, "claude", 15, 19, false, "15/20 first try fails"),
+            (.motion, "codex", 16, 18, false, "18/20 within cap fails"),
+        ]
+        for (index, item) in cases.enumerated() {
+            let evidence = root.appending(path: "evidence-\(index).json")
+            let output = root.appending(path: "record-\(index).json")
+            try writeTrialEvidence(style: item.style, route: item.route,
+                                   firstTryValid: item.first, withinCapValid: item.final, to: evidence)
+            let (status, log) = try runTrialSummary(evidence: evidence, output: output)
+            #expect(status == 0, "\(item.label): \(log)")
+            let data = try Data(contentsOf: output)
+            let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            #expect(Set(object.keys) == keys, "\(item.label)")
+            #expect(object["style"] as? String == item.style.rawValue)
+            #expect(object["route"] as? String == item.route)
+            #expect(object["prompts"] as? Int == 20)
+            #expect(object["firstTryValid"] as? Int == item.first)
+            #expect(object["afterFollowUpsValid"] as? Int == item.final)
+            #expect(object["promptSetDigest"] as? String == item.style.committedPromptDigest)
+            #expect(object["released"] as? Bool == item.released, "\(item.label): \(log)")
+            let decoded = try #require(StyleRelease.decode(data).first)
+            #expect(decoded.released == item.released, "\(item.label)")
+            #expect(decoded.style == item.style && decoded.route == item.route)
+        }
+    }
+
 }
