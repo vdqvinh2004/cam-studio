@@ -112,7 +112,7 @@ Freeze Core values and the validator first; other lanes build against them with 
 - [x] T050 [US3] (Media) After T049: implement off-canvas, overlap and empty-shot lint and EN and VI finding text in `Sources/StudioMedia/SceneLint.swift` (FR-012, SC-007).
 - [x] T051 [US3] (Providers) After T047, T030, T004: implement `sceneRepair` and `sceneRevise` and the shared 3-call budget in `Sources/StudioProviders/SceneAuthoring.swift` (FR-011, FR-013, OD-2).
 - [x] T052 [US3] (App) After T048, T050, T051, T035: implement findings UI, optional follow-up run, candidate accept and discard and cancellation in `Sources/CamStudio/SceneShotView.swift`, `Sources/CamStudio/ReviewSession.swift` and localization resources (FR-013, FR-014, SC-007).
-- [ ] T053 [US3] (App) Join: after T052, run T046, T047, T048 and confirm zero unapproved calls in the provider cases (SC-007, SC-010). Record the run in `specs/002-scene-dsl/evidence/join-us3.md`.
+- [x] T053 [US3] (App) Join: after T052, run T046, T047, T048 and confirm zero unapproved calls in the provider cases (SC-007, SC-010). Record the run in `specs/002-scene-dsl/evidence/join-us3.md`.
 
 **Checkpoint**: Lint without model works; follow-ups never exceed the cap; discarded or late candidates change nothing.
 
