@@ -18,7 +18,7 @@ with that note when its turn comes (the dispatch called it T044; in `tasks.md` t
 
 | Item | Current | Decision | Applies in |
 |---|---|---|---|
-| Path commands per path | 256 | **64** (stroked 64 cmds = 50 ms; 128 = 151-470 ms; 256 = 1.3 s) | T008/T012 validator, `contracts/scene-schema.md` |
+| Path commands per path | 256 | **64** (stroked 64 cmds = 50 ms; 128 = 151-470 ms; 256 = 1.3 s) | T012 (values and limits), T014 (validator), `contracts/scene-schema.md` |
 | Particle `size` | unbounded (0.5 of width allowed) | **at most 0.08 of width**; keep count 2,000 | same |
 | Per-node cost estimate | none | refuse any node whose estimate exceeds **250 ms** (reference Mac); leaves 4x for slower Macs within the 1 s allowance | T015 |
 | Per-frame cost estimate | none | refuse scenes whose estimate x 1.5 exceeds **400 ms**: 150 frames then fit the 60 s export in SC-004 | T015 |
