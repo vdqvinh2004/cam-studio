@@ -234,11 +234,51 @@ struct SceneLintBehaviourTests {
 
         let image = SceneNode(id: "photo", kind: .image, x: 0.2, y: 0.2, w: 0.4, h: 0.4,
                               assetDigest: "sha256:" + String(repeating: "0", count: 64))
-        let occluder = SceneNode(id: "panel", kind: .rect, x: 0.25, y: 0.25, w: 0.3, h: 0.3)
+        let occluder = SceneNode(id: "panel", kind: .rect, x: 0.25, y: 0.25, w: 0.3, h: 0.3,
+                                 fill: "#000000")
         let imageScene = SceneV1(style: .flat, nodes: [image, occluder])
         let imageFindings = findings(imageScene, makeInput())
         expectBilingualLintFindings(imageFindings)
         #expect(imageFindings.contains { $0.kind == .overlap && $0.nodeID == "panel" })
+    }
+
+    @Test("transparent, zero-opacity, empty and disjoint shapes do not count as cover")
+    func invisibleCoverageNegatives() {
+        let image = SceneNode(id: "photo", kind: .image, x: 0.2, y: 0.2, w: 0.4, h: 0.4,
+                              assetDigest: "sha256:" + String(repeating: "0", count: 64))
+        let clearRect = SceneNode(id: "veil", kind: .rect, x: 0.2, y: 0.2, w: 0.4, h: 0.4,
+                                  fill: "#00000000")
+        let emptyRect = SceneNode(id: "empty", kind: .rect, x: 0.2, y: 0.2, w: 0.4, h: 0.4)
+        let faded = SceneNode(id: "fade", kind: .rect, anim: [
+            SceneAnimationTrack(prop: "opacity", keys: [
+                SceneAnimationKey(t: 0, value: .number(0)),
+                SceneAnimationKey(t: 1, value: .number(0)),
+            ], ease: .linear),
+        ], x: 0.2, y: 0.2, w: 0.4, h: 0.4, fill: "#000000")
+        let transparentFindings = findings(SceneV1(style: .flat, nodes: [image, clearRect, emptyRect, faded]), makeInput())
+        expectBilingualLintFindings(transparentFindings)
+        #expect(!transparentFindings.contains { $0.kind == .overlap })
+
+        let left = LintFixtures.rect("left", x: 0, y: 0, w: 0.09, h: 0.2, fill: "#FFFFFF")
+        let middle = LintFixtures.rect("middle", x: 0.41, y: 0, w: 0.09, h: 0.2, fill: "#FFFFFF")
+        let right = LintFixtures.rect("right", x: 0.81, y: 0, w: 0.09, h: 0.2, fill: "#FFFFFF")
+        let inGap = SceneNode(id: "hero", kind: .character, x: 0.1, y: 0, size: 0.3,
+                              ref: "mira", pose: "idle", expression: "neutral")
+        let gaps = SceneV1(style: .flat, nodes: [left, middle, right, inGap])
+        let gapFindings = findings(gaps, makeInput())
+        expectBilingualLintFindings(gapFindings)
+        #expect(!gapFindings.contains { $0.kind == .overlap })
+    }
+
+    @Test("an opaque non-character foreground shape over a character reports object overlap")
+    func opaqueShapeOverCharacter() {
+        let character = SceneNode(id: "juno", kind: .character, x: 0.2, y: 0.2, size: 0.3,
+                                  ref: "mira", pose: "idle", expression: "neutral")
+        let panel = SceneNode(id: "panel", kind: .rect, x: 0.2, y: 0.2, w: 0.3, h: 0.225,
+                              fill: "#112233")
+        let result = findings(SceneV1(style: .flat, nodes: [character, panel]), makeInput())
+        expectBilingualLintFindings(result)
+        #expect(result.contains { $0.kind == .overlap && $0.nodeID == "panel" })
     }
 
     @Test("a host character over the flat chef figure group reports object overlap")

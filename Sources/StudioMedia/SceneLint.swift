@@ -118,14 +118,14 @@ public enum SceneLint {
                                       vi: "Văn bản trên \(node.id) chỉ đạt độ tương phản \(value):1, thấp hơn mức tối thiểu 4.5:1."))
             }
 
-            if let box = unionBox(layouts.map(\.1.inkBounds)), box.width > 0, box.height > 0 {
-                let area = box.width * box.height
-                for other in scene.nodes.dropFirst(index + 1) where other.kind != .text {
-                    guard let bounds = nodeBounds(other, input: input, palette: palette, canvas: canvas) else { continue }
-                    let intersection = box.intersection(bounds)
-                    guard !intersection.isNull, !intersection.isEmpty else { continue }
-                    let fraction = (intersection.width * intersection.height) / area
-                    if fraction > Policy.maxTextOverlapFraction {
+            if let box = unionBox(layouts.map(\.1.inkBounds)), box.width > 0, box.height > 0,
+               let mask = CoverageCanvas(region: box, canvas: canvas, palette: palette) {
+                let total = CoverageCanvas.samples * CoverageCanvas.samples
+                for other in scene.nodes.dropFirst(index + 1) where other.kind != .text && other.kind != .particles {
+                    mask.clear()
+                    mask.draw(other)
+                    let covered = mask.mask.reduce(0) { $0 + ($1 ? 1 : 0) }
+                    if CGFloat(covered) / CGFloat(total) > Policy.maxTextOverlapFraction {
                         result.append(finding(.overlap, nodeID: node.id,
                                               en: "The node \(other.id) covers more than 25% of the text box on \(node.id).",
                                               vi: "Phần tử \(other.id) che khuất hơn 25% hộp văn bản trên \(node.id)."))
@@ -138,50 +138,218 @@ public enum SceneLint {
         return result
     }
 
+    private final class CoverageCanvas {
+        static let samples = 64
+
+        let columns = samples
+        let rows = samples
+        let region: CGRect
+        let canvas: CGRect
+        let palette: [String]
+        private let context: CGContext
+        private let data: UnsafeMutableRawPointer
+        private let byteCount: Int
+
+        init?(region: CGRect, canvas: CGRect, palette: [String]) {
+            guard region.width > 0, region.height > 0, region.width.isFinite, region.height.isFinite else { return nil }
+            self.region = region
+            self.canvas = canvas
+            self.palette = palette
+            byteCount = columns * rows * 4
+            data = .allocate(byteCount: byteCount, alignment: 1)
+            data.initializeMemory(as: UInt8.self, repeating: 0, count: byteCount)
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: data, width: columns, height: rows,
+                                          bitsPerComponent: 8, bytesPerRow: columns * 4,
+                                          space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                data.deallocate()
+                return nil
+            }
+            self.context = context
+            let sx = CGFloat(columns) / region.width
+            let sy = CGFloat(rows) / region.height
+            context.concatenate(CGAffineTransform(a: sx, b: 0, c: 0, d: sy,
+                                                  tx: -region.minX * sx, ty: -region.minY * sy))
+        }
+
+        deinit { data.deallocate() }
+
+        func clear() {
+            data.initializeMemory(as: UInt8.self, repeating: 0, count: byteCount)
+        }
+
+        var mask: [Bool] {
+            let bytes = data.bindMemory(to: UInt8.self, capacity: byteCount)
+            var result = [Bool](repeating: false, count: columns * rows)
+            for index in 0..<(columns * rows) {
+                result[index] = bytes[index * 4 + 3] > 0
+            }
+            return result
+        }
+
+        func draw(_ node: SceneNode) {
+            guard !isAlwaysTransparent(node) else { return }
+            context.saveGState()
+            defer { context.restoreGState() }
+            switch node.kind {
+            case .text, .particles:
+                return
+            case .gradient:
+                guard let x = node.x, let y = node.y, let w = node.w, let h = node.h else { return }
+                let box = CGRect(x: x * canvas.width, y: y * canvas.height,
+                                 width: w * canvas.width, height: h * canvas.height)
+                let topAlpha = node.top.flatMap { parseColor($0, palette: palette)?.a } ?? 0
+                let bottomAlpha = node.bottom.flatMap { parseColor($0, palette: palette)?.a } ?? 0
+                guard topAlpha > 0 || bottomAlpha > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+                      let top = CGColor(colorSpace: space, components: [1, 1, 1, max(0, topAlpha)]),
+                      let bottom = CGColor(colorSpace: space, components: [1, 1, 1, max(0, bottomAlpha)]),
+                      let gradient = CGGradient(colorsSpace: space, colors: [top, bottom] as CFArray, locations: nil) else { return }
+                context.clip(to: box)
+                context.drawLinearGradient(gradient, start: CGPoint(x: box.midX, y: box.minY),
+                                           end: CGPoint(x: box.midX, y: box.maxY), options: [])
+            case .rect:
+                guard let x = node.x, let y = node.y, let w = node.w, let h = node.h else { return }
+                let box = CGRect(x: x * canvas.width, y: y * canvas.height,
+                                 width: w * canvas.width, height: h * canvas.height)
+                let radius = min(CGFloat(node.radius ?? 0) * canvas.width, min(box.width, box.height) / 2)
+                paint(CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil), node)
+            case .ellipse:
+                guard let cx = node.cx, let cy = node.cy, let rx = node.rx, let ry = node.ry else { return }
+                let box = CGRect(x: (cx - rx) * canvas.width, y: (cy - ry) * canvas.height,
+                                 width: 2 * rx * canvas.width, height: 2 * ry * canvas.height)
+                paint(CGPath(ellipseIn: box, transform: nil), node)
+            case .poly:
+                guard let pts = node.pts, pts.count >= 3 else { return }
+                let path = CGMutablePath()
+                path.addLines(between: pts.map { CGPoint(x: $0.x * canvas.width, y: $0.y * canvas.height) })
+                path.closeSubpath()
+                paint(path, node)
+            case .path:
+                guard let commands = node.d, !commands.isEmpty else { return }
+                let path = CGMutablePath()
+                for command in commands {
+                    switch command {
+                    case let .move(p): path.move(to: CGPoint(x: p.x * canvas.width, y: p.y * canvas.height))
+                    case let .line(p): path.addLine(to: CGPoint(x: p.x * canvas.width, y: p.y * canvas.height))
+                    case let .quad(c, p): path.addQuadCurve(to: CGPoint(x: p.x * canvas.width, y: p.y * canvas.height),
+                                                            control: CGPoint(x: c.x * canvas.width, y: c.y * canvas.height))
+                    case let .curve(c1, c2, p):
+                        path.addCurve(to: CGPoint(x: p.x * canvas.width, y: p.y * canvas.height),
+                                      control1: CGPoint(x: c1.x * canvas.width, y: c1.y * canvas.height),
+                                      control2: CGPoint(x: c2.x * canvas.width, y: c2.y * canvas.height))
+                    case .close: path.closeSubpath()
+                    }
+                }
+                paint(path, node)
+            case .pixelGrid:
+                guard let rows = node.rows, let first = rows.first, !first.isEmpty,
+                      let colors = node.colors, let x = node.x, let y = node.y, let w = node.w else { return }
+                let cell = CGFloat(w) * canvas.width / CGFloat(first.count)
+                let originX = CGFloat(x) * canvas.width, originY = CGFloat(y) * canvas.height
+                for (rowIndex, row) in rows.enumerated() {
+                    for (columnIndex, character) in row.enumerated() {
+                        guard let token = colors[String(character)],
+                              let color = parseColor(token, palette: palette), color.a > 0 else { continue }
+                        context.setFillColor(white(alpha: 1))
+                        context.fill(CGRect(x: originX + CGFloat(columnIndex) * cell,
+                                            y: originY + CGFloat(rowIndex) * cell,
+                                            width: cell, height: cell))
+                    }
+                }
+            case .image:
+                // Lint has no pixel alpha for cleared image assets, so images are not counted as cover.
+                return
+            case .character:
+                guard let x = node.x, let y = node.y, let size = node.size else { return }
+                let boxWidth = CGFloat(size) * canvas.width
+                let box = CGRect(x: CGFloat(x) * canvas.width, y: CGFloat(y) * canvas.height,
+                                 width: boxWidth, height: boxWidth * 4 / 3)
+                context.setFillColor(white(alpha: 1))
+                context.fill(box)
+            }
+        }
+
+        private func paint(_ path: CGPath, _ node: SceneNode) {
+            if let fill = node.fill, let color = parseColor(fill, palette: palette), color.a > 0 {
+                context.addPath(path)
+                context.setFillColor(white(alpha: 1))
+                context.fillPath()
+            }
+            let lineWidth = CGFloat(node.strokeW ?? 0.004) * canvas.width
+            if lineWidth > 0, let stroke = node.stroke,
+               let color = parseColor(stroke, palette: palette), color.a > 0 {
+                context.addPath(path)
+                context.setStrokeColor(white(alpha: 1))
+                context.setLineWidth(lineWidth)
+                context.setLineCap(.round)
+                context.setLineJoin(.round)
+                context.strokePath()
+            }
+        }
+
+        private func white(alpha: CGFloat) -> CGColor {
+            let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            return CGColor(colorSpace: space, components: [1, 1, 1, min(max(alpha, 0), 1)]) ?? CGColor(gray: 1, alpha: alpha)
+        }
+    }
+
+    private static func isAlwaysTransparent(_ node: SceneNode) -> Bool {
+        guard let track = node.anim.first(where: { $0.prop == "opacity" }) else { return false }
+        var sawNumber = false
+        for key in track.keys {
+            if case let .number(value) = key.value {
+                sawNumber = true
+                if value > 0 { return false }
+            }
+        }
+        return sawNumber
+    }
+
     private static func objectOverlapFindings(in scene: SceneV1, input: Input, palette: [String],
                                               canvas: CGRect) -> [Finding] {
         struct Target {
             let en: String
             let vi: String
             let bounds: CGRect
-            let members: Set<Int>
+            let members: [Int]
+            let memberSet: Set<Int>
             let lastIndex: Int
-            let characterOnly: Bool
+            let fullRect: Bool
+            let minVisibleArea: CGFloat
+            let characterSubjectOnly: Bool
         }
         let shapeKinds: Set<SceneNode.Kind> = [.rect, .ellipse, .poly, .path, .pixelGrid, .gradient]
         var targets: [Target] = []
-        for (index, node) in scene.nodes.enumerated() where node.kind == .image {
-            guard let bounds = nodeBounds(node, input: input, palette: palette, canvas: canvas),
+        for (index, node) in scene.nodes.enumerated() where node.kind == .image || node.kind == .character {
+            guard !isAlwaysTransparent(node),
+                  let bounds = nodeBounds(node, input: input, palette: palette, canvas: canvas),
                   bounds.width > 0, bounds.height > 0 else { continue }
-            targets.append(Target(en: "the image \(node.id)", vi: "hình ảnh \(node.id)",
-                                  bounds: bounds, members: [index], lastIndex: index, characterOnly: false))
-        }
-        for (index, node) in scene.nodes.enumerated() where node.kind == .character {
-            guard let bounds = nodeBounds(node, input: input, palette: palette, canvas: canvas),
-                  bounds.width > 0, bounds.height > 0 else { continue }
-            targets.append(Target(en: "the character \(node.id)", vi: "nhân vật \(node.id)",
-                                  bounds: bounds, members: [index], lastIndex: index, characterOnly: true))
+            let kind = node.kind == .image ? ("the image \(node.id)", "hình ảnh \(node.id)")
+                                            : ("the character \(node.id)", "nhân vật \(node.id)")
+            targets.append(Target(en: kind.0, vi: kind.1, bounds: bounds,
+                                  members: [index], memberSet: [index], lastIndex: index,
+                                  fullRect: true, minVisibleArea: 0, characterSubjectOnly: false))
         }
         if scene.style == .review,
            let firstText = scene.nodes.firstIndex(where: { $0.kind == .text }) {
-            var members = Set<Int>()
+            var members: [Int] = []
             var boxes: [CGRect] = []
             for (index, node) in scene.nodes.enumerated() where index < firstText && shapeKinds.contains(node.kind) {
                 guard let bounds = nodeBounds(node, input: input, palette: palette, canvas: canvas),
                       bounds.width > 0, bounds.height > 0,
                       bounds.width < canvas.width * 0.8, bounds.height < canvas.height * 0.8 else { continue }
-                members.insert(index)
+                members.append(index)
                 boxes.append(bounds)
             }
-            if let box = unionBox(boxes), let last = members.max(),
-               box.width > 0, box.height > 0 {
-                targets.append(Target(en: "the hero product", vi: "sản phẩm chính",
-                                      bounds: box, members: members, lastIndex: last, characterOnly: false))
+            if let box = unionBox(boxes), let last = members.max(), box.width > 0, box.height > 0 {
+                targets.append(Target(en: "the hero product", vi: "sản phẩm chính", bounds: box,
+                                      members: members, memberSet: Set(members), lastIndex: last,
+                                      fullRect: false, minVisibleArea: 0, characterSubjectOnly: false))
             }
         }
         // Large contiguous figures (for example the flat chef) are drawn as many shapes between
         // full-span background bands.
-        var runMembers = Set<Int>()
+        var runMembers: [Int] = []
         var runBoxes: [CGRect] = []
         var runLast = 0
         func flushFigure() {
@@ -193,8 +361,9 @@ public enum SceneLint {
             guard runMembers.count >= 3, let box = unionBox(runBoxes),
                   box.width > 0, box.height > 0,
                   box.width * box.height >= canvas.width * canvas.height * 0.05 else { return }
-            targets.append(Target(en: "the figure group", vi: "nhóm hình nhân vật",
-                                  bounds: box, members: runMembers, lastIndex: runLast, characterOnly: true))
+            targets.append(Target(en: "the figure group", vi: "nhóm hình nhân vật", bounds: box,
+                                  members: runMembers, memberSet: Set(runMembers), lastIndex: runLast,
+                                  fullRect: false, minVisibleArea: 0.05, characterSubjectOnly: true))
         }
         for (index, node) in scene.nodes.enumerated() {
             guard shapeKinds.contains(node.kind),
@@ -207,28 +376,47 @@ public enum SceneLint {
                 flushFigure()
                 continue
             }
-            runMembers.insert(index)
+            runMembers.append(index)
             runBoxes.append(bounds)
             runLast = index
         }
         flushFigure()
         guard !targets.isEmpty else { return [] }
         var result: [Finding] = []
-        for (index, node) in scene.nodes.enumerated() where node.kind != .text && node.kind != .particles {
-            guard let bounds = nodeBounds(node, input: input, palette: palette, canvas: canvas),
-                  bounds.width > 0, bounds.height > 0 else { continue }
-            for target in targets {
-                if target.characterOnly && node.kind != .character { continue }
-                guard !target.members.contains(index), index > target.lastIndex else { continue }
-                let intersection = bounds.intersection(target.bounds)
-                guard !intersection.isNull, !intersection.isEmpty else { continue }
-                let fraction = (intersection.width * intersection.height)
-                    / (target.bounds.width * target.bounds.height)
-                if fraction > Policy.maxObjectOverlapFraction {
+        var reported = Set<Int>()
+        let totalSamples = CGFloat(CoverageCanvas.samples * CoverageCanvas.samples)
+        for target in targets {
+            let region = target.bounds.intersection(canvas)
+            guard region.width > 0, region.height > 0,
+                  let raster = CoverageCanvas(region: region, canvas: canvas, palette: palette) else { continue }
+            let targetMask: [Bool]
+            if target.fullRect {
+                targetMask = [Bool](repeating: true, count: CoverageCanvas.samples * CoverageCanvas.samples)
+            } else {
+                raster.clear()
+                for member in target.members { raster.draw(scene.nodes[member]) }
+                targetMask = raster.mask
+            }
+            let targetCount = targetMask.reduce(0) { $0 + ($1 ? 1 : 0) }
+            guard targetCount > 0 else { continue }
+            if target.minVisibleArea > 0 {
+                let cellArea = region.width * region.height / totalSamples
+                if CGFloat(targetCount) * cellArea < canvas.width * canvas.height * target.minVisibleArea { continue }
+            }
+            for (index, node) in scene.nodes.enumerated() where index > target.lastIndex {
+                guard node.kind != .text, node.kind != .particles,
+                      !(target.characterSubjectOnly && node.kind != .character),
+                      !target.memberSet.contains(index), !reported.contains(index) else { continue }
+                raster.clear()
+                raster.draw(node)
+                let subjectMask = raster.mask
+                var covered = 0
+                for sample in targetMask.indices where targetMask[sample] && subjectMask[sample] { covered += 1 }
+                if CGFloat(covered) / CGFloat(targetCount) > Policy.maxObjectOverlapFraction {
                     result.append(finding(.overlap, nodeID: node.id,
                                           en: "The node \(node.id) covers more than 30% of \(target.en).",
                                           vi: "Phần tử \(node.id) che khuất hơn 30% \(target.vi)."))
-                    break
+                    reported.insert(index)
                 }
             }
         }
