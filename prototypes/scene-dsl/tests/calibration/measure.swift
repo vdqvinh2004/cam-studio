@@ -3,9 +3,9 @@ import CoreText
 import Metal
 import StudioCore
 
-// Research-only driver. Linked to the actual Core values, T025 primitives and T028 evaluator.
-// T026/T027 are not required for this measurement: the missing node/effect passes mirror the
-// native paths from the R-03/R-06 prototype; no provider, export, or T041 admission is called.
+// Research-only driver. Uses the actual T025/T026 Raster and T028 motion evaluator.
+// The T027 passes follow the R-03/R-06 prototype until shipping integration is available.
+// No provider, export, or T041 admission is called.
 @main
 private enum Calibration {
     static let bounds = CGRect(x: 0, y: 0, width: SceneRenderer.width, height: SceneRenderer.height)
@@ -13,20 +13,7 @@ private enum Calibration {
     static let clock = ContinuousClock()
     static let samples = 10
 
-    struct Slots: Decodable {
-        let productName: LocalizedText
-        let lines: [String: LocalizedText]
-        let facts: [String: LocalizedText]
-
-        func text(_ slot: SceneTextSlot, language: EditionLanguage) -> String? {
-            switch slot {
-            case .productName: productName[language]
-            case let .line(id): lines[id]?[language]
-            case let .fact(id): facts[id]?[language]
-            case let .label(name): SceneLabels.text(for: name, language: language)
-            }
-        }
-    }
+    typealias Slots = SceneText.Input
 
     struct Random {
         var seed: UInt64
@@ -81,7 +68,14 @@ private enum Calibration {
                         let scan = try times.map { try draw($0) }
                         let peak = scan.indices.max { scan[$0].elapsed < scan[$1].elapsed } ?? 0
                         let draws = try (0..<samples).map { _ in try draw(times[peak]) }
-                        report("\(mode) \(scene.style.rawValue)-\(language) t=\(times[peak].formatted(.number.precision(.fractionLength(4)))) scan=\(fmt(scan[peak].elapsed)) first=\(fmt(cold.elapsed))", estimate, draws)
+                        let label = "\(mode) \(scene.style.rawValue)-\(language)"
+                        let sampleTime = String(format: "%.4f", times[peak])
+                        report("\(label) t=\(sampleTime) scan=\(fmt(scan[peak].elapsed)) first=\(fmt(cold.elapsed))", estimate, draws)
+                        for (phase, record) in [("first", cold), ("scan", scan[peak]), ("repeat", draws.max { $0.elapsed < $1.elapsed } ?? cold)] {
+                            if record.elapsed >= SceneLimits.maxFrameCostMs {
+                                report("EXCURSION \(label) \(phase)", estimate, [record])
+                            }
+                        }
                     }
                 }
             }
@@ -118,7 +112,7 @@ private enum Calibration {
             var object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
             // Measure per-node rates without repeatedly drawing an already-refused 400-node frame.
             let original = object["nodes"] as! [[String: Any]]
-            var nodes = Array(original.prefix(16))
+            var nodes = Array(original.prefix(name == "K_polys256" ? 2 : 16))
             for i in nodes.indices {
                 nodes[i]["id"] = "n\(i)"
                 if let path = nodes[i]["d"] as? [Any] { nodes[i]["d"] = Array(path.prefix(SceneLimits.maxPathCommands)) }
@@ -144,6 +138,9 @@ private enum Calibration {
     }
 
     static func reportStress(_ name: String, _ scene: SceneV1, _ slots: Slots, _ ci: CIContext, _ mode: String) throws {
+        if let issue = SceneValidator.validate(scene).issues.first {
+            throw SceneDecodeError(reason: issue.reason, path: issue.path, detail: name)
+        }
         let draws = try (0..<3).map { _ in try SceneRenderer.measure(scene, t: 1, slots: slots, language: .en, ci: ci) }
         report("\(mode) \(name)", SceneCost.estimate(scene), draws)
     }
@@ -163,7 +160,8 @@ extension SceneRenderer {
             context.setShouldAntialias(false)
             context.interpolationQuality = .none
         }
-        let raster = Raster(context: context, space: Calibration.space, width: CGFloat(w), height: CGFloat(h), palette: scene.palette)
+        let raster = Raster(context: context, space: Calibration.space, width: CGFloat(w), height: CGFloat(h),
+                            palette: scene.palette, input: slots, language: language, assets: [:])
         try raster.gradient(in: raster.bounds, top: scene.background.top, bottom: scene.background.bottom)
         result.base += Calibration.milliseconds(since: started)
         for node in scene.nodes {
@@ -182,8 +180,11 @@ extension SceneRenderer {
             case .rect, .gradient, .ellipse, .poly, .path:
                 try raster.draw(node, at: node.id)
                 result.shapes += Calibration.milliseconds(since: start)
-            case .text, .pixelGrid, .particles:
-                try measureExtra(node, raster: raster, slots: slots, language: language)
+            case .text:
+                try raster.draw(node, at: node.id)
+                result.otherNodes += Calibration.milliseconds(since: start)
+            case .pixelGrid, .particles:
+                try measureExtra(node, raster: raster)
                 result.otherNodes += Calibration.milliseconds(since: start)
             case .image, .character:
                 throw Issue.unsupportedNode(node.kind)
@@ -247,33 +248,11 @@ extension SceneRenderer {
         }
     }
 
-    private static func measureExtra(_ node: SceneNode, raster: Raster, slots: Calibration.Slots, language: EditionLanguage) throws {
+    private static func measureExtra(_ node: SceneNode, raster: Raster) throws {
         guard let x = node.x, let y = node.y else { throw Issue.graphicsUnavailable }
         let (width, height, context) = (raster.width, raster.height, raster.context)
         let px = x * width, py = y * height
         switch node.kind {
-        case .text:
-            guard let slot = node.slot, let text = slots.text(slot, language: language), let size = node.size,
-                  let token = node.color else { throw SceneRenderer.Issue.graphicsUnavailable }
-            let color = try raster.color(token, at: node.id)
-            let font = node.weight == .bold ? "HelveticaNeue-Bold" : "HelveticaNeue"
-            func makeLine(_ size: CGFloat) -> CTLine {
-                CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
-                    .init(kCTFontAttributeName as String): CTFontCreateWithName(font as CFString, size, nil),
-                    .init(kCTForegroundColorAttributeName as String): color,
-                ]))
-            }
-            let align = node.align ?? .center
-            let available = align == .left ? width - px : align == .right ? px : 2 * min(px, width - px)
-            var line = makeLine(size * width)
-            var extent = CTLineGetTypographicBounds(line, nil, nil, nil)
-            if extent > available, available > 0 {
-                line = makeLine(size * width * available / extent)
-                extent = CTLineGetTypographicBounds(line, nil, nil, nil)
-            }
-            context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-            context.textPosition = CGPoint(x: px - (align == .center ? extent / 2 : align == .right ? extent : 0), y: py)
-            CTLineDraw(line, context)
         case .pixelGrid:
             guard let rows = node.rows, let columns = rows.first?.count, columns > 0,
                   let colors = node.colors, let w = node.w else { throw SceneRenderer.Issue.graphicsUnavailable }
