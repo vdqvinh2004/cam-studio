@@ -145,6 +145,9 @@ struct SceneEffectsTests {
                     for _ in 0..<3 {
                         try autoreleasepool {
                             let redraw = try SceneEffects.apply(effects, to: base, context: context)
+                            let different = try SceneEffects.apply([.init(kind: .scanlines, amount: 0.8)],
+                                                                   to: base, context: context)
+                            #expect(SHA256.hash(data: try Pixels(different).data) != expected)
                             #expect(SHA256.hash(data: try Pixels(redraw).data) == expected)
                             #expect(SHA256.hash(data: try Pixels(retained).data) == expected)
                         }

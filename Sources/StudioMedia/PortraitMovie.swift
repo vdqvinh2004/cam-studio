@@ -79,13 +79,14 @@ enum PortraitMovie {
             }
         }
 
-        func frame(in pool: CVMutablePixelBuffer.Pool) async throws -> CVReadOnlyPixelBuffer {
+        func frame(in pool: CVMutablePixelBuffer.Pool, remaining: Int = .max) async throws -> CVReadOnlyPixelBuffer {
             try Task.checkCancellation()
+            guard remaining > 0 else { throw Issue.encodeFailed }
             if !readySceneFrames.isEmpty { return readySceneFrames.removeFirst() }
             guard index < items.count else { throw Issue.encodeFailed }
             let item = items[index]
             if item.shot.visual.template == .scene {
-                readySceneFrames = try await renderSceneBatch(in: pool)
+                readySceneFrames = try await renderSceneBatch(in: pool, count: min(Self.sceneLookAhead, remaining))
                 return readySceneFrames.removeFirst()
             }
             let output: CVReadOnlyPixelBuffer
@@ -123,12 +124,12 @@ enum PortraitMovie {
 
         /// Only scene rendering is parallel. The writer consumes buffers in index order; clip readers and
         /// retained stills stay serial. An adjacent scene can share the same bounded batch.
-        private func renderSceneBatch(in pool: CVMutablePixelBuffer.Pool) async throws -> [CVReadOnlyPixelBuffer] {
+        private func renderSceneBatch(in pool: CVMutablePixelBuffer.Pool, count: Int) async throws -> [CVReadOnlyPixelBuffer] {
             var nextIndex = index
             var nextFrame = frameInShot
             var nextRenderer = prepared
             let frames = try await withThrowingTaskGroup(of: (Int, CVReadOnlyPixelBuffer).self) { group in
-                for order in 0..<Self.sceneLookAhead {
+                for order in 0..<count {
                     try Task.checkCancellation()
                     guard nextIndex < items.count, items[nextIndex].shot.visual.template == .scene else { break }
                     let item = items[nextIndex]
@@ -249,7 +250,7 @@ enum PortraitMovie {
             var didWrite = false
             if nextFrame < frameCount {
                 if stagedFrame == nil {
-                    do { stagedFrame = try await source.frame(in: pool) }
+                    do { stagedFrame = try await source.frame(in: pool, remaining: frameCount - nextFrame) }
                     catch let error as CVError where error.rawValue == CVError.wouldExceedAllocationThreshold.rawValue {
                         // Drain input before requesting more buffers.
                     }

@@ -170,13 +170,19 @@ enum SceneEffects {
         static let stride = SceneRenderer.width * 4
         static let byteCount = stride * SceneRenderer.height
         private static let idle = Mutex<[EffectBitmap]>([])
-        private let bytes = UnsafeMutableRawPointer.allocate(byteCount: byteCount, alignment: 64)
+        private let bytes: UnsafeMutableRawPointer
 
-        deinit { bytes.deallocate() }
+        private init() throws {
+            var bytes: UnsafeMutableRawPointer? = nil
+            guard posix_memalign(&bytes, 64, Self.byteCount) == 0, let bytes else { throw Issue.graphicsUnavailable }
+            self.bytes = bytes
+        }
+
+        deinit { free(bytes) }
 
         static func render(_ image: CGImage, in space: CGColorSpace,
                            _ draw: (CGContext) throws -> Void) throws -> CGImage {
-            let bitmap = idle.withLock { $0.popLast() } ?? EffectBitmap()
+            let bitmap = try idle.withLock { $0.popLast() } ?? EffectBitmap()
             let width = SceneRenderer.width, height = SceneRenderer.height
             let rgba = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
             do {

@@ -60,16 +60,27 @@ struct ScenePerfAuditTests {
     }
 
     @Test("release SHA-256 of full-resolution reference pixels, EN and VI", .enabled(if: Self.enabled))
-    func hashes() throws {
+    func hashes() async throws {
         var hashes: [String] = []
+        let lanes = ProcessInfo.processInfo.environment["CAMSTUDIO_SCENE_PERF_SERIAL"] == "1" ? 1 : Self.lanes
         for style in SceneReferenceFixtures.styles {
             let shot = try Self.shot(style)
             for language: EditionLanguage in [.en, .vi] {
                 let renderer = try Self.renderer(shot, language: language)
-                for frame in 0..<Self.frames {
-                    let hash = try autoreleasepool { try Self.imageHash(renderer.frame(at: frame)) }
-                    hashes.append("\(style) \(language.rawValue) \(frame) \(hash)")
+                let frames = try await withThrowingTaskGroup(of: [(Int, String)].self) { group in
+                    for lane in 0..<lanes {
+                        group.addTask {
+                            try stride(from: lane, to: Self.frames, by: lanes).map { frame in
+                                let hash = try autoreleasepool { try Self.imageHash(renderer.frame(at: frame)) }
+                                return (frame, "\(style) \(language.rawValue) \(frame) \(hash)")
+                            }
+                        }
+                    }
+                    var rows: [(Int, String)] = []
+                    for try await result in group { rows.append(contentsOf: result) }
+                    return rows.sorted(by: { $0.0 < $1.0 }).map(\.1)
                 }
+                hashes.append(contentsOf: frames)
             }
         }
         try Self.save(hashes, as: "references")
