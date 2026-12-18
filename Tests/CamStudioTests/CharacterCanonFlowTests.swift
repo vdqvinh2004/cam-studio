@@ -432,7 +432,8 @@ private enum CanonFlowFixture {
                                     layers: shot.visual.layers, keyframes: shot.visual.keyframes))
         }
         shots[0] = Shot(id: shots[0].id, range: shots[0].range,
-                        visual: ShotVisual(template: .scene, palette: .neutral, layers: [.scene(scene)]))
+                        visual: ShotVisual(template: .scene, palette: .neutral, layers: [.scene(scene)]),
+                        sceneValidation: .init())
         let episodeTwo = Episode(id: planned.id, brief: planned.brief, canonRevisionID: approvedCanon.id,
                                  shots: shots, editions: planned.editions)
         try SeriesStore.startEpisodeTwo(episodeTwo, in: document, undoManager: undo)

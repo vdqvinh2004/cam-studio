@@ -29,6 +29,18 @@ struct ProjectPackage: Sendable {
             let approved = try canon.approved(assets: graph.assets)
             try episode.validateDraft(expectedBrief: episode.brief, approvedFacts: approved.productFacts, assets: graph.assets,
                                       characters: approved.characters, requirePairedScriptLines: episode.hasSceneShot)
+            for shot in episode.shots {
+                if shot.visual.template == .scene, case let .scene(scene)? = shot.visual.layers.first {
+                    let context = episode.sceneValidationContext(approvedFacts: approved.productFacts, assets: graph.assets,
+                                                                 characters: approved.characters)
+                    let report = SceneValidator.validate(scene, context: context, mode: .draft)
+                    guard let stored = shot.sceneValidation, stored == report, report.isPass else {
+                        throw ProjectPackageIO.Issue.invalidLayout
+                    }
+                } else if shot.sceneValidation != nil {
+                    throw ProjectPackageIO.Issue.invalidLayout
+                }
+            }
         }
     }
 

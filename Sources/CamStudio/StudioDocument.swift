@@ -32,6 +32,16 @@ import os
     @MainActor private var openedToken: UUID?
     @MainActor @ObservationIgnored private var writtenTokens = WrittenTokens()
     @MainActor let configuration: URLDocumentConfiguration?
+    @MainActor private let documentURLOverride: URL?
+    @MainActor private let coordinatorFactory: (@MainActor () -> NSFileCoordinator)?
+
+    @MainActor private var diskURL: URL? { configuration?.fileURL ?? documentURLOverride }
+
+    @MainActor private func makeFileCoordinator() -> NSFileCoordinator {
+        if let configuration { return configuration.makeFileCoordinator() }
+        if let coordinatorFactory { return coordinatorFactory() }
+        return NSFileCoordinator()
+    }
 
     @MainActor var head: Revision? {
         package.graph.revisions.first { $0.id == package.graph.project.headRevisionID }
@@ -49,17 +59,24 @@ import os
         editEpoch = UUID()
     }
 
-    @MainActor init(configuration: URLDocumentConfiguration? = nil, package: ProjectPackage = .empty()) {
+    @MainActor init(configuration: URLDocumentConfiguration? = nil, package: ProjectPackage = .empty(),
+                    documentURL: URL? = nil, coordinator: (@MainActor () -> NSFileCoordinator)? = nil) {
         self.configuration = configuration
         self.package = package
+        documentURLOverride = documentURL
+        coordinatorFactory = coordinator
     }
 
     @MainActor func captureDiskBase() async throws -> DiskBase? {
-        guard let configuration, let url = configuration.fileURL else { return nil }
+        guard let url = diskURL else { return nil }
+        let coordinator: NSFileCoordinator
+        if let configuration { coordinator = configuration.makeFileCoordinator() }
+        else if let coordinatorFactory { coordinator = coordinatorFactory() }
+        else { coordinator = NSFileCoordinator() }
         let project: Project
-        do { project = try await ProjectPackageIO.observedManifest(at: url, coordinator: configuration.makeFileCoordinator()) }
+        do { project = try await ProjectPackageIO.observedManifest(at: url, coordinator: coordinator) }
         catch { throw ProjectPackageIO.Issue.saveConflict }
-        guard configuration.fileURL == url, project.formatVersion == Project.currentFormatVersion,
+        guard diskURL == url, project.formatVersion == Project.currentFormatVersion,
               project.id == package.graph.project.id,
               project.saveToken == openedToken || writtenTokens.contains(project.saveToken) else { throw ProjectPackageIO.Issue.saveConflict }
         return DiskBase(url: url, token: project.saveToken)
@@ -67,19 +84,20 @@ import os
 
     @MainActor func commit(checking witness: DiskBase?, _ accept: @escaping @MainActor () throws -> Void) async throws {
         guard let witness else {
-            guard configuration?.fileURL == nil else { throw ProjectPackageIO.Issue.saveConflict }
+            guard diskURL == nil else { throw ProjectPackageIO.Issue.saveConflict }
             try accept()
             return
         }
-        guard let configuration, configuration.fileURL == witness.url else { throw ProjectPackageIO.Issue.saveConflict }
-        let coordinator = configuration.makeFileCoordinator()
+        let expectedURL = diskURL
+        guard expectedURL == witness.url else { throw ProjectPackageIO.Issue.saveConflict }
+        let coordinator = makeFileCoordinator()
         let projectID = package.graph.project.id
         let intent = NSFileAccessIntent.readingIntent(with: witness.url, options: [])
         try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, any Error>) in
             // Wait for coordination off the main operation queue; only the capped manifest check and accept run on it.
             coordinator.coordinate(with: [intent], queue: .main) { error in
                 MainActor.assumeIsolated {
-                    guard error == nil, intent.url == witness.url, configuration.fileURL == witness.url,
+                    guard error == nil, intent.url == witness.url, expectedURL == witness.url,
                           let disk = try? ProjectPackageIO.manifestCoordinated(at: intent.url),
                           disk.id == projectID, disk.formatVersion == Project.currentFormatVersion,
                           disk.saveToken == witness.token else {
@@ -149,7 +167,7 @@ import os
     @MainActor func snapshot(contentType: UTType) async throws -> sending Snapshot {
         let token = UUID()
         return Snapshot(package: try package.selecting(head: package.graph.project.headRevisionID, token: token),
-                        publicationToken: token, openedToken: openedToken, documentURL: configuration?.fileURL,
+                        publicationToken: token, openedToken: openedToken, documentURL: diskURL,
                         writtenTokens: writtenTokens)
     }
 

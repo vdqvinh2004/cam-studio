@@ -106,12 +106,15 @@ public struct Shot: Codable, Equatable, Sendable {
     public let range: FrameRange
     public let visual: ShotVisual
     public let renderAssetDigest: String?
+    public let sceneValidation: ValidationReport?
 
-    public init(id: UUID, range: FrameRange, visual: ShotVisual, renderAssetDigest: String? = nil) {
+    public init(id: UUID, range: FrameRange, visual: ShotVisual, renderAssetDigest: String? = nil,
+                sceneValidation: ValidationReport? = nil) {
         self.id = id
         self.range = range
         self.visual = visual
         self.renderAssetDigest = renderAssetDigest
+        self.sceneValidation = sceneValidation
     }
 }
 
@@ -267,6 +270,49 @@ public struct Episode: Codable, Equatable, Sendable {
         return sceneScriptLinePairing.texts.keys.sorted()
     }
 
+    /// The episode brief facts plus approved canon facts, merged the same way export resolves them.
+    public func sceneProductFacts(approvedFacts: [ProductFact] = []) -> [ProductFact] {
+        var order: [UUID] = []
+        var byID: [UUID: ProductFact] = [:]
+        for fact in brief.facts + approvedFacts {
+            if byID[fact.id] == nil { order.append(fact.id) }
+            byID[fact.id] = fact
+        }
+        return order.compactMap { byID[$0] }
+    }
+
+    /// One shared resolution of scene line and fact text used by validation, lint, acceptance and export.
+    public func sceneTextSlots(approvedFacts: [ProductFact] = []) -> (lines: [String: LocalizedText], facts: [String: LocalizedText]) {
+        let facts = sceneProductFacts(approvedFacts: approvedFacts)
+        return (sceneLineTexts, Dictionary(uniqueKeysWithValues: facts.map { ($0.id.uuidString, $0.text) }))
+    }
+
+    /// Scene validation context built from the shared text resolution. Line IDs must resolve in every shipping edition.
+    public func sceneValidationContext(approvedFacts: [ProductFact] = [], assets: [Asset],
+                                       characters: [String: CharacterDefinition] = [:],
+                                       releasedStyles: Set<SceneStyle>? = nil) -> SceneValidationContext {
+        let slots = sceneTextSlots(approvedFacts: approvedFacts)
+        let assetInfo = assets.reduce(into: [String: SceneValidationContext.AssetInfo]()) { result, asset in
+            result[asset.digest] = .init(kind: asset.kind.rawValue,
+                                         exportUse: asset.exportUse == .cleared ? "cleared" : "pending")
+        }
+        let lineIDs: [String]
+        if let first = editions.first?.language {
+            var allowed = Set(sceneLineIDs(for: first))
+            for edition in editions.dropFirst() { allowed.formIntersection(sceneLineIDs(for: edition.language)) }
+            lineIDs = allowed.sorted()
+        } else {
+            lineIDs = []
+        }
+        let characterChoices = characters.mapValues {
+            SceneValidationContext.CharacterChoices(poses: $0.poses, expressions: $0.expressions)
+        }
+        return SceneValidationContext(lines: lineIDs, facts: slots.facts.keys.sorted(),
+                                      characters: characterChoices, assets: assetInfo,
+                                      releasedStyles: releasedStyles, productName: brief.productName,
+                                      lineTexts: slots.lines, factTexts: slots.facts)
+    }
+
     private struct SceneScriptLinePairing {
         let texts: [String: LocalizedText]
     }
@@ -399,8 +445,7 @@ public struct Episode: Codable, Equatable, Sendable {
         if requirePairedScriptLines {
             try validatePairedScriptLineIDs(in: editions)
         }
-        let sceneContexts = sceneValidationContexts(productName: expectedBrief.productName, facts: facts,
-                                                    assets: assetsByDigest, characters: characters)
+        let sceneContexts = [sceneValidationContext(approvedFacts: approvedFacts, assets: assets, characters: characters)]
         if quality != .draft || !shots.isEmpty {
             guard (3...5).contains(shots.count) else { throw .init(.invalidTimeline, "$.shots", "expected 3–5 shots") }
             var ids = Set<UUID>()
@@ -450,27 +495,6 @@ public struct Episode: Codable, Equatable, Sendable {
         }
     }
 
-    private func sceneValidationContexts(productName: String, facts: [UUID: LocalizedText],
-                                         assets: [String: Asset],
-                                         characters: [String: CharacterDefinition]) -> [SceneValidationContext] {
-        let assetInfo = assets.values.reduce(into: [String: SceneValidationContext.AssetInfo]()) { result, asset in
-            result[asset.digest] = .init(kind: asset.kind.rawValue,
-                                         exportUse: asset.exportUse == .cleared ? "cleared" : "pending")
-        }
-        let factIDs = facts.keys.map(\.uuidString).sorted()
-        let factTexts = facts.reduce(into: [String: LocalizedText]()) { $0[$1.key.uuidString] = $1.value }
-        let lineTexts = sceneLineTexts
-        let characterChoices = characters.mapValues {
-            SceneValidationContext.CharacterChoices(poses: $0.poses, expressions: $0.expressions)
-        }
-        let editionsToCheck: [CutEdition?] = editions.isEmpty ? [nil] : editions.map(Optional.some)
-        return editionsToCheck.map { edition in
-            SceneValidationContext(lines: edition.map { sceneLineIDs(for: $0.language) } ?? [],
-                                   facts: factIDs, characters: characterChoices, assets: assetInfo,
-                                   releasedStyles: nil, productName: productName,
-                                   lineTexts: lineTexts, factTexts: factTexts)
-        }
-    }
 }
 
 private extension Shot {
