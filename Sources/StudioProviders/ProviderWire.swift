@@ -79,6 +79,8 @@ struct ProviderJSON {
 /// One closed schema for both the CLI request and local validation of the returned candidate.
 indirect enum ProviderShape: Sendable {
     case object([String: Self]), array(Self), anyOf([Self]), literal(String)
+    /// Vendor-side hints only: `schema` carries them, `accepts` ignores them so local validation can name the exact failure.
+    case described(String, Self), sized(Self, min: Int, max: Int)
     case string, integer, number, boolean, null
 
     private var type: String {
@@ -90,6 +92,7 @@ indirect enum ProviderShape: Sendable {
         case .number: "number"
         case .boolean: "boolean"
         case .null: "null"
+        case .described(_, let shape), .sized(let shape, _, _): shape.type
         case .anyOf: preconditionFailure("Union has no single JSON type")
         }
     }
@@ -101,6 +104,8 @@ indirect enum ProviderShape: Sendable {
         case .array(let item): ["type": type, "items": item.schema]
         case .literal(let value): ["type": type, "enum": [value]]
         case .anyOf(let shapes): ["anyOf": shapes.map(\.schema)]
+        case .described(let text, let shape): shape.schema.merging(["description": text]) { $1 }
+        case .sized(let shape, let min, let max): shape.schema.merging(["minItems": min, "maxItems": max]) { $1 }
         default: ["type": type]
         }
     }
@@ -111,6 +116,7 @@ indirect enum ProviderShape: Sendable {
             guard let object = value as? [String: Any], fields.count == object.count else { return false }
             return fields.allSatisfy { key, shape in object[key].map(shape.accepts) == true }
         case .array(let shape): return (value as? [Any])?.allSatisfy(shape.accepts) == true
+        case .described(_, let shape), .sized(let shape, _, _): return shape.accepts(value)
         case .anyOf(let shapes): return shapes.contains { $0.accepts(value) }
         case .literal(let literal): return (value as? String) == literal
         case .string: return value is String

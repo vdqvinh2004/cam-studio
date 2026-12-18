@@ -143,6 +143,8 @@ extension ProviderFailure {
         case .busy: studioText("Another provider request is still active.")
         case .providerUnavailable: studioText("The provider is unavailable. No result was accepted.")
         case .invalidOutput: studioText("The provider did not return a valid result for this project.")
+        case .invalidShotRanges: studioText("The provider's shot timing did not cover the 30-second video exactly. No result was accepted.")
+        case .wrongScriptLineCount: studioText("The provider returned the wrong number of script lines. No result was accepted.")
         case .timeout: studioText("The provider request timed out. No result was accepted.")
         case .cancelled: studioText("The provider request was cancelled. No result was accepted.")
         case .unknownCompletion, .ownershipUncertain: studioText("Provider completion could not be verified. Requests remain blocked until ownership is resolved.")
