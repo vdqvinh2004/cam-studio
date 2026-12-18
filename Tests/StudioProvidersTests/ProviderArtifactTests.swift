@@ -412,3 +412,38 @@ private func syntheticPNG() throws -> Data {
     let result = TextPlanning.decodePlan(fixtureTranscript(stream), operation: planOperation(.claude), context: planContext)
     #expect(result.failure == .invalidOutput(at: "$.editions[1].script[0].id", rule: "must match the EN edition's script line ID"))
 }
+
+@Test func planWithMatchingLineIDsForDifferentFactIDsIsRefusedAtTheFactField() throws {
+    let price = ProductFact(id: UUID(), text: .init(en: "Price is low.", vi: "Giá thấp."))
+    let weight = ProductFact(id: UUID(), text: .init(en: "Weight is light.", vi: "Trọng lượng nhẹ."))
+    let context = ProviderPlanContext(episodeID: episodeID, canonRevisionID: canon,
+                                      brief: ProductBrief(text: brief.text, productName: brief.productName,
+                                                          facts: [price, weight]))
+    let productLineID = UUID(), a = UUID(), b = UUID()
+    func line(_ id: UUID, _ text: String, _ factID: UUID?) -> [String: Any] {
+        ["id": id.uuidString, "text": text, "factID": factID.map { $0.uuidString as Any } ?? NSNull()]
+    }
+    var payload = try planPayload()
+    var editions = try #require(payload["editions"] as? [[String: Any]])
+    editions[0]["script"] = [line(productLineID, brief.productName, nil),
+                             line(a, price.text.en, price.id), line(b, weight.text.en, weight.id)]
+    editions[1]["script"] = [line(productLineID, brief.productName, nil),
+                             line(a, weight.text.vi, weight.id), line(b, price.text.vi, price.id)]
+    payload["editions"] = editions
+    func decode(_ candidate: [String: Any]) throws -> Result<Episode, ProviderFailure> {
+        TextPlanning.decodePlan(fixtureTranscript(try envelope(.claude, payload: candidate)),
+                                operation: planOperation(.claude), context: context)
+    }
+    #expect(try decode(payload).failure == .invalidOutput(at: "$.editions[1].script[1].factID",
+                                                          rule: "must match the EN edition's script line factID"))
+
+    // The product-name line carries a nil fact ID in both editions; setting it only in VI is refused.
+    var productMismatch = payload
+    var mismatchEditions = try #require(productMismatch["editions"] as? [[String: Any]])
+    var viScript = try #require(mismatchEditions[1]["script"] as? [[String: Any]])
+    viScript[0]["factID"] = price.id.uuidString
+    mismatchEditions[1]["script"] = viScript
+    productMismatch["editions"] = mismatchEditions
+    #expect(try decode(productMismatch).failure == .invalidOutput(at: "$.editions[1].script[0].factID",
+                                                                  rule: "must match the EN edition's script line factID"))
+}

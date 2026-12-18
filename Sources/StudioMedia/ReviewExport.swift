@@ -70,7 +70,7 @@ public enum ReviewExport {
               let mix = assets.first(where: { $0.asset.digest == mixDigest && $0.asset.kind == .mix }) else { throw Issue.missingMix }
         try mix.requireExportRights()
         try episode.validatePlan(expectedBrief: episode.brief, approvedFacts: approvedFacts, assets: assets.map(\.asset),
-                                 characters: characters, requirePairedScriptLines: episode.hasSceneShot)
+                                 characters: characters, requirePairedScriptLines: false)
         guard let lastCue = edition.captions.last, try ReviewAudio.decode(narration).count / 2 >= lastCue.range.end else {
             throw ReviewAudio.Issue.timingConflict
         }

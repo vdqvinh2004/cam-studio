@@ -31,7 +31,7 @@ struct ProjectPackage: Sendable {
                   let canon = canonByID[episode.canonRevisionID] else { throw ProjectPackageIO.Issue.invalidLayout }
             let approved = try canon.approved(assets: graph.assets)
             try episode.validateDraft(expectedBrief: episode.brief, approvedFacts: approved.productFacts, assets: graph.assets,
-                                      characters: approved.characters, requirePairedScriptLines: episode.hasSceneShot,
+                                      characters: approved.characters, requirePairedScriptLines: false,
                                       validateScenes: false)
             for shot in episode.shots where shot.visual.template != .scene
                 && (shot.sceneValidation != nil || shot.hasUnreadableSceneValidation) {

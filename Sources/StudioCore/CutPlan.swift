@@ -570,6 +570,10 @@ public struct Episode: Codable, Equatable, Sendable {
             throw .init(.invalidEditions, "$.editions[\(viIndex)].script[\(index)].id",
                         "must match the EN edition's script line ID")
         }
+        for index in en.indices where en[index].factID != vi[index].factID {
+            throw .init(.invalidEditions, "$.editions[\(viIndex)].script[\(index)].factID",
+                        "must match the EN edition's script line factID")
+        }
     }
 
 }
