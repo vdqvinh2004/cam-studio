@@ -27,7 +27,7 @@ struct ProviderRoutesPane: View {
                 }, set: { providers.setEnabled($0, for: status.route) }))
                 .disabled(settings.showsTermsNotice)
                 .accessibilityHint(studioText("Enabling a route does not qualify it or send a request."))
-                if providers.routes.first(where: { $0.route.provider == status.route.provider && $0.availability == .ready }) == status {
+                if providers.showsBillingAttestation(for: status) {
                     Link(studioText("Review vendor billing"), destination: status.route.provider.billingURL)
                     Toggle(studioText("My plan cannot spend paid credits or incur extra usage charges."), isOn: Binding(get: {
                         providers.hasBillingAttestation(for: status.route.provider)
@@ -40,12 +40,13 @@ struct ProviderRoutesPane: View {
                     Button(studioText("Check this version…")) { selecting = status }
                         .disabled(selecting != nil)
                 }
-                switch providers.qualification(for: status) {
-                case .preparing: ProgressView(studioText("Identifying the installed CLI…"))
-                case .running: ProgressView(studioText("Checking this version…"))
-                case .passed: Text(studioText("This version passed the local check."))
-                case .failed: Text(studioText("This version did not pass the local check. The route stays unavailable."))
-                case nil: EmptyView()
+                if let phase = providers.qualification(for: status) {
+                    switch phase {
+                    case .preparing, .running:
+                        ProgressView(phase.statusLabel)
+                    case .passed, .failed:
+                        Text(phase.statusLabel)
+                    }
                 }
             }
             .accessibilityElement(children: .contain)

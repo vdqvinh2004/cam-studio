@@ -52,7 +52,7 @@ import StudioProviders
     }
 
     func canQualify(_ status: ProviderRouteStatus, termsRead: Bool) -> Bool {
-        status.route.capability == .text && status.availability == .detected && status.cliIdentity != nil
+        [.text, .scene].contains(status.route.capability) && status.availability == .detected && status.cliIdentity != nil
             && termsRead && isEnabled(status.route) && [.versionUnverified, .qualificationMissing].contains(status.reason)
             && qualifications[status.route]?.phase != .preparing && qualifications[status.route]?.phase != .running
             && qualification(for: status) != .passed
@@ -117,6 +117,11 @@ import StudioProviders
 
     private static func billingAttestationKey(_ vendor: ProviderVendor) -> String { "studio.providerBillingAttested.\(vendor.rawValue)" }
 
+    func showsBillingAttestation(for status: ProviderRouteStatus) -> Bool {
+        status.route.capability == .scene
+            || routes.first(where: { $0.route.provider == status.route.provider && $0.availability == .ready }) == status
+    }
+
     func isEnabled(_ route: ProviderRoute) -> Bool { enabled.contains(route.preferenceID) }
 
     func setEnabled(_ on: Bool, for route: ProviderRoute) {
@@ -135,6 +140,17 @@ import StudioProviders
 
     func canUse(_ route: ProviderRoute, termsRead: Bool) -> Bool {
         authorization(for: route, termsRead: termsRead) != nil
+    }
+}
+
+extension StudioProviderSettings.Qualification {
+    var statusLabel: String {
+        switch self {
+        case .preparing: studioText("Identifying the installed CLI…")
+        case .running: studioText("Checking this version…")
+        case .passed: studioText("This version passed the local check.")
+        case .failed(let failure): failure.displayLabel
+        }
     }
 }
 

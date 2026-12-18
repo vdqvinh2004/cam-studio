@@ -181,6 +181,132 @@ import Testing
         }
     }
 
+    @Test(arguments: [ProviderVendor.claude, ProviderVendor.codex])
+    func sceneQualificationRunsFixedProbeStoresRecordAndShowsReady(vendor: ProviderVendor) async throws {
+        let payload = try #require(JSONSerialization.jsonObject(with: Data(ProviderQualificationService.probeSceneJSON.utf8)) as? [String: Any])
+        try await withSceneQualificationFixture(provider: vendor, payload: payload) { fixture in
+            let providers = fixture.providers
+            let status = fixture.status
+            #expect(providers.showsBillingAttestation(for: status))
+            #expect(status.availability == .detected && status.reason == .qualificationMissing)
+            #expect(!providers.canQualify(status, termsRead: true))
+            providers.setEnabled(true, for: fixture.route)
+            #expect(!providers.canQualify(status, termsRead: false))
+            #expect(providers.canQualify(status, termsRead: true))
+            let prepared = await providers.prepareQualification(status, termsRead: true)
+            let request = try #require(prepared)
+            #expect(fixture.callCount() == 0)
+            #expect(request.operation.route == fixture.route)
+            #expect(request.operation.purpose == .sceneQualification)
+            #expect(request.operation.prompt == ProviderQualificationService.prompt(for: .sceneQualification))
+            #expect(request.identity == status.cliIdentity)
+            #expect(providers.canConfirm(request, termsRead: true))
+
+            await providers.qualify(request, termsRead: true, billingAttested: false)
+            #expect(fixture.callCount() == 0)
+            #expect(providers.qualification(for: status) == nil)
+            #expect(!providers.hasBillingAttestation(for: vendor))
+
+            await providers.qualify(request, termsRead: true, billingAttested: true)
+            #expect(fixture.callCount() == 1)
+            #expect(providers.qualification(for: status) == .passed)
+            #expect(providers.hasBillingAttestation(for: vendor))
+            #expect(providers.canUse(fixture.route, termsRead: true))
+            let ready = try #require(providers.routes.first { $0.route == fixture.route })
+            #expect(ready.availability == .ready && ready.reason == .none)
+            #expect(ready.cliIdentity == request.identity)
+            #expect(!providers.canQualify(ready, termsRead: true))
+
+            let record = fixture.storage.appending(path: "ProviderQualification/\(vendor.rawValue)-scene-0.179.0.json")
+            let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: record)) as? [String: Any])
+            #expect(object["vendor"] as? String == vendor.rawValue)
+            #expect(object["capability"] as? String == "scene")
+            #expect(object["schemaSHA256"] as? String == ProviderQualificationService.sceneDigest)
+            let mode = try FileManager.default.attributesOfItem(atPath: record.path)[.posixPermissions] as? Int
+            #expect(mode == 0o600)
+        }
+    }
+
+    @Test func sceneQualificationFailureShowsLocalizedReasonAndStoresNoRecord() async throws {
+        try await withSceneQualificationFixture(provider: .codex, payload: ["ok": true]) { fixture in
+            let providers = fixture.providers
+            providers.setEnabled(true, for: fixture.route)
+            let prepared = await providers.prepareQualification(fixture.status, termsRead: true)
+            let request = try #require(prepared)
+            await providers.qualify(request, termsRead: true, billingAttested: true)
+            #expect(fixture.callCount() == 1)
+            let phase = try #require(providers.qualification(for: fixture.status))
+            guard case .failed(.invalidOutput) = phase else {
+                Issue.record("expected invalidOutput failure, got \(phase)")
+                return
+            }
+            let record = fixture.storage.appending(path: "ProviderQualification/codex-scene-0.179.0.json")
+            #expect(!FileManager.default.fileExists(atPath: record.path))
+            #expect(providers.routes.first?.availability == .detected)
+
+            CamLanguage.$override.withValue(false) {
+                #expect(ProviderAvailability.ready.displayLabel == "Ready")
+                #expect(ProviderAvailability.notCleared.displayLabel == "Not qualified")
+                #expect(phase.statusLabel == "The provider did not return a valid result for this project.")
+            }
+            CamLanguage.$override.withValue(true) {
+                #expect(ProviderAvailability.ready.displayLabel == "Sẵn sàng")
+                #expect(ProviderAvailability.notCleared.displayLabel == "Chưa được thẩm định")
+                #expect(phase.statusLabel == "Nhà cung cấp không trả về kết quả hợp lệ cho dự án này.")
+            }
+        }
+    }
+
+    private func withSceneQualificationFixture(
+        provider: ProviderVendor, payload: [String: Any],
+        _ body: @MainActor (SceneQualificationFixture) async throws -> Void
+    ) async throws {
+        let name = "CamStudio.SceneQualifyTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let storage = root.appending(path: "Application Support/CamStudio")
+        let version = "0.179.0"
+        let countURL = root.appending(path: "calls")
+        let replyURL = root.appending(path: "reply.jsonl")
+        try Data(try sceneQualificationEnvelope(provider, payload: payload).utf8).write(to: replyURL)
+        let script = root.appending(path: "fake-child")
+        let bodyText = """
+        #!/bin/sh
+        prompt=$(/bin/cat)
+        printf 'call\\n' >> '\(countURL.path)'
+        case "$prompt" in
+          *"Return exactly this JSON object"*) /bin/cat '\(replyURL.path)' ;;
+          *) exit 41 ;;
+        esac
+        """
+        try Data((bodyText + "\n").utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let child = try #require(ExecutableIdentity.inspect(script))
+        let route = try #require(ProviderRoute(provider: provider, capability: .scene))
+        let identity = ProviderCLIIdentity(executable: child, version: version)
+        let service = ProviderQualificationService(process: ProviderProcess(storage: storage), testExecutable: child, version: version)
+        let client = StudioProviderSettings.QualificationClient(
+            prepare: { route in await service.prepare(route) },
+            run: { request, authorization, consent in
+                await service.qualify(request, authorization: authorization, consent: consent).map { _ in }
+            })
+        let providers = StudioProviderSettings(defaults: defaults, discover: {
+            let ready = RuntimeQualificationStore(storage: storage).contains(route: route, version: version, executable: child)
+            return [ProviderRouteStatus(route: route, availability: ready ? .ready : .detected,
+                                        reason: ready ? .none : .qualificationMissing,
+                                        version: version, cliIdentity: identity)]
+        }, storage: storage, qualificationClient: client)
+        await providers.refresh()
+        let status = try #require(providers.routes.first { $0.route == route })
+        try await body(SceneQualificationFixture(providers: providers, status: status, route: route,
+                                                 storage: storage, countURL: countURL))
+    }
+
     @Test func disabledAndErrorStatesHaveVietnameseTextAndRecovery() {
         CamLanguage.$override.withValue(true) {
             #expect(ProviderAvailability.detected.displayLabel == "Đã phát hiện — chưa sẵn sàng")
@@ -209,5 +335,49 @@ import Testing
         #expect(StudioSettings.Pane.allCases == [.general, .providers, .updates])
         // CamMenus.DocumentCommands owns Cmd-, and CamSettingsWindow owns keyboard navigation.
         #expect(StudioSettings.Pane.providers.rawValue == "providers")
+    }
+}
+
+
+@MainActor
+private struct SceneQualificationFixture {
+    let providers: StudioProviderSettings
+    let status: ProviderRouteStatus
+    let route: ProviderRoute
+    let storage: URL
+    let countURL: URL
+
+    func callCount() -> Int {
+        guard let text = try? String(contentsOf: countURL, encoding: .utf8) else { return 0 }
+        return text.split(separator: "\n").count
+    }
+}
+
+private func sceneQualificationEnvelope(_ vendor: ProviderVendor, payload: [String: Any]) throws -> String {
+    func record(_ fields: [String: Any]) throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])
+        return String(decoding: data, as: UTF8.self) + "\n"
+    }
+    switch vendor {
+    case .claude:
+        return try record(["type": "system", "subtype": "ui_invalidate"])
+            + record(["type": "system", "subtype": "init", "tools": ["StructuredOutput"], "mcp_servers": [],
+                      "apiKeySource": "none", "permissionMode": "dontAsk"])
+            + record(["type": "system", "subtype": "status", "status": "requesting"])
+            + record(["type": "stream_event", "event": ["type": "content_block_start",
+                                                        "content_block": ["type": "tool_use", "name": "StructuredOutput"]]])
+            + record(["type": "assistant", "message": ["content": [["type": "tool_use", "name": "StructuredOutput", "input": payload]]]])
+            + record(["type": "user", "message": ["content": [["type": "tool_result"]]]])
+            + record(["type": "result", "subtype": "success", "is_error": false, "stop_reason": "tool_use",
+                      "structured_output": payload])
+    case .codex:
+        let answerData = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])
+        let answer = String(decoding: answerData, as: UTF8.self)
+        return try record(["type": "thread.started", "thread_id": "fixture-thread"])
+            + record(["type": "turn.started"])
+            + record(["type": "item.completed", "item": ["id": "1", "type": "agent_message", "text": answer]])
+            + record(["type": "turn.completed", "usage": ["input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 1]])
+    case .opencode:
+        throw CocoaError(.fileReadUnsupportedScheme)
     }
 }
