@@ -569,7 +569,7 @@ struct SceneShotView: View {
     var body: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
-                previewArea
+                // BISECT previewArea
                 if let description = previewDescription {
                     Text(description)
                         .font(.callout)
@@ -590,16 +590,13 @@ struct SceneShotView: View {
                 failureSection
                 LabeledContent(studioText("Provider calls"),
                                value: String(format: studioText("%d of %d used"), model.actualCallCount, model.shownCallCount))
-                    .accessibilityLabel(callsAccessibilityLabel)
                     .accessibilityIdentifier(Self.callsIdentifier)
-                actions
+                // BISECT actions
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } label: {
             Label(studioText("Scene shot"), systemImage: "sparkles.rectangle.stack")
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(studioText("Scene shot pane"))
         .accessibilityIdentifier("camstudio.sceneShot")
     }
 
@@ -643,7 +640,6 @@ struct SceneShotView: View {
                 }
                 .listStyle(.inset)
                 .frame(minHeight: 48, idealHeight: min(160, CGFloat(findingRows.count) * 34 + 8))
-                .accessibilityLabel(studioText("Scene findings"))
                 .accessibilityIdentifier(Self.findingsIdentifier)
             }
         }
@@ -698,7 +694,7 @@ struct SceneShotView: View {
                 CamNoticeCard(tone: .warning, systemImage: "exclamationmark.triangle",
                               title: card.reason,
                               message: card.recovery)
-                    .accessibilityElement(children: .combine)
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel(card.accessibilityLabel)
                     .accessibilityIdentifier(card.identifier)
                 if !failure.issues.isEmpty {
@@ -708,7 +704,6 @@ struct SceneShotView: View {
                                 Text(issueDetail(issue))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                    .textSelection(.enabled)
                                     .accessibilityLabel(issueAccessibilityLabel(issue))
                                     .accessibilityIdentifier("camstudio.sceneShot.failure.issue.\(index)")
                             }
@@ -825,10 +820,6 @@ struct SceneMotionPreview: View {
         .frame(maxWidth: 220, maxHeight: 391)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary, lineWidth: 1) }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(SceneDescription.describe(scene)[language])
-        .accessibilityAddTraits(.isImage)
-        .accessibilityHint(studioText("Animated preview of the scene shot"))
         .accessibilityIdentifier("camstudio.sceneShot.preview")
     }
 

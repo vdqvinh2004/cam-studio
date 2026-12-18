@@ -212,6 +212,14 @@ struct ReviewView: View {
 
     private func addSceneShot() {
         guard hasCut else { return }
+        #if DEBUG
+        if QAFakeHost.isActive {
+            StyleRelease.$override.withValue([.review: true]) {
+                sceneEntry.addSceneShot(in: document, workspace: workspace, settings: settings)
+            }
+            return
+        }
+        #endif
         sceneEntry.addSceneShot(in: document, workspace: workspace, settings: settings)
     }
 

@@ -34,11 +34,20 @@ struct CamStudioApp: App {
 }
 
 @MainActor final class StudioLifecycle: NSObject, NSApplicationDelegate {
-    let settings = StudioSettings(applyLanguage: { CamLanguage.isVietnamese = CamLanguage.resolve($0) })
+    let settings: StudioSettings = {
+        let apply: (CamLanguageChoice) -> Void = { CamLanguage.isVietnamese = CamLanguage.resolve($0) }
+        #if DEBUG
+        if let qa = QAFakeHost.settings(applyLanguage: apply) { return qa }
+        #endif
+        return StudioSettings(applyLanguage: apply)
+    }()
     lazy var updates = StudioUpdates.forRunningApp()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         _ = updates
         settings.showTermsNoticeIfNeeded()
+        #if DEBUG
+        QAFakeHost.openFixtureDocument()
+        #endif
     }
 }
