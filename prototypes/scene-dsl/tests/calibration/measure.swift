@@ -151,7 +151,11 @@ extension SceneRenderer {
             context.interpolationQuality = .none
         }
         let raster = Raster(context: context, space: Calibration.space, width: CGFloat(w), height: CGFloat(h),
-                            palette: scene.palette, input: slots, language: language, assets: [:])
+                            palette: scene.palette, input: slots, language: language, photos: [:],
+                            characters: [:],
+                            scene: SceneV1(style: scene.style, palette: scene.palette, background: scene.background,
+                                           lowres: scene.lowres, nodes: scene.nodes, effects: scene.effects),
+                            time: t)
         try paintLock.withLock {
             try raster.gradient(in: raster.bounds, top: scene.background.top, bottom: scene.background.bottom)
         }

@@ -207,6 +207,27 @@ func measuredReferenceFramesPassTheUnchangedGate(style: SceneStyle) throws {
 }
 
 
+@Test func imageDecodeIsPricedOncePerDistinctAssetSeparatelyFromPaint() throws {
+    let digest = "sha256:" + String(repeating: "a", count: 64)
+    let nodes = (0..<256).map { index in
+        SceneNode(id: "view\(index)", kind: .image, x: 0, y: 0, w: 0.01, h: 0.01,
+                  assetDigest: digest, fit: .cover)
+    }
+    let shared = SceneCost.estimate(SceneV1(style: .review, nodes: nodes))
+    let paint = 256 * 16 * 0.01 * 0.01
+    #expect(abs(shared.frameMilliseconds - (50 + SceneCost.imageDecodeMilliseconds + paint)) < 1e-9)
+    #expect(shared.withinBudget)
+
+    let distinctNodes = nodes.enumerated().map { index, node in
+        SceneNode(id: node.id, kind: .image, x: 0, y: 0, w: 0.01, h: 0.01,
+                  assetDigest: "sha256:\(index)", fit: .cover)
+    }
+    let distinct = SceneCost.estimate(SceneV1(style: .review, nodes: distinctNodes))
+    #expect(distinct.isFrameOverBudget)
+    #expect(abs(distinct.frameMilliseconds - shared.frameMilliseconds
+                - 255 * SceneCost.imageDecodeMilliseconds) < 1e-9)
+}
+
 @Test func peakRadiusTracksAndOpposingWindingPolygonsArePriced() throws {
     let radii = [
         SceneAnimationTrack(prop: "rx", keys: [

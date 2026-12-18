@@ -153,7 +153,15 @@ public enum MediaAdmission {
         catch { throw Issue.invalidMedia }
     }
 
-    private static func inspectPhoto(_ bytes: Data) throws -> (format: Asset.Format, image: CGImage) {
+    private struct PhotoSource {
+        let format: Asset.Format
+        let source: CGImageSource
+        let width: Int
+        let height: Int
+        let orientation: Int
+    }
+
+    private static func photoSource(_ bytes: Data) throws -> PhotoSource {
         try checkBounds(bytes)
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(bytes as CFData, options), CGImageSourceGetCount(source) == 1,
@@ -170,16 +178,49 @@ public enum MediaAdmission {
               width > 0, height > 0 else { throw Issue.invalidMedia }
         guard width <= maximumPhotoPixels / height else { throw Issue.decodeLimit }
         let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
-        guard (1...8).contains(orientation), CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: max(width, height)
-              ] as CFDictionary),
-              image.width == (orientation > 4 ? height : width),
-              image.height == (orientation > 4 ? width : height) else { throw Issue.invalidMedia }
-        return (format, image)
+        guard (1...8).contains(orientation), CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else {
+            throw Issue.invalidMedia
+        }
+        return PhotoSource(format: format, source: source, width: width, height: height, orientation: orientation)
+    }
+
+    private static func fullPhoto(_ info: PhotoSource) throws -> CGImage {
+        guard let image = CGImageSourceCreateThumbnailAtIndex(info.source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(info.width, info.height)
+        ] as CFDictionary),
+        image.width == (info.orientation > 4 ? info.height : info.width),
+        image.height == (info.orientation > 4 ? info.width : info.height) else { throw Issue.invalidMedia }
+        return image
+    }
+
+    private static func inspectPhoto(_ bytes: Data) throws -> (format: Asset.Format, image: CGImage) {
+        let info = try photoSource(bytes)
+        return (info.format, try fullPhoto(info))
+    }
+
+    /// Pixel aspect of an admitted photo without publishing a full image beyond the requested bound.
+    static func photoAspectRatio(_ bytes: Data) throws -> Double {
+        let info = try photoSource(bytes)
+        return Double(info.width) / Double(info.height)
+    }
+
+    /// Decode once per distinct asset for a frame, bounded to the largest pixels nodes can sample.
+    static func preparedPhoto(_ bytes: Data, maxPixelSize: Int) throws -> CGImage {
+        let info = try photoSource(bytes)
+        let originalMax = max(info.width, info.height)
+        let limit = min(originalMax, max(1, maxPixelSize))
+        if limit == originalMax { return try fullPhoto(info) }
+        guard let image = CGImageSourceCreateThumbnailAtIndex(info.source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: limit
+        ] as CFDictionary), image.width > 0, image.height > 0,
+        max(image.width, image.height) <= limit else { throw Issue.invalidMedia }
+        return image
     }
 
     static func audioFormat(_ bytes: Data) throws -> Asset.Format {

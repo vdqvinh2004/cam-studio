@@ -14,6 +14,8 @@ public struct SceneCost: Equatable, Sendable {
     }
 
     public static let baseMilliseconds = 50.0
+    /// Worst-case decode of one admitted photo; measured PNG decode was 160-238 ms in R-03 calibration.
+    public static let imageDecodeMilliseconds = 200.0
     public static let frameSafetyFactor = 1.5
     public static let nodeBudgetMilliseconds = SceneLimits.maxNodeCostMs
     public static let frameBudgetMilliseconds = SceneLimits.maxFrameCostMs
@@ -35,7 +37,16 @@ public struct SceneCost: Equatable, Sendable {
 
     public static func estimate(_ scene: SceneV1) -> SceneCost {
         let zoom = maximumCameraZoom(scene)
-        let nodeCosts = scene.nodes.map { NodeCost(nodeID: $0.id, milliseconds: nodeCost($0, zoom: zoom)) }
+        var decodedImages = Set<String>()
+        let nodeCosts = scene.nodes.map { node in
+            var milliseconds = nodeCost(node, zoom: zoom)
+            // The renderer prepares one bounded decode per distinct image asset; price that work
+            // on the first node that needs it, independently of the tiny painted box.
+            if node.kind == .image, let digest = node.assetDigest, decodedImages.insert(digest).inserted {
+                milliseconds += imageDecodeMilliseconds
+            }
+            return NodeCost(nodeID: node.id, milliseconds: milliseconds)
+        }
         let effects = scene.effects.reduce(0) { $0 + effectCost($1) }
         let frame = baseMilliseconds + nodeCosts.reduce(0) { $0 + $1.milliseconds } + effects
         return SceneCost(nodes: nodeCosts, effectsMilliseconds: effects, frameMilliseconds: frame)

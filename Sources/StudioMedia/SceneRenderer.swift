@@ -64,6 +64,7 @@ enum SceneRenderer {
             throw SceneDecodeError(reason: issue.reason, path: issue.path)
         }
         try Task.checkCancellation()
+        let preparedPhotos = try preparePhotos(for: scene, at: time, assets: assets)
         guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw Issue.graphicsUnavailable }
         let w = scene.lowres?[0] ?? width
         let h = scene.lowres?[1] ?? height
@@ -76,9 +77,8 @@ enum SceneRenderer {
             context.interpolationQuality = .none
         }
 
-        let photos = Dictionary(assets.map { ($0.asset.digest, $0) }, uniquingKeysWith: { _, latest in latest })
         let raster = Raster(context: context, space: space, width: CGFloat(w), height: CGFloat(h),
-                            palette: scene.palette, input: input, language: language, assets: photos,
+                            palette: scene.palette, input: input, language: language, photos: preparedPhotos,
                             characters: characters, scene: scene, time: time)
         try paintLock.withLock {
             try Task.checkCancellation()
@@ -111,6 +111,71 @@ enum SceneRenderer {
         return frame
     }
 
+    /// Decode each referenced photo once before the node loop, bounded to the pixels its nodes
+    /// can sample so tiny views of large photos do not repeat full decodes.
+    static func preparePhotos(for scene: SceneV1, at time: Double,
+                              assets: [MediaAdmission.Admitted]) throws -> [String: CGImage] {
+        let admitted = Dictionary(assets.map { ($0.asset.digest, $0) }, uniquingKeysWith: { _, latest in latest })
+        var aspects: [String: Double] = [:]
+        var required: [String: Double] = [:]
+        for (index, node) in scene.nodes.enumerated() where node.kind == .image {
+            guard let digest = node.assetDigest, let photo = admitted[digest], photo.asset.kind == .photo else {
+                throw SceneDecodeError(reason: .badReference, path: "nodes[\(index)].assetDigest")
+            }
+            let aspect: Double
+            if let cached = aspects[digest] {
+                aspect = cached
+            } else {
+                do { aspect = try MediaAdmission.photoAspectRatio(photo.bytes) }
+                catch { throw Issue.imageUnavailable(digest) }
+                aspects[digest] = aspect
+            }
+            let values = SceneMotion.values(for: node, at: time)
+            func number(_ prop: String) -> Double? {
+                if case let .number(value)? = values[prop], value.isFinite { return value }
+                return nil
+            }
+            var widthFraction = node.w ?? 0
+            var heightFraction = node.h ?? 0
+            if let width = number("w") { widthFraction = width }
+            if let height = number("h") { heightFraction = height }
+            if let size = number("size") {
+                if number("w") == nil { widthFraction = size }
+                if number("h") == nil { heightFraction = size }
+            }
+            let transform = abs(number("scale") ?? 1)
+                * abs(SceneMotion.camera(in: scene, at: time, depth: node.depth).scale)
+            var boxWidth = max(0, widthFraction) * Double(width) * transform
+            var boxHeight = max(0, heightFraction) * Double(height) * transform
+            if abs(number("rotation") ?? 0) > 0 {
+                let diagonal = (boxWidth * boxWidth + boxHeight * boxHeight).squareRoot()
+                boxWidth = diagonal
+                boxHeight = diagonal
+            }
+            let boxAspect = boxHeight > 0 ? boxWidth / boxHeight : aspect
+            let needed: Double
+            if (node.fit ?? .cover) == .cover {
+                needed = aspect > boxAspect ? max(boxHeight, boxHeight * aspect)
+                                           : max(boxWidth, boxWidth / aspect)
+            } else {
+                needed = aspect > boxAspect ? max(boxWidth, boxWidth / aspect)
+                                           : max(boxHeight, boxHeight * aspect)
+            }
+            required[digest] = max(required[digest] ?? 0, needed)
+        }
+        var result: [String: CGImage] = [:]
+        for digest in required.keys.sorted() {
+            try Task.checkCancellation()
+            guard let photo = admitted[digest] else {
+                throw SceneDecodeError(reason: .badReference, path: "nodes")
+            }
+            let pixels = Int(max(1, (required[digest] ?? 1).rounded(.up)))
+            do { result[digest] = try MediaAdmission.preparedPhoto(photo.bytes, maxPixelSize: pixels) }
+            catch { throw Issue.imageUnavailable(digest) }
+        }
+        return result
+    }
+
     private static func bitmap(width: Int, height: Int, space: CGColorSpace) throws -> CGContext {
         let rgba = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
@@ -128,7 +193,7 @@ enum SceneRenderer {
         let palette: [String]
         let input: SceneText.Input?
         let language: EditionLanguage
-        let assets: [String: MediaAdmission.Admitted]
+        let photos: [String: CGImage]
         let characters: [String: CharacterDefinition]
         let scene: SceneV1
         let time: Double
@@ -353,15 +418,8 @@ enum SceneRenderer {
 
         func image(_ node: SceneNode, at field: String) throws {
             let box = try rect(node, at: field)
-            guard let digest = node.assetDigest, let admitted = assets[digest],
-                  admitted.asset.kind == .photo else {
+            guard let digest = node.assetDigest, let photo = photos[digest] else {
                 throw SceneDecodeError(reason: .badReference, path: "\(field).assetDigest")
-            }
-            let photo: CGImage
-            do {
-                photo = try MediaAdmission.orientedPhoto(admitted.bytes)
-            } catch {
-                throw Issue.imageUnavailable(digest)
             }
             guard photo.width > 0, photo.height > 0, box.width > 0, box.height > 0 else { return }
             let scale = (node.fit ?? .cover) == .cover

@@ -68,6 +68,29 @@ struct SceneTextTests {
         }
     }
 
+    @Test("256 tiny views of one 6000x4000 photo prepare one bounded decode (review-2 finding 4)")
+    func tinyViewsShareOneBoundedPhotoDecode() throws {
+        let bytes = try fixturePhoto(.png, width: 6000, height: 4000)
+        try withMediaFixture(bytes, name: "large-photo.png") { url in
+            let admitted = try MediaAdmission.importFile(url, kind: .photo, provenance: fixtureRights,
+                                                         exportUse: .cleared)
+            let nodes = (0..<256).map { index in
+                SceneNode(id: "view\(index)", kind: .image,
+                          x: 0.01 * Double(index % 16), y: 0.01 * Double(index / 16),
+                          w: 0.01, h: 0.01, assetDigest: admitted.asset.digest, fit: .cover)
+            }
+            let scene = SceneV1(style: .review, nodes: nodes)
+            let prepared = try SceneRenderer.preparePhotos(for: scene, at: 0, assets: [admitted])
+            #expect(prepared.count == 1)
+            let photo = try #require(prepared[admitted.asset.digest])
+            #expect(max(photo.width, photo.height) <= 64)
+            let rendered = try SceneRenderer.render(scene, assets: [admitted])
+            #expect(rendered.width == 1080 && rendered.height == 1920)
+            let pixels = try Pixels(rendered)
+            #expect(pixels.red(5, 10) > 0xC0)
+        }
+    }
+
     private func twoTonePNG() throws -> Data {
         let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let context = try #require(CGContext(data: nil, width: 20, height: 12, bitsPerComponent: 8,
