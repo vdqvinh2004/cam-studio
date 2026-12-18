@@ -149,7 +149,7 @@ struct SceneCandidateTests {
               ]
             }
             """
-            return try JSONDecoder().decode(SceneV1.self, from: Data(json.utf8))
+            return try SceneV1.decode(Data(json.utf8))
         }
     }
 

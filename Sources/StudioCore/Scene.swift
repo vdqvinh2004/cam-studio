@@ -29,6 +29,8 @@ public struct SceneDecodeError: Error, Equatable, Sendable, CustomStringConverti
 public enum SceneLimits {
     public static let supportedVersion = 1
     public static let maxCanonicalBytes = 64 * 1024
+    public static let maxInputBytes = 256 * 1024
+    public static let maxJSONDepth = 32
     public static let minNodes = 1
     public static let maxNodes = 400
     public static let maxPalette = 32
@@ -87,6 +89,11 @@ public enum SceneTextWeight: String, Codable, CaseIterable, Sendable {
 
 public enum SceneImageFit: String, Codable, CaseIterable, Sendable {
     case cover, contain
+}
+
+/// The seeded scatter pattern from the reference renderer. Omission uses the same pattern.
+public enum SceneParticlePreset: String, Codable, CaseIterable, Sendable {
+    case scatter
 }
 
 public struct SceneBackground: Equatable, Sendable {
@@ -214,7 +221,7 @@ public struct SceneNode: Equatable, Sendable {
     public let weight: SceneTextWeight?
     public let rows: [String]?
     public let colors: [String: String]?
-    public let preset: String?
+    public let preset: SceneParticlePreset?
     public let seed: Int?
     public let count: Int?
     public let fill: String?
@@ -233,7 +240,7 @@ public struct SceneNode: Equatable, Sendable {
                 radius: Double? = nil, strokeW: Double? = nil, pts: [ScenePoint]? = nil,
                 d: [ScenePathCommand]? = nil, slot: SceneTextSlot? = nil, size: Double? = nil,
                 color: String? = nil, align: SceneTextAlign? = nil, weight: SceneTextWeight? = nil,
-                rows: [String]? = nil, colors: [String: String]? = nil, preset: String? = nil,
+                rows: [String]? = nil, colors: [String: String]? = nil, preset: SceneParticlePreset? = nil,
                 seed: Int? = nil, count: Int? = nil, fill: String? = nil, stroke: String? = nil,
                 top: String? = nil, bottom: String? = nil, assetDigest: String? = nil,
                 fit: SceneImageFit? = nil, ref: String? = nil, pose: String? = nil,
@@ -259,8 +266,8 @@ public struct SceneNode: Equatable, Sendable {
         self.color = color
         self.align = align
         self.weight = weight
-        self.rows = rows
-        self.colors = colors
+        self.rows = rows?.map(\.precomposedStringWithCanonicalMapping)
+        self.colors = colors.map { Dictionary(uniqueKeysWithValues: $0.map { ($0.key.precomposedStringWithCanonicalMapping, $0.value) }) }
         self.preset = preset
         self.seed = seed
         self.count = count
@@ -319,7 +326,11 @@ public struct SceneV1: Equatable, Sendable {
     /// Strict decode with a refusal reason and field path for non-finite JSON numbers.
     public static func decode(_ data: Data) throws -> SceneV1 {
         let value = try SceneJSONParser.parse(data)
-        return try build(from: value)
+        let scene = try build(from: value)
+        guard scene.canonicalBytes.count <= SceneLimits.maxCanonicalBytes else {
+            throw SceneDecodeError(reason: .sceneTooLarge, path: "nodes")
+        }
+        return scene
     }
 
     public init(data: Data) throws {
@@ -337,12 +348,22 @@ extension SceneV1 {
 
 extension SceneV1: Codable {
     public init(from decoder: any Decoder) throws {
-        let value = try SceneJSONValue(from: decoder)
-        self = try SceneV1.build(from: value)
+        // A keyed Decoder loses duplicate members before SceneV1 sees them. Store the JSON as text
+        // so package scenes and provider replies always hit the same byte-level scanner.
+        let json = try decoder.singleValueContainer().decode(String.self)
+        guard json.utf8.count <= SceneLimits.maxInputBytes else {
+            throw SceneDecodeError(reason: .sceneTooLarge, path: "nodes")
+        }
+        self = try Self.decode(Data(json.utf8))
     }
 
     public func encode(to encoder: any Encoder) throws {
-        try canonicalValue().encode(to: encoder)
+        let bytes = canonicalBytes
+        guard bytes.count <= SceneLimits.maxCanonicalBytes else {
+            throw SceneDecodeError(reason: .sceneTooLarge, path: "nodes")
+        }
+        var container = encoder.singleValueContainer()
+        try container.encode(String(decoding: bytes, as: UTF8.self))
     }
 }
 
@@ -355,6 +376,8 @@ private enum SceneCanonical {
             output.append(contentsOf: "null".utf8)
         case let .bool(flag):
             output.append(contentsOf: (flag ? "true" : "false").utf8)
+        case let .integer(value):
+            output.append(contentsOf: String(value).utf8)
         case let .number(number):
             output.append(contentsOf: numberText(number).utf8)
         case let .string(text):
@@ -521,8 +544,8 @@ extension SceneNode {
         put("weight", weight.map { .string($0.rawValue) })
         put("rows", rows.map { .array($0.map { .string($0) }) })
         put("colors", colors.map { .object($0.mapValues { .string($0) }) })
-        put("preset", preset.map { .string($0) })
-        put("seed", seed.map { .number(Double($0)) })
+        put("preset", preset.map { .string($0.rawValue) })
+        put("seed", seed.map { .integer($0) })
         put("count", count.map { .number(Double($0)) })
         put("fill", fill.map { .string($0) })
         put("stroke", stroke.map { .string($0) })
@@ -561,42 +584,10 @@ private enum SceneJSONValue: Equatable, Sendable {
     case null
     case bool(Bool)
     case number(Double)
+    case integer(Int)
     case string(String)
     case array([SceneJSONValue])
     case object([String: SceneJSONValue])
-}
-
-extension SceneJSONValue: Codable {
-    init(from decoder: any Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if container.decodeNil() {
-            self = .null
-        } else if let value = try? container.decode(Bool.self) {
-            self = .bool(value)
-        } else if let value = try? container.decode(Double.self) {
-            self = .number(value)
-        } else if let value = try? container.decode(String.self) {
-            self = .string(value)
-        } else if let value = try? container.decode([SceneJSONValue].self) {
-            self = .array(value)
-        } else if let value = try? container.decode([String: SceneJSONValue].self) {
-            self = .object(value)
-        } else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unsupported JSON value")
-        }
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        var container = encoder.singleValueContainer()
-        switch self {
-        case .null: try container.encodeNil()
-        case let .bool(value): try container.encode(value)
-        case let .number(value): try container.encode(value)
-        case let .string(value): try container.encode(value)
-        case let .array(value): try container.encode(value)
-        case let .object(value): try container.encode(value)
-        }
-    }
 }
 
 private struct SceneJSONParser {
@@ -604,12 +595,15 @@ private struct SceneJSONParser {
     private var index = 0
 
     static func parse(_ data: Data) throws -> SceneJSONValue {
+        guard data.count <= SceneLimits.maxInputBytes else {
+            throw SceneDecodeError(reason: .sceneTooLarge, path: "nodes")
+        }
         guard let text = String(data: data, encoding: .utf8) else {
             throw SceneDecodeError(reason: .unknownKey, path: "", detail: "JSON is not UTF-8")
         }
         var parser = SceneJSONParser(bytes: Array(text.utf8))
         parser.skipWhitespace()
-        let value = try parser.parseValue(path: "")
+        let value = try parser.parseValue(path: "", depth: 0)
         parser.skipWhitespace()
         guard parser.index == parser.bytes.count else {
             throw SceneDecodeError(reason: .unknownKey, path: "", detail: "trailing JSON content")
@@ -627,14 +621,17 @@ private struct SceneJSONParser {
         }
     }
 
-    private mutating func parseValue(path: String) throws -> SceneJSONValue {
+    private mutating func parseValue(path: String, depth: Int) throws -> SceneJSONValue {
+        guard depth <= SceneLimits.maxJSONDepth else {
+            throw SceneDecodeError(reason: .sceneTooLarge, path: path, detail: "JSON nesting limit exceeded")
+        }
         skipWhitespace()
         guard index < bytes.count else {
             throw SceneDecodeError(reason: .unknownKey, path: path, detail: "unexpected end of JSON")
         }
         switch bytes[index] {
-        case 0x7B: return try parseObject(path: path)
-        case 0x5B: return try parseArray(path: path)
+        case 0x7B: return try parseObject(path: path, depth: depth)
+        case 0x5B: return try parseArray(path: path, depth: depth)
         case 0x22: return .string(try parseString(path: path))
         case 0x74: try expectLiteral("true", path: path); return .bool(true)
         case 0x66: try expectLiteral("false", path: path); return .bool(false)
@@ -652,7 +649,7 @@ private struct SceneJSONParser {
         index += expected.count
     }
 
-    private mutating func parseObject(path: String) throws -> SceneJSONValue {
+    private mutating func parseObject(path: String, depth: Int) throws -> SceneJSONValue {
         index += 1
         var result: [String: SceneJSONValue] = [:]
         skipWhitespace()
@@ -672,7 +669,10 @@ private struct SceneJSONParser {
             }
             index += 1
             let childPath = path.isEmpty ? key : "\(path).\(key)"
-            result[key] = try parseValue(path: childPath)
+            guard result[key] == nil else {
+                throw SceneDecodeError(reason: .unknownKey, path: childPath, detail: "duplicate object member")
+            }
+            result[key] = try parseValue(path: childPath, depth: depth + 1)
             skipWhitespace()
             guard index < bytes.count else {
                 throw SceneDecodeError(reason: .unknownKey, path: path, detail: "unterminated object")
@@ -689,7 +689,7 @@ private struct SceneJSONParser {
         }
     }
 
-    private mutating func parseArray(path: String) throws -> SceneJSONValue {
+    private mutating func parseArray(path: String, depth: Int) throws -> SceneJSONValue {
         index += 1
         var result: [SceneJSONValue] = []
         skipWhitespace()
@@ -699,7 +699,7 @@ private struct SceneJSONParser {
         }
         while true {
             let childPath = "\(path)[\(result.count)]"
-            result.append(try parseValue(path: childPath))
+            result.append(try parseValue(path: childPath, depth: depth + 1))
             skipWhitespace()
             guard index < bytes.count else {
                 throw SceneDecodeError(reason: .unknownKey, path: path, detail: "unterminated array")
@@ -808,7 +808,14 @@ private struct SceneJSONParser {
         guard index < bytes.count, (0x30...0x39).contains(bytes[index]) else {
             throw SceneDecodeError(reason: .badNumber, path: path, detail: "invalid number")
         }
-        while index < bytes.count, (0x30...0x39).contains(bytes[index]) { index += 1 }
+        if bytes[index] == 0x30 {
+            index += 1
+            if index < bytes.count, (0x30...0x39).contains(bytes[index]) {
+                throw SceneDecodeError(reason: .badNumber, path: path, detail: "leading zero")
+            }
+        } else {
+            while index < bytes.count, (0x30...0x39).contains(bytes[index]) { index += 1 }
+        }
         if index < bytes.count, bytes[index] == 0x2E {
             index += 1
             guard index < bytes.count, (0x30...0x39).contains(bytes[index]) else {
@@ -824,8 +831,9 @@ private struct SceneJSONParser {
             }
             while index < bytes.count, (0x30...0x39).contains(bytes[index]) { index += 1 }
         }
-        guard let text = String(bytes: bytes[start..<index], encoding: .utf8),
-              let value = Double(text), value.isFinite else {
+        let text = String(decoding: bytes[start..<index], as: UTF8.self)
+        if let integer = Int(text) { return .integer(integer) }
+        guard let value = Double(text), value.isFinite else {
             throw SceneDecodeError(reason: .badNumber, path: path, detail: "non-finite or invalid number")
         }
         return .number(value)
@@ -854,8 +862,7 @@ private extension SceneV1 {
         let top = try object(value, path: "")
         try checkKeys(top, allowed: topKeys, path: "")
 
-        let versionValue = top["version"]
-        guard case let .number(versionNumber)? = versionValue, versionNumber == Double(SceneLimits.supportedVersion) else {
+        guard top["version"] == .integer(SceneLimits.supportedVersion) else {
             throw SceneDecodeError(reason: .unsupportedVersion, path: "version")
         }
 
@@ -1073,6 +1080,11 @@ private extension SceneV1 {
                 rows: rows, colors: colors
             )
         case .particles:
+            let preset: SceneParticlePreset? = fields["preset"] == nil
+                ? nil : try enumField(fields, key: "preset", path: path, reason: .unknownKind)
+            guard case let .integer(seed)? = fields["seed"] else {
+                throw SceneDecodeError(reason: .badNumber, path: "\(path).seed", detail: "expected an exact integer seed")
+            }
             return SceneNode(
                 id: id, kind: kind, depth: depth, anim: anim,
                 x: try numberField(fields, key: "x", path: path, required: true),
@@ -1081,8 +1093,7 @@ private extension SceneV1 {
                 h: try numberField(fields, key: "h", path: path, required: true),
                 size: try numberField(fields, key: "size", path: path, required: true),
                 color: try colorField(fields, key: "color", path: path, required: true),
-                preset: try stringField(fields, key: "preset", path: path, required: false),
-                seed: try integerField(fields, key: "seed", path: path, required: true),
+                preset: preset, seed: seed,
                 count: try integerField(fields, key: "count", path: path, required: true)
             )
         case .image:
@@ -1130,6 +1141,8 @@ private extension SceneV1 {
             let t = try numberValue(pair[0], path: "\(keyPath)[0]")
             let animationValue: SceneAnimationValue
             switch pair[1] {
+            case let .integer(number):
+                animationValue = .number(Double(number))
             case let .number(number):
                 guard number.isFinite else {
                     throw SceneDecodeError(reason: .badNumber, path: "\(keyPath)[1]")
@@ -1300,10 +1313,11 @@ private extension SceneV1 {
     }
 
     static func numberValue(_ value: SceneJSONValue, path: String) throws -> Double {
-        guard case let .number(number) = value, number.isFinite else {
-            throw SceneDecodeError(reason: .badNumber, path: path)
+        switch value {
+        case let .integer(number): return Double(number)
+        case let .number(number) where number.isFinite: return number
+        default: throw SceneDecodeError(reason: .badNumber, path: path)
         }
-        return number
     }
 
     static func numberField(_ fields: [String: SceneJSONValue], key: String, path: String,
@@ -1317,6 +1331,7 @@ private extension SceneV1 {
     }
 
     static func integerValue(_ value: SceneJSONValue, path: String) throws -> Int {
+        if case let .integer(number) = value { return number }
         let number = try numberValue(value, path: path)
         guard let integer = Int(exactly: number) else {
             throw SceneDecodeError(reason: .badNumber, path: path, detail: "expected integer")

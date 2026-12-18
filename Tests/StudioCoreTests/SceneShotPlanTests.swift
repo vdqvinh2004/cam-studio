@@ -84,7 +84,7 @@ private struct SceneShotFixture {
         let data = try SceneShotFixture.sceneData(
             slots: slots ?? SceneShotFixture.defaultSlots(lineID: lineID, factID: factID),
             camera: camera, ordering: ordering)
-        return try JSONDecoder().decode(SceneV1.self, from: data)
+        return try SceneV1.decode(data)
     }
 
     func sceneVisual(_ scene: SceneV1, frameCount: Int = 300) -> ShotVisual {
@@ -239,7 +239,7 @@ struct SceneShotPlanTests {
         #expect(canonical.count <= 64 * 1024)
         #expect(first == second)
 
-        let decoded = try JSONDecoder().decode(SceneV1.self, from: canonical)
+        let decoded = try JSONDecoder().decode(SceneV1.self, from: JSONEncoder().encode(first))
         #expect(decoded == first)
         #expect(decoded.canonicalBytes == canonical)
 
