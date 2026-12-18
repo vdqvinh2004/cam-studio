@@ -1,6 +1,6 @@
 import Foundation
 
-/// Pure pre-draw cost estimate and budget from the first-fit model in R-03 section 4.
+/// Pure pre-draw cost estimate calibrated against the R-03 reference and stress measurements.
 /// Milliseconds are estimates for the reference Mac; the frame gate applies the 1.5x safety factor.
 public struct SceneCost: Equatable, Sendable {
     public struct NodeCost: Equatable, Sendable {
@@ -13,7 +13,7 @@ public struct SceneCost: Equatable, Sendable {
         }
     }
 
-    public static let baseMilliseconds = 130.0
+    public static let baseMilliseconds = 50.0
     public static let frameSafetyFactor = 1.5
     public static let nodeBudgetMilliseconds = SceneLimits.maxNodeCostMs
     public static let frameBudgetMilliseconds = SceneLimits.maxFrameCostMs
@@ -51,17 +51,21 @@ public struct SceneCost: Equatable, Sendable {
 
     private static func nodeCost(_ node: SceneNode, zoom: Double) -> Double {
         switch node.kind {
-        case .rect, .gradient, .ellipse, .image:
-            return 12 * coveredArea(node, zoom: zoom)
+        case .rect, .image:
+            return 16 * coveredArea(node, zoom: zoom)
+        case .gradient, .ellipse:
+            return 20 * coveredArea(node, zoom: zoom)
         case .poly:
-            return 12 * coveredArea(node, zoom: zoom) + 0.4 * Double(node.pts?.count ?? 0)
+            return 16 * coveredArea(node, zoom: zoom) + 0.4 * Double(node.pts?.count ?? 0)
         case .path:
             let commands = Double(node.d?.count ?? 0)
-            return 12 * coveredArea(node, zoom: zoom) + (node.stroke == nil
-                ? 0.22 * commands
-                : 15 + 0.02 * commands * commands)
+            // Fixed full-canvas charges badly overpriced short outlines. Keep the quadratic
+            // stroking term for dense, self-crossing paths even when their footprint is small.
+            return 16 * coveredArea(node, zoom: zoom) + (node.stroke == nil
+                ? 0.3 * commands
+                : 0.7 * commands + 0.024 * commands * commands)
         case .text:
-            return 0.5
+            return 0.7
         case .pixelGrid:
             let rows = node.rows ?? []
             let width = rows.map(\.count).max() ?? 0
@@ -75,16 +79,16 @@ public struct SceneCost: Equatable, Sendable {
             return count * 0.20 * scale * scale
         case .character:
             // R-03 did not measure a character node; charge its covered box at the solid-shape rate until measured.
-            return 12 * coveredArea(node, zoom: zoom)
+            return 16 * coveredArea(node, zoom: zoom)
         }
     }
 
     public static func effectCost(_ effect: SceneEffect) -> Double {
         switch effect.kind {
-        case .vignette: 20
-        case .grain: 110
+        case .vignette: 42
+        case .grain: 55
         case .scanlines: 12
-        case .bloom: 100
+        case .bloom: 50
         case .posterize: 25
         }
     }
@@ -171,7 +175,27 @@ public struct SceneCost: Equatable, Sendable {
             let scaled = expanded * transform * transform * zoom * zoom
             return min(1, max(0, scaled))
         case .path:
-            return 1
+            // Béziers stay inside their control-point envelope; viewport clipping cannot add area.
+            var minX = Double.infinity, maxX = -Double.infinity
+            var minY = Double.infinity, maxY = -Double.infinity
+            func include(_ p: ScenePoint) {
+                minX = min(minX, p.x); maxX = max(maxX, p.x)
+                minY = min(minY, p.y); maxY = max(maxY, p.y)
+            }
+            for command in node.d ?? [] {
+                switch command {
+                case let .move(p), let .line(p): include(p)
+                case let .quad(c, p): include(c); include(p)
+                case let .curve(a, b, p): include(a); include(b); include(p)
+                case .close: break
+                }
+            }
+            guard minX.isFinite, minY.isFinite else { return 1 }
+            // Retain the full-canvas bound while path dimension/size tracks lack raster semantics.
+            if node.anim.contains(where: { ["w", "h", "size"].contains($0.prop) }) { return 1 }
+            let stroke = node.stroke == nil ? 0 : max(0, node.strokeW ?? 0.004)
+            let scale = max(1, animatedMaximum(node, "scale") ?? 1) * zoom
+            return min(1, (maxX - minX + stroke) * (maxY - minY + stroke) * scale * scale)
         case .text, .pixelGrid, .particles:
             return 0
         }

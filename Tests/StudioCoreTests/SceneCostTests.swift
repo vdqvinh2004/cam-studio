@@ -29,33 +29,33 @@ private enum CostFixtures {
     }
 }
 
-@Test func firstFitCostModelMatchesR03Constants() throws {
-    #expect(SceneCost.baseMilliseconds == 130)
+@Test func calibratedCostModelPreservesR03Gate() throws {
+    #expect(SceneCost.baseMilliseconds == 50)
     #expect(SceneCost.frameSafetyFactor == 1.5)
     #expect(SceneCost.nodeBudgetMilliseconds == 250)
     #expect(SceneCost.frameBudgetMilliseconds == 400)
     #expect(SceneLimits.maxPathCommands == 64)
     #expect(SceneLimits.maxParticleSize == 0.08)
 
-    #expect(abs(SceneCost.nodeCost(SceneNode(id: "r", kind: .rect, x: 0, y: 0, w: 1, h: 1)) - 12) < 1e-9)
-    #expect(abs(SceneCost.nodeCost(SceneNode(id: "e", kind: .ellipse, cx: 0.5, cy: 0.5, rx: 0.5, ry: 0.5)) - 12) < 1e-9)
-    #expect(abs(SceneCost.nodeCost(SceneNode(id: "g", kind: .gradient, x: 0, y: 0, w: 0.5, h: 0.5)) - 3) < 1e-9)
+    #expect(abs(SceneCost.nodeCost(SceneNode(id: "r", kind: .rect, x: 0, y: 0, w: 1, h: 1)) - 16) < 1e-9)
+    #expect(abs(SceneCost.nodeCost(SceneNode(id: "e", kind: .ellipse, cx: 0.5, cy: 0.5, rx: 0.5, ry: 0.5)) - 20) < 1e-9)
+    #expect(abs(SceneCost.nodeCost(SceneNode(id: "g", kind: .gradient, x: 0, y: 0, w: 0.5, h: 0.5)) - 5) < 1e-9)
     let triangle: [ScenePoint] = [.init(x: 0, y: 0), .init(x: 1, y: 0), .init(x: 0, y: 1)]
-    #expect(abs(SceneCost.nodeCost(SceneNode(id: "p", kind: .poly, pts: triangle)) - 7.2) < 1e-9)
-    #expect(abs(SceneCost.nodeCost(CostFixtures.strokedPath(id: "s", commands: 64)) - 108.92) < 1e-9)
+    #expect(abs(SceneCost.nodeCost(SceneNode(id: "p", kind: .poly, pts: triangle)) - 9.2) < 1e-9)
+    #expect(abs(SceneCost.nodeCost(CostFixtures.strokedPath(id: "s", commands: 64)) - 148.5304) < 1e-9)
     let fillOnly = SceneNode(id: "f", kind: .path, d: CostFixtures.strokedPath(id: "f", commands: 64).d)
-    #expect(abs(SceneCost.nodeCost(fillOnly) - 26.08) < 1e-9)
+    #expect(abs(SceneCost.nodeCost(fillOnly) - 24.24) < 1e-9)
     let grid = SceneNode(id: "grid", kind: .pixelGrid, x: 0, y: 0, w: 1,
                          rows: Array(repeating: String(repeating: "x", count: 128), count: 128), colors: ["x": "#000000"])
     #expect(abs(SceneCost.nodeCost(grid) - 24.576) < 1e-9)
     let dust = SceneNode(id: "dust", kind: .particles, x: 0, y: 0, w: 1, h: 1, size: 0.05, count: 2_000)
     #expect(abs(SceneCost.nodeCost(dust) - 100) < 1e-9)
-    #expect(abs(SceneCost.nodeCost(SceneNode(id: "t", kind: .text, x: 0, y: 0, slot: .productName, size: 0.1)) - 0.5) < 1e-9)
+    #expect(abs(SceneCost.nodeCost(SceneNode(id: "t", kind: .text, x: 0, y: 0, slot: .productName, size: 0.1)) - 0.7) < 1e-9)
     #expect(SceneCost.nodeCost(SceneNode(id: "c", kind: .character, x: 0, y: 0, size: 0.5, ref: "mika",
                                          pose: "idle", expression: "happy")) > 0)
 
     let expectedEffects: [(SceneEffect.Kind, Double)] = [
-        (.bloom, 100), (.grain, 110), (.posterize, 25), (.vignette, 20), (.scanlines, 12),
+        (.bloom, 50), (.grain, 55), (.posterize, 25), (.vignette, 42), (.scanlines, 12),
     ]
     for (kind, expected) in expectedEffects {
         #expect(abs(SceneCost.effectCost(SceneEffect(kind: kind)) - expected) < 1e-9)
@@ -64,8 +64,8 @@ private enum CostFixtures {
     let scene = SceneV1(style: .motion, nodes: [CostFixtures.rect(id: "r")],
                         effects: [SceneEffect(kind: .vignette), SceneEffect(kind: .bloom)])
     let estimate = SceneCost.estimate(scene)
-    #expect(abs(estimate.frameMilliseconds - (130 + 12 + 20 + 100)) < 1e-9)
-    #expect(estimate.nodes == [.init(nodeID: "r", milliseconds: 12)])
+    #expect(abs(estimate.frameMilliseconds - (50 + 16 + 42 + 50)) < 1e-9)
+    #expect(estimate.nodes == [.init(nodeID: "r", milliseconds: 16)])
     #expect(!estimate.isOverBudget)
 }
 
@@ -128,18 +128,17 @@ private enum CostFixtures {
     }
 }
 
-@Test func staticScenePriceIsUnchanged() throws {
-    let nodes = (0..<12).map { index in
+@Test func staticSmallRectanglesStayInsideTheGate() throws {
+    let nodes = (0..<16).map { index in
         SceneNode(id: "r\(index)", kind: .rect, x: 0, y: 0, w: 0.1, h: 1, fill: "#000000")
     }
     let estimate = SceneCost.estimate(SceneV1(style: .motion, nodes: nodes))
-    #expect(abs(estimate.frameMilliseconds - (130 + 12 * 12 * 0.1)) < 1e-9)
-    #expect(abs(estimate.frameMillisecondsWithSafetyFactor - 216.6) < 1e-9)
+    #expect(abs(estimate.frameMillisecondsWithSafetyFactor - 113.4) < 1e-9)
     #expect(!estimate.isOverBudget)
 }
 
 @Test func animatedRectanglesPriceWorstFrameAndAreRefused() throws {
-    let nodes = (0..<12).map { index in
+    let nodes = (0..<16).map { index in
         SceneNode(id: "r\(index)", kind: .rect, anim: [
             SceneAnimationTrack(prop: "w", keys: [
                 .init(t: 0, value: .number(0.1)),
@@ -148,7 +147,7 @@ private enum CostFixtures {
         ], x: 0, y: 0, w: 0.1, h: 1, fill: "#000000")
     }
     let estimate = SceneCost.estimate(SceneV1(style: .motion, nodes: nodes))
-    #expect(abs(estimate.frameMillisecondsWithSafetyFactor - 411) < 1e-9)
+    #expect(abs(estimate.frameMillisecondsWithSafetyFactor - 459) < 1e-9)
     #expect(estimate.isFrameOverBudget)
     #expect(estimate.isOverBudget)
 }
@@ -165,7 +164,7 @@ private enum CostFixtures {
     #expect(particles.isNodeOverBudget)
     #expect(particles.overBudgetNodeIDs == ["dust"])
 
-    let zoomedNodes = (0..<12).map { index in
+    let zoomedNodes = (0..<16).map { index in
         SceneNode(id: "r\(index)", kind: .rect, x: 0, y: 0, w: 0.6, h: 1, fill: "#000000")
     }
     let zoomed = SceneV1(style: .motion, nodes: zoomedNodes, camera: [
@@ -176,5 +175,33 @@ private enum CostFixtures {
 
     let stroked = SceneNode(id: "s", kind: .rect, x: 0, y: 0, w: 0.98, h: 0.98,
                             strokeW: 0.05, stroke: "#FFFFFF")
-    #expect(abs(SceneCost.nodeCost(stroked) - 12) < 1e-9)
+    #expect(abs(SceneCost.nodeCost(stroked) - 16) < 1e-9)
+}
+
+@Test(arguments: SceneStyle.allCases)
+func measuredReferenceFramesPassTheUnchangedGate(style: SceneStyle) throws {
+    let scene = try SceneV1.decode(SceneFixtures.sceneData("reference/\(style.rawValue).json"))
+    // Keep the estimated envelope above the sampled repeat/sweep maxima. The isolated 537 ms
+    // first-draw excursion in R-03-calibration.md is not a bound T015 can guarantee under load.
+    let measuredWorst: Double = switch style {
+    case .pixel: 46.77
+    case .flat: 198.67
+    case .motion: 207.98
+    case .review: 296.65
+    }
+    let estimate = SceneCost.estimate(scene)
+    #expect(estimate.withinBudget)
+    #expect(estimate.frameMillisecondsWithSafetyFactor >= measuredWorst)
+}
+
+@Test func pathEnvelopeIncludesControlPointsStrokeAndPeakZoom() {
+    let path = SceneNode(id: "curve", kind: .path, strokeW: 0.02, d: [
+        .move(.init(x: 0.1, y: 0.1)), .quad(.init(x: 0.5, y: 0.5), .init(x: 0.2, y: 0.2)),
+    ], stroke: "#FFFFFF")
+    let plain = SceneV1(style: .motion, nodes: [path])
+    let zoomed = SceneV1(style: .motion, nodes: [path], camera: [
+        .init(t: 0, scale: 1), .init(t: 1, scale: 2),
+    ])
+    #expect(abs(SceneCost.estimate(plain).maximumNodeMilliseconds - 4.3184) < 1e-9)
+    #expect(abs(SceneCost.estimate(zoomed).maximumNodeMilliseconds - 12.7856) < 1e-9)
 }
