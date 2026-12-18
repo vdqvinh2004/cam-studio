@@ -88,22 +88,22 @@ paints (3,200 draws) and 20 repetitions of concurrent mixed effects. Export admi
 scene frames (bounded by active cores and the writer pool), including across adjacent shots. The
 writer still appends in frame order, with unchanged timestamps, cancellation, and 180 s deadline.
 
-**Release measurements (macOS 27.0.1, SDK 27.2, Apple M5):** unmodified `4ad2198` vs. the
+**Release measurements (macOS 27.0.1, SDK 27.2, Apple M5):** unmodified `7a64ff6` vs. the
 items 2/3 candidate. Average of 25 warmed serial draws; speedup for the same draws on four
 lanes. Encode is 150 frames at 30 fps, EN, no audio, through `PortraitMovie.write`. RSS is the
 cumulative peak of the test process (including prior styles and decoding); it is not a per-style
-allocation measurement. Host load was shared, so the draw and speedup columns are noisy.
+allocation measurement. Host load was shared, so timings and ratios vary between runs.
 
 | Style | Serial draw ms/frame, before → after | Four-lane draw speedup vs. serial, before → after | 5 s shot export, before → after |
 |---|---:|---:|---:|
-| Pixel | 27.71 → 28.01 | 1.43× → 1.88× | 8.21 s → 3.42 s |
-| Flat | 125.80 → 66.80 | 1.35× → 1.14× | 18.28 s → 9.76 s |
-| Motion | 96.42 → 62.60 | 1.10× → 1.24× | 18.82 s → 9.58 s |
-| Review | 80.54 → 61.58 | 0.86× → 1.64× | 15.58 s → 7.56 s |
+| Pixel | 26.52 → 14.63 | 1.59× → 1.66× | 5.48 s → 1.83 s |
+| Flat | 58.20 → 27.75 | 1.18× → 1.16× | 9.67 s → 5.31 s |
+| Motion | 67.96 → 35.60 | 1.06× → 1.09× | 10.12 s → 5.27 s |
+| Review | 46.81 → 42.48 | 0.90× → 1.12× | 9.18 s → 6.31 s |
 
-Peak RSS: 1,456 → 570 MiB. All 600 decoded BGRA frame hashes in the four exports match
+Peak RSS: 1,607 → 570 MiB. All 600 decoded BGRA frame hashes in the four exports match
 (`122f44393fa29225373bfe7fe4923178d3524c1a8f15aa91515491c662325355`, SHA-256 of manifest).
-The timing pass took 81 s before and 44 s after on warm builds, including decoding and hashing.
+The timing pass took 47 s before and 27 s after on warm builds, including decoding and hashing.
 Reproduce with `scripts/scene-perf-audit.sh timings /tmp/audit-dir [--skip-build]`.
 
 ### 3. Every effect allocates a new full-frame bitmap and CoreImage round trip
@@ -140,6 +140,8 @@ chain, and consecutive integer overlays on opaque and translucent inputs. Effect
 Reproduce with `scripts/scene-perf-audit.sh effects /tmp/audit-dir` and
 `CAMSTUDIO_SCENE_PERF_SERIAL=1 scripts/scene-perf-audit.sh hashes /tmp/audit-dir` on the baseline;
 run both without the environment override on the candidate and compare manifests with `cmp`.
+The rebase through `8c30a32` changed neither renderer sources nor these inputs. Both T021 golden
+suites passed after the rebase, along with foreground `swift build` and the full `swift test`.
 
 ### 4. Per-frame work that is the same every frame
 - Baseline: `SceneValidator.validate` 0.4-2.3 ms per frame (up to 6.6 ms debug); `SceneValidationContext`,
