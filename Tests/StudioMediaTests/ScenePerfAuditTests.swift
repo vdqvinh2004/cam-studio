@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreGraphics
+import CoreImage
 import CryptoKit
 import Foundation
 import StudioCore
@@ -72,6 +73,34 @@ struct ScenePerfAuditTests {
             }
         }
         try Self.save(hashes, as: "references")
+    }
+
+    @Test("release SHA-256 of the ordered effect corpus", .enabled(if: Self.enabled))
+    func effects() throws {
+        let effects: [SceneEffect] = [
+            .init(kind: .vignette, amount: 0.4), .init(kind: .bloom, amount: 0.3),
+            .init(kind: .posterize, levels: 4), .init(kind: .grain, amount: 0.5),
+            .init(kind: .scanlines, amount: 0.5),
+        ]
+        let corpus = effects.map { [$0] } + [effects, Array(effects.reversed()),
+            [effects[0], effects[1], effects[2]], [effects[3], effects[4], effects[3]]]
+        let contexts = [CIContext(), CIContext(options: [.useSoftwareRenderer: true])]
+        var hashes: [String] = []
+        for (input, top, bottom) in [("opaque", "#227E37", "#D736E0"), ("alpha", "#227E3766", "#D736E0D0")] {
+            let scene = SceneV1(style: .flat, background: .init(top: top, bottom: bottom), nodes: [
+                .init(id: "clear", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "#00000000"),
+            ])
+            let image = try SceneRenderer.render(scene)
+            for (caseIndex, sequence) in corpus.enumerated() {
+                for (backend, context) in contexts.enumerated() {
+                    let hash = try autoreleasepool {
+                        try Self.imageHash(SceneEffects.apply(sequence, to: image, context: context))
+                    }
+                    hashes.append("\(input) \(caseIndex) \(backend) \(hash)")
+                }
+            }
+        }
+        try Self.save(hashes, as: "effects")
     }
 
     private static func shot(_ style: String) throws -> Shot {

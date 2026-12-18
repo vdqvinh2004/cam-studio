@@ -10,7 +10,9 @@ struct SceneExportLookAheadTests {
     @Test("pooled frames stay in order across shots under partial and full pool pressure")
     func sceneBatchOrder() async throws {
         func shot(start: Int, end: Int, color: String) -> Shot {
-            let scene = SceneV1(style: .flat, background: .init(top: color, bottom: color))
+            let scene = SceneV1(style: .flat, nodes: [
+                .init(id: "color", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: color),
+            ])
             return Shot(id: UUID(), range: .init(start: start, end: end), visual: .init(
                 template: .scene, palette: .neutral, layers: [.scene(scene)]))
         }

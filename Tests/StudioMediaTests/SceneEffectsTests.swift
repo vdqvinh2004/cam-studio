@@ -121,7 +121,9 @@ struct SceneEffectsTests {
 
     @Test("pooled overlays preserve byte boundaries and retain images across concurrent renders")
     func pooledOverlaysMatchSeparatePasses() async throws {
-        let scene = SceneV1(style: .flat, background: .init(top: "#4C90E866", bottom: "#601010D0"))
+        let scene = SceneV1(style: .flat, background: .init(top: "#4C90E866", bottom: "#601010D0"), nodes: [
+            .init(id: "clear", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "#00000000"),
+        ])
         let base = try SceneRenderer.render(scene)
         let effects: [SceneEffect] = [
             .init(kind: .scanlines, amount: 0.5), .init(kind: .grain, amount: 0.4),
