@@ -135,7 +135,9 @@ enum ProjectPackageIO {
                     guard path == canonPath(file.id) else { throw Issue.invalidLayout }
                     canon.append(file)
                 case "episodes":
-                    let episode = try decode(Episode.self, path)
+                    let data = try contents(at: path, in: root, sizes: files)
+                    try SceneV1.scanEpisodeJSON(data, maxBytes: jsonLimit)
+                    let episode = try decoder.decode(Episode.self, from: data)
                     guard let revisionID = UUID(uuidString: String(parts[2].dropLast(5))) else { throw Issue.invalidLayout }
                     let ref = EpisodeReference(episodeID: episode.id, revisionID: revisionID)
                     guard path == episodePath(ref) else { throw Issue.invalidLayout }

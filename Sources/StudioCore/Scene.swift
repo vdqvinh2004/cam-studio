@@ -336,6 +336,11 @@ public struct SceneV1: Equatable, Sendable {
     public init(data: Data) throws {
         self = try Self.decode(data)
     }
+
+    /// Run before decoding an untrusted package episode: Codable's keyed containers have already lost duplicate members.
+    package static func scanEpisodeJSON(_ data: Data, maxBytes: Int) throws {
+        _ = try SceneJSONParser.parse(data, maxBytes: maxBytes, scanEpisodeScenes: true)
+    }
 }
 
 public typealias Scene = SceneV1
@@ -348,22 +353,18 @@ extension SceneV1 {
 
 extension SceneV1: Codable {
     public init(from decoder: any Decoder) throws {
-        // A keyed Decoder loses duplicate members before SceneV1 sees them. Store the JSON as text
-        // so package scenes and provider replies always hit the same byte-level scanner.
-        let json = try decoder.singleValueContainer().decode(String.self)
-        guard json.utf8.count <= SceneLimits.maxInputBytes else {
+        let value = try SceneJSONValue(from: decoder)
+        self = try Self.build(from: value)
+        guard canonicalBytes.count <= SceneLimits.maxCanonicalBytes else {
             throw SceneDecodeError(reason: .sceneTooLarge, path: "nodes")
         }
-        self = try Self.decode(Data(json.utf8))
     }
 
     public func encode(to encoder: any Encoder) throws {
-        let bytes = canonicalBytes
-        guard bytes.count <= SceneLimits.maxCanonicalBytes else {
+        guard canonicalBytes.count <= SceneLimits.maxCanonicalBytes else {
             throw SceneDecodeError(reason: .sceneTooLarge, path: "nodes")
         }
-        var container = encoder.singleValueContainer()
-        try container.encode(String(decoding: bytes, as: UTF8.self))
+        try canonicalValue().encode(to: encoder)
     }
 }
 
@@ -590,18 +591,46 @@ private enum SceneJSONValue: Equatable, Sendable {
     case object([String: SceneJSONValue])
 }
 
+extension SceneJSONValue: Codable {
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() { self = .null }
+        else if let flag = try? container.decode(Bool.self) { self = .bool(flag) }
+        else if let value = try? container.decode(Int.self) { self = .integer(value) }
+        else if let value = try? container.decode(Double.self) { self = .number(value) }
+        else if let text = try? container.decode(String.self) { self = .string(text) }
+        else if let array = try? container.decode([Self].self) { self = .array(array) }
+        else { self = .object(try container.decode([String: Self].self)) }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .null: try container.encodeNil()
+        case let .bool(value): try container.encode(value)
+        case let .integer(value): try container.encode(value)
+        case let .number(value): try container.encode(value)
+        case let .string(value): try container.encode(value)
+        case let .array(value): try container.encode(value)
+        case let .object(value): try container.encode(value)
+        }
+    }
+}
+
 private struct SceneJSONParser {
     private let bytes: [UInt8]
+    private let scanEpisodeScenes: Bool
     private var index = 0
 
-    static func parse(_ data: Data) throws -> SceneJSONValue {
-        guard data.count <= SceneLimits.maxInputBytes else {
+    static func parse(_ data: Data, maxBytes: Int = SceneLimits.maxInputBytes,
+                      scanEpisodeScenes: Bool = false) throws -> SceneJSONValue {
+        guard data.count <= maxBytes else {
             throw SceneDecodeError(reason: .sceneTooLarge, path: "nodes")
         }
         guard let text = String(data: data, encoding: .utf8) else {
             throw SceneDecodeError(reason: .unknownKey, path: "", detail: "JSON is not UTF-8")
         }
-        var parser = SceneJSONParser(bytes: Array(text.utf8))
+        var parser = SceneJSONParser(bytes: Array(text.utf8), scanEpisodeScenes: scanEpisodeScenes)
         parser.skipWhitespace()
         let value = try parser.parseValue(path: "", depth: 0)
         parser.skipWhitespace()
@@ -609,10 +638,6 @@ private struct SceneJSONParser {
             throw SceneDecodeError(reason: .unknownKey, path: "", detail: "trailing JSON content")
         }
         return value
-    }
-
-    private init(bytes: [UInt8]) {
-        self.bytes = bytes
     }
 
     private mutating func skipWhitespace() {
@@ -629,15 +654,22 @@ private struct SceneJSONParser {
         guard index < bytes.count else {
             throw SceneDecodeError(reason: .unknownKey, path: path, detail: "unexpected end of JSON")
         }
+        let start = index
+        let value: SceneJSONValue
         switch bytes[index] {
-        case 0x7B: return try parseObject(path: path, depth: depth)
-        case 0x5B: return try parseArray(path: path, depth: depth)
-        case 0x22: return .string(try parseString(path: path))
-        case 0x74: try expectLiteral("true", path: path); return .bool(true)
-        case 0x66: try expectLiteral("false", path: path); return .bool(false)
-        case 0x6E: try expectLiteral("null", path: path); return .null
-        default: return try parseNumber(path: path)
+        case 0x7B: value = try parseObject(path: path, depth: depth)
+        case 0x5B: value = try parseArray(path: path, depth: depth)
+        case 0x22: value = .string(try parseString(path: path))
+        case 0x74: try expectLiteral("true", path: path); value = .bool(true)
+        case 0x66: try expectLiteral("false", path: path); value = .bool(false)
+        case 0x6E: try expectLiteral("null", path: path); value = .null
+        default: value = try parseNumber(path: path)
         }
+        // Synthesized Codable spelling of ShotLayer.scene(SceneV1) in an episode.
+        if scanEpisodeScenes, path.hasPrefix("shots["), path.hasSuffix(".scene._0") {
+            _ = try SceneV1.decode(Data(bytes[start..<index]))
+        }
+        return value
     }
 
     private mutating func expectLiteral(_ literal: String, path: String) throws {

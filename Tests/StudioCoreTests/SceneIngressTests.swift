@@ -2,14 +2,21 @@ import Foundation
 import StudioCore
 import Testing
 
-private struct StoredScene: Codable {
-    let scene: SceneV1
+private struct StoredEpisode: Decodable {
+    struct Shot: Decodable {
+        struct Visual: Decodable { let layers: [ShotLayer] }
+        let visual: Visual
+    }
+    let shots: [Shot]
 }
 
 private func decodeScene(_ bytes: Data, stored: Bool) throws -> SceneV1 {
     guard stored else { return try SceneV1.decode(bytes) }
-    let wrapper = ["scene": String(decoding: bytes, as: UTF8.self)]
-    return try JSONDecoder().decode(StoredScene.self, from: JSONEncoder().encode(wrapper)).scene
+    let episode = Data(#"{"shots":[{"visual":{"layers":[{"scene":{"_0":"#.utf8) + bytes + Data("}}]}}]}".utf8)
+    try SceneV1.scanEpisodeJSON(episode, maxBytes: 4 * 1024 * 1024)
+    let decoded = try JSONDecoder().decode(StoredEpisode.self, from: episode)
+    guard case let .scene(scene)? = decoded.shots.first?.visual.layers.first else { throw CocoaError(.coderInvalidValue) }
+    return scene
 }
 
 private func sceneJSON(_ node: String, version: String = "1") -> Data {
@@ -21,10 +28,10 @@ private let rect = ##"{"id":"one","kind":"rect","x":0,"y":0,"w":1,"h":1,"fill":"
 @Test(arguments: [false, true]) func sceneIngressBoundsRawBytesAndNesting(stored: Bool) throws {
     let valid = sceneJSON(rect)
     let limit = SceneLimits.maxInputBytes
-    let padded = valid + Data(repeating: 32, count: limit - valid.count)
-    #expect(try decodeScene(padded, stored: stored).nodes.count == 1)
+    let prefix = Data(valid.dropLast()) + Data(repeating: 32, count: limit - valid.count)
+    #expect(try decodeScene(prefix + Data("}".utf8), stored: stored).nodes.count == 1)
     #expect(throws: SceneDecodeError(reason: .sceneTooLarge, path: "nodes")) {
-        try decodeScene(padded + Data([32]), stored: stored)
+        try decodeScene(prefix + Data(" }".utf8), stored: stored)
     }
     let depth = SceneLimits.maxJSONDepth + 1
     let nested = String(repeating: "[", count: depth) + "0" + String(repeating: "]", count: depth)
@@ -34,13 +41,12 @@ private let rect = ##"{"id":"one","kind":"rect","x":0,"y":0,"w":1,"h":1,"fill":"
 
 @Test(arguments: [false, true]) func sceneIngressRejectsAmbiguousKeysAndMalformedNumbers(stored: Bool) throws {
     let duplicate = rect.replacingOccurrences(of: #""x":0"#, with: #""x":0,"\u0078":1"#)
-    #expect(throws: SceneDecodeError(reason: .unknownKey, path: "nodes[0].x", detail: "duplicate object member")) {
-        try decodeScene(sceneJSON(duplicate), stored: stored)
-    }
+    let error = #expect(throws: SceneDecodeError.self) { try decodeScene(sceneJSON(duplicate), stored: stored) }
+    #expect(error?.reason == .unknownKey && error?.path.hasSuffix("nodes[0].x") == true && error?.detail == "duplicate object member")
     for number in ["01", "-01", "0.", "0e+", "+0"] {
         let malformed = rect.replacingOccurrences(of: #""x":0"#, with: "\"x\":\(number)")
         let failure = #expect(throws: SceneDecodeError.self) { try decodeScene(sceneJSON(malformed), stored: stored) }
-        #expect(failure?.reason == .badNumber && failure?.path == "nodes[0].x")
+        #expect(failure?.reason == .badNumber && failure?.path.hasSuffix("nodes[0].x") == true)
     }
     let legal = rect.replacingOccurrences(of: #""x":0"#, with: #""x":-0.125E+1"#)
     #expect(try decodeScene(sceneJSON(legal), stored: stored).nodes.first?.x == -1.25)
@@ -73,7 +79,8 @@ private let rect = ##"{"id":"one","kind":"rect","x":0,"y":0,"w":1,"h":1,"fill":"
     let nfc = try grid("é"), nfd = try grid("e\u{0301}")
     #expect(nfc.canonicalBytes == nfd.canonicalBytes)
     #expect(String(decoding: nfd.canonicalBytes, as: UTF8.self).contains(##""colors":{"a":"#000000","é":"#AA0000"}"##))
-    let stored = try JSONEncoder().encode(StoredScene(scene: nfd))
-    #expect(try JSONDecoder().decode(StoredScene.self, from: stored).scene.canonicalBytes == nfc.canonicalBytes)
-    #expect(throws: DecodingError.self) { try JSONDecoder().decode(SceneV1.self, from: nfc.canonicalBytes) }
+    let stored = try JSONEncoder().encode(nfd)
+    #expect(try JSONSerialization.jsonObject(with: stored) is [String: Any])
+    #expect(try JSONDecoder().decode(SceneV1.self, from: stored).canonicalBytes == nfc.canonicalBytes)
+    #expect(try decodeScene(nfc.canonicalBytes, stored: true) == nfd)
 }
