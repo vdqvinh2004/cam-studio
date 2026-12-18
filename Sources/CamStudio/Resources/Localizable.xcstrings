@@ -395,7 +395,13 @@
     "The character proposal does not match the shipped character choices, so nothing was added to canon.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đề xuất nhân vật không khớp với các lựa chọn nhân vật đi kèm, nên không có gì được thêm vào kinh điển."}}}},
     "The project changed. Review the character proposal again.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Dự án đã thay đổi. Hãy xem xét lại đề xuất nhân vật."}}}},
     "The provider returned values outside the shipped character choices. Nothing was added to canon.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Nhà cung cấp trả về giá trị nằm ngoài các lựa chọn nhân vật đi kèm. Không có gì được thêm vào kinh điển."}}}},
-    "This provider route is not enabled and qualified for character proposals.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Phương thức nhà cung cấp này chưa được bật và chưa đủ điều kiện cho đề xuất nhân vật."}}}}
+    "This provider route is not enabled and qualified for character proposals.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Phương thức nhà cung cấp này chưa được bật và chưa đủ điều kiện cho đề xuất nhân vật."}}}},
+    "Repair Scene": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Sửa cảnh"}}}},
+    "Revise Scene": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Chỉnh sửa cảnh"}}}},
+    "Repair scene with the approved batch": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Sửa cảnh bằng lô đã được duyệt"}}}},
+    "Revise scene from lint findings": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Chỉnh sửa cảnh theo các phát hiện kiểm tra"}}}},
+    "No scene findings.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Không có phát hiện nào trong cảnh."}}}},
+    "No scene findings": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Không có phát hiện nào trong cảnh"}}}}
   },
   "version": "1.0"
 }

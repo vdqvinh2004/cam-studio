@@ -4,7 +4,7 @@ import StudioCore
 
 /// T049/T050 fixed scene lint (FR-012, SC-007): no model call, deterministic findings with plain
 /// English and Vietnamese sentences. Canvas geometry is normalized to 1080 x 1920.
-enum SceneLint {
+public enum SceneLint {
     struct Policy {
         static let minContrastRatio = 4.5
         static let safeMarginFraction = 0.06
@@ -13,13 +13,13 @@ enum SceneLint {
         static let canvas = CGRect(x: 0, y: 0, width: 1080, height: 1920)
     }
 
-    struct Input: Codable, Equatable, Sendable {
+    public struct Input: Codable, Equatable, Sendable {
         let productName: LocalizedText
         let lines: [String: LocalizedText]
         let facts: [String: LocalizedText]
 
-        init(productName: LocalizedText, lines: [String: LocalizedText] = [:],
-             facts: [String: LocalizedText] = [:]) {
+        public init(productName: LocalizedText, lines: [String: LocalizedText] = [:],
+                    facts: [String: LocalizedText] = [:]) {
             self.productName = productName
             self.lines = lines
             self.facts = facts
@@ -56,7 +56,7 @@ enum SceneLint {
         }
     }
 
-    static func findings(in scene: SceneV1, input: Input) -> [Finding] {
+    public static func findings(in scene: SceneV1, input: Input) -> [Finding] {
         let canvas = Policy.canvas
         if scene.nodes.isEmpty {
             return [finding(.empty, nodeID: nil,

@@ -21,6 +21,11 @@ struct SceneApprovalInputs: Encodable, Sendable {
 
 }
 
+/// The optional next call available inside an approved three-call scene batch.
+enum SceneFollowUpKind: String, Sendable, Equatable {
+    case repair, revise
+}
+
 /// One shown scene batch: one shot on one route with the exact inputs displayed to the user.
 struct SceneApprovalRequest: Identifiable, Sendable {
     let id = UUID()
@@ -97,6 +102,15 @@ final class SceneApprovalBatch: Sendable {
     var callsUsed: Int { request.owner.withLock { $0.callsUsed } }
     var callsRemaining: Int { request.owner.withLock { $0.isOpen ? Self.callCap - $0.callsUsed : 0 } }
     var isClosed: Bool { request.owner.withLock { !$0.isOpen } }
+    var nextFollowUp: SceneFollowUpKind? {
+        request.owner.withLock { state in
+            switch state.next {
+            case .repair: .repair
+            case .revise: .revise
+            case nil: nil
+            }
+        }
+    }
 
     /// Call with current Settings and head. No caller-provided prompt, attachments, or follow-up text is accepted.
     func claimCall(shotID: UUID, baseRevisionID: UUID, authorization: ProviderAuthorization) -> Claim? {

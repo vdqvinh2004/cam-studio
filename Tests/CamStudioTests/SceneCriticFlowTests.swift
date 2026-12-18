@@ -105,20 +105,24 @@ private actor CallCounter {
         #expect(model.description(.vi).contains("tên sản phẩm"))
 
         let englishNodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .en))
-        #expect(englishNodes.contains { $0.identifier == "camstudio.sceneShot.findings" })
-        #expect(englishNodes.contains {
-            $0.identifier == "camstudio.sceneShot.finding.0" && $0.searchableText.contains("Title text is too wide.")
-        })
-        #expect(englishNodes.contains {
-            $0.identifier == "camstudio.sceneShot.finding.1" && $0.searchableText.contains("Heading contrast is low.")
-        })
+        if SceneAXSnapshot.isAvailable {
+            #expect(englishNodes.contains { $0.identifier == "camstudio.sceneShot.findings" })
+            #expect(englishNodes.contains {
+                $0.identifier == "camstudio.sceneShot.finding.0" && $0.searchableText.contains("Title text is too wide.")
+            })
+            #expect(englishNodes.contains {
+                $0.identifier == "camstudio.sceneShot.finding.1" && $0.searchableText.contains("Heading contrast is low.")
+            })
+        }
         let vietnameseNodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .vi))
-        #expect(vietnameseNodes.contains {
-            $0.identifier == "camstudio.sceneShot.finding.0" && $0.searchableText.contains("Chữ tiêu đề quá rộng.")
-        })
-        #expect(vietnameseNodes.contains {
-            $0.identifier == "camstudio.sceneShot.finding.1" && $0.searchableText.contains("Độ tương phản tiêu đề thấp.")
-        })
+        if SceneAXSnapshot.isAvailable {
+            #expect(vietnameseNodes.contains {
+                $0.identifier == "camstudio.sceneShot.finding.0" && $0.searchableText.contains("Chữ tiêu đề quá rộng.")
+            })
+            #expect(vietnameseNodes.contains {
+                $0.identifier == "camstudio.sceneShot.finding.1" && $0.searchableText.contains("Độ tương phản tiêu đề thấp.")
+            })
+        }
     }
 
     @Test func candidateAcceptAndDiscardKeepAcceptedSceneSeparateFromPreview() throws {
@@ -217,7 +221,14 @@ private actor CallCounter {
         #expect(model.phase == .loading)
         #expect(model.actualCallCount == 2)
 
-        model.cancel()
+        let loadingView = SceneShotView(model: model, language: .en)
+        let loadingNodes = await SceneAXSnapshot.nodes(loadingView)
+        if SceneAXSnapshot.isAvailable {
+            #expect(loadingNodes.contains {
+                $0.identifier == "camstudio.sceneShot.cancel" && $0.searchableText.contains("Cancel scene request")
+            })
+        }
+        loadingView.cancelSceneRequest()
         #expect(model.phase == .ready)
         await held.release()
         await followUp.value
@@ -439,8 +450,147 @@ private actor CallCounter {
         #expect(model.attempt.callsUsed == 0)
         #expect(model.approval?.callsUsed == 0)
         let nodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .en))
-        #expect(nodes.contains {
-            $0.identifier == "camstudio.sceneShot.calls" && $0.searchableText.contains("0 of 3")
+        if SceneAXSnapshot.isAvailable {
+            #expect(nodes.contains {
+                $0.identifier == "camstudio.sceneShot.calls" && $0.searchableText.contains("0 of 3")
+            })
+        }
+    }
+
+    /// T052: findings-rich candidate offers the optional revise follow-up inside the approved batch, and an empty
+    /// follow-up replaces findings with the visible no-findings state.
+    @Test func optionalReviseFollowUpButtonRunsOnlyInsideBatchAndShowsEmptyFindings() async throws {
+        let (approval, authorization, executable) = try CriticFlowFixture.approval()
+        let model = SceneShotModel(approval: approval)
+        let scene = CriticFlowFixture.scene()
+        let purposes = SceneCriticPurposeLog()
+        let draft = try #require(model.runCall(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
+            purposes.add(claim.operation.purpose)
+            try #require(claim.consent.consume(for: claim.operation, executable: executable))
+            claim.consent.reportSpawned()
+            return CriticFlowFixture.reply(.init(scene: scene, findings: [CriticFlowFixture.lintFinding]), claim)
         })
+        await draft.value
+        #expect(model.phase == .ready)
+        #expect(model.findings == [CriticFlowFixture.lintFinding])
+        #expect(model.suggestedFollowUp == .revise)
+        #expect(model.canRunFollowUp)
+        #expect(model.callsRemaining == 2)
+
+        var followUps = 0
+        let view = SceneShotView(model: model, language: .en, onFollowUp: { followUps += 1 })
+        let beforeNodes = await SceneAXSnapshot.nodes(view)
+        if SceneAXSnapshot.isAvailable {
+            #expect(beforeNodes.contains {
+                $0.identifier == "camstudio.sceneShot.followUp"
+                    && $0.searchableText.contains("Revise scene from lint findings")
+            })
+        }
+        view.startFollowUp()
+        #expect(followUps == 1)
+
+        let follow = model.runFollowUp(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
+            purposes.add(claim.operation.purpose)
+            try #require(claim.consent.consume(for: claim.operation, executable: executable))
+            claim.consent.reportSpawned()
+            return CriticFlowFixture.reply(.init(scene: scene, findings: []), claim)
+        }
+        let followJob = try #require(follow)
+        await followJob.value
+        #expect(purposes.purposes == [.sceneDraft, .sceneRevise])
+        #expect(model.findings.isEmpty)
+        #expect(model.suggestedFollowUp == nil)
+        #expect(!model.canRunFollowUp)
+        #expect(model.callsRemaining == 1)
+
+        let afterNodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .en))
+        if SceneAXSnapshot.isAvailable {
+            #expect(!afterNodes.contains { $0.identifier == "camstudio.sceneShot.followUp" })
+            #expect(afterNodes.contains {
+                $0.identifier == "camstudio.sceneShot.findingsEmpty"
+                    && $0.searchableText.contains("No scene findings.")
+            })
+        }
+    }
+
+    /// T052: a refused draft offers repair inside the same batch, and discarding the candidate cancels the batch
+    /// and removes accept/discard/follow-up actions from the pane.
+    @Test func refusedDraftOffersRepairFollowUpAndDiscardCancelsBatch() async throws {
+        let (approval, authorization, executable) = try CriticFlowFixture.approval()
+        let model = SceneShotModel(approval: approval)
+        let scene = CriticFlowFixture.scene()
+        let purposes = SceneCriticPurposeLog()
+        let draft = try #require(model.runCall(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
+            purposes.add(claim.operation.purpose)
+            try #require(claim.consent.consume(for: claim.operation, executable: executable))
+            claim.consent.reportSpawned()
+            return (.init(scene: scene, findings: [CriticFlowFixture.lintFinding]),
+                    ProviderSceneReply(operationID: claim.operation.id, payload: Data(#"{"version":2}"#.utf8)))
+        })
+        await draft.value
+        #expect(model.candidate == nil)
+        guard case .refused = model.failure else {
+            Issue.record("Expected a refused failure state")
+            return
+        }
+        #expect(model.findings == [CriticFlowFixture.lintFinding])
+        #expect(model.suggestedFollowUp == .repair)
+        #expect(model.canRunFollowUp)
+        #expect(model.callsRemaining == 2)
+
+        var followUps = 0
+        let view = SceneShotView(model: model, language: .en, onFollowUp: { followUps += 1 })
+        let beforeNodes = await SceneAXSnapshot.nodes(view)
+        if SceneAXSnapshot.isAvailable {
+            #expect(beforeNodes.contains {
+                $0.identifier == "camstudio.sceneShot.followUp"
+                    && $0.searchableText.contains("Repair scene with the approved batch")
+            })
+        }
+        view.startFollowUp()
+        #expect(followUps == 1)
+
+        let follow = model.runFollowUp(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
+            purposes.add(claim.operation.purpose)
+            try #require(claim.consent.consume(for: claim.operation, executable: executable))
+            claim.consent.reportSpawned()
+            return CriticFlowFixture.reply(.init(scene: scene, findings: [CriticFlowFixture.criticFinding]), claim)
+        }
+        let followJob = try #require(follow)
+        await followJob.value
+        #expect(purposes.purposes == [.sceneDraft, .sceneRepair])
+        #expect(model.failure == nil)
+        #expect(model.candidate != nil)
+        #expect(model.suggestedFollowUp == nil)
+        #expect(!model.canRunFollowUp)
+
+        view.discardScene()
+        #expect(model.candidate == nil)
+        #expect(model.findings.isEmpty)
+        #expect(model.failure == nil)
+        #expect(model.phase == .empty)
+        #expect(approval.isClosed)
+        #expect(!model.canRunFollowUp)
+        let afterNodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .en))
+        if SceneAXSnapshot.isAvailable {
+            #expect(!afterNodes.contains {
+                ["camstudio.sceneShot.followUp", "camstudio.sceneShot.accept", "camstudio.sceneShot.discard"]
+                    .contains($0.identifier)
+            })
+        }
+    }
+}
+
+private final class SceneCriticPurposeLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [ProviderPurpose] = []
+
+    func add(_ purpose: ProviderPurpose) {
+        lock.lock(); values.append(purpose); lock.unlock()
+    }
+
+    var purposes: [ProviderPurpose] {
+        lock.lock(); defer { lock.unlock() }
+        return values
     }
 }

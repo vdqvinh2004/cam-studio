@@ -75,6 +75,11 @@ enum SceneFailure: Equatable, Sendable {
         return []
     }
 
+    var isRefused: Bool {
+        if case .refused = self { return true }
+        return false
+    }
+
     private var uniqueReasons: [SceneRefusalReason] {
         var seen = Set<SceneRefusalReason>()
         return issues.map(\.reason).filter { seen.insert($0).inserted }
@@ -199,6 +204,13 @@ private enum SceneLocalization {
     var shownCallCount: Int { approval == nil ? attempt.callCap : SceneApprovalBatch.callCap }
     var actualCallCount: Int { approval?.callsUsed ?? attempt.callsUsed }
     var callsRemaining: Int { approval?.callsRemaining ?? shownCallCount }
+    var suggestedFollowUp: SceneFollowUpKind? { approval?.nextFollowUp }
+    /// An optional repair (after a refused draft) or revise (after lint findings) stays inside the approved batch.
+    var canRunFollowUp: Bool {
+        guard phase != .loading, !attempt.isTerminal, callsRemaining > 0,
+              let approval, !approval.isClosed, approval.nextFollowUp != nil else { return false }
+        return candidate != nil || failure?.isRefused == true
+    }
 
     func description(_ language: EditionLanguage) -> String {
         guard let previewScene else { return "" }
@@ -236,6 +248,7 @@ private enum SceneLocalization {
     @discardableResult
     func discard() -> Candidate? {
         let discarded = candidate
+        approval?.cancel()
         candidate = nil
         previewScene = acceptedScene
         findings = []
@@ -336,6 +349,14 @@ private enum SceneLocalization {
         return task
     }
 
+    /// Runs the optional repair/revise call only when the batch still offers one inside its three-call cap.
+    @discardableResult
+    func runFollowUp(acceptedHead: UUID, authorization: ProviderAuthorization,
+                     operation: @escaping @Sendable (SceneApprovalBatch.Claim) async throws -> (Draft, ProviderSceneReply)) -> Task<Void, Never>? {
+        guard canRunFollowUp else { return nil }
+        return runCall(acceptedHead: acceptedHead, authorization: authorization, operation: operation)
+    }
+
     private func completeCall(ticket: UUID, snapshot: Snapshot, result: Result<(Draft, ProviderSceneReply), any Error>) {
         guard activeTicket == ticket, let approval else { return }
         activeTicket = nil
@@ -407,16 +428,19 @@ struct SceneShotView: View {
     let language: EditionLanguage
     let acceptedHead: (() -> UUID)?
     let onAccept: (SceneV1) -> Void
+    let onFollowUp: () -> Void
     let resolveText: (SceneTextSlot, EditionLanguage) -> String
 
     init(model: SceneShotModel, language: EditionLanguage = .en,
          acceptedHead: (() -> UUID)? = nil,
          onAccept: @escaping (SceneV1) -> Void = { _ in },
+         onFollowUp: @escaping () -> Void = {},
          resolveText: @escaping (SceneTextSlot, EditionLanguage) -> String = SceneShotView.defaultSlotText) {
         self.model = model
         self.language = language
         self.acceptedHead = acceptedHead
         self.onAccept = onAccept
+        self.onFollowUp = onFollowUp
         self.resolveText = resolveText
     }
 
@@ -489,7 +513,13 @@ struct SceneShotView: View {
     }
 
     @ViewBuilder private var findingsSection: some View {
-        if !model.findings.isEmpty {
+        if model.findings.isEmpty, model.candidate != nil {
+            Text(studioText("No scene findings."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(studioText("No scene findings"))
+                .accessibilityIdentifier("camstudio.sceneShot.findingsEmpty")
+        } else if !model.findings.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text(studioText("Findings"))
                     .font(.headline)
@@ -511,26 +541,45 @@ struct SceneShotView: View {
 
     @ViewBuilder private var actions: some View {
         if model.phase == .loading {
-            Button(studioText("Cancel Scene Request"), role: .cancel) { model.cancel() }
+            Button(studioText("Cancel Scene Request"), role: .cancel) { cancelSceneRequest() }
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel(studioText("Cancel scene request"))
                 .accessibilityIdentifier("camstudio.sceneShot.cancel")
-        } else if model.candidate != nil {
+        } else if model.candidate != nil || model.canRunFollowUp {
             HStack {
-                Button(studioText("Discard"), role: .cancel) {
-                    model.discard()
+                if model.candidate != nil {
+                    Button(studioText("Discard"), role: .cancel) {
+                        discardScene()
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel(studioText("Discard scene candidate"))
+                    .accessibilityIdentifier("camstudio.sceneShot.discard")
                 }
-                .keyboardShortcut(.cancelAction)
-                .accessibilityLabel(studioText("Discard scene candidate"))
-                .accessibilityIdentifier("camstudio.sceneShot.discard")
                 Spacer()
-                Button(studioText("Accept Scene")) { acceptScene() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .accessibilityLabel(studioText("Accept scene candidate"))
-                    .accessibilityIdentifier("camstudio.sceneShot.accept")
+                if model.canRunFollowUp {
+                    Button(followUpTitle) { startFollowUp() }
+                        .accessibilityLabel(followUpAccessibilityLabel)
+                        .accessibilityIdentifier("camstudio.sceneShot.followUp")
+                }
+                if model.candidate != nil {
+                    Button(studioText("Accept Scene")) { acceptScene() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .accessibilityLabel(studioText("Accept scene candidate"))
+                        .accessibilityIdentifier("camstudio.sceneShot.accept")
+                }
             }
         }
+    }
+
+    private var followUpTitle: String {
+        model.suggestedFollowUp == .repair ? studioText("Repair Scene") : studioText("Revise Scene")
+    }
+
+    private var followUpAccessibilityLabel: String {
+        model.suggestedFollowUp == .repair
+            ? studioText("Repair scene with the approved batch")
+            : studioText("Revise scene from lint findings")
     }
 
     @ViewBuilder private var failureSection: some View {
@@ -593,6 +642,19 @@ struct SceneShotView: View {
         } catch {
             // The model keeps the accepted picture and exposes the distinct failure state.
         }
+    }
+
+    func startFollowUp() {
+        guard model.canRunFollowUp else { return }
+        onFollowUp()
+    }
+
+    func discardScene() {
+        _ = model.discard()
+    }
+
+    func cancelSceneRequest() {
+        model.cancel()
     }
 
     private func findingAccessibilityLabel(_ finding: Finding) -> String {

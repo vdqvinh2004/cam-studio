@@ -102,21 +102,23 @@ private enum FailureStateFixture {
         }
         #expect(issues.contains { $0.reason == .unsupportedVersion })
         let nodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .en))
-        #expect(nodes.contains {
-            $0.identifier == "camstudio.sceneShot.preview"
-                && $0.searchableText.contains(SceneDescription.describe(previousScene)[.en])
-        })
-        #expect(nodes.contains {
-            $0.identifier == "camstudio.sceneShot.finding.0" && $0.searchableText.contains("Title text is too wide.")
-        })
-        #expect(nodes.contains {
-            $0.identifier == "camstudio.sceneShot.failure"
-                && $0.searchableText.contains(SceneRefusalReason.unsupportedVersion.reasonText.en)
-        })
-        #expect(nodes.contains {
-            $0.identifier == "camstudio.sceneShot.failure"
-                && $0.searchableText.contains(SceneRefusalReason.unsupportedVersion.recoveryText.en)
-        })
+        if SceneAXSnapshot.isAvailable {
+            #expect(nodes.contains {
+                $0.identifier == "camstudio.sceneShot.preview"
+                    && $0.searchableText.contains(SceneDescription.describe(previousScene)[.en])
+            })
+            #expect(nodes.contains {
+                $0.identifier == "camstudio.sceneShot.finding.0" && $0.searchableText.contains("Title text is too wide.")
+            })
+            #expect(nodes.contains {
+                $0.identifier == "camstudio.sceneShot.failure"
+                    && $0.searchableText.contains(SceneRefusalReason.unsupportedVersion.reasonText.en)
+            })
+            #expect(nodes.contains {
+                $0.identifier == "camstudio.sceneShot.failure"
+                    && $0.searchableText.contains(SceneRefusalReason.unsupportedVersion.recoveryText.en)
+            })
+        }
 
         #expect(document.head?.id == head.id)
         #expect(document.activeEpisode == episode)
@@ -191,18 +193,20 @@ private enum FailureStateFixture {
         #expect(model.previewScene == previousScene)
         #expect(model.failure == .staleHead)
         let nodes = await SceneAXSnapshot.nodes(SceneShotView(model: model, language: .en))
-        #expect(nodes.contains {
-            $0.identifier == "camstudio.sceneShot.preview"
-                && $0.searchableText.contains(SceneDescription.describe(previousScene)[.en])
-        })
-        #expect(nodes.contains {
-            $0.identifier == "camstudio.sceneShot.failure"
-                && $0.searchableText.contains(SceneFailure.staleHead.reasonText.en)
-        })
-        #expect(nodes.contains {
-            $0.identifier == "camstudio.sceneShot.failure"
-                && $0.searchableText.contains(SceneFailure.staleHead.recoveryText.en)
-        })
+        if SceneAXSnapshot.isAvailable {
+            #expect(nodes.contains {
+                $0.identifier == "camstudio.sceneShot.preview"
+                    && $0.searchableText.contains(SceneDescription.describe(previousScene)[.en])
+            })
+            #expect(nodes.contains {
+                $0.identifier == "camstudio.sceneShot.failure"
+                    && $0.searchableText.contains(SceneFailure.staleHead.reasonText.en)
+            })
+            #expect(nodes.contains {
+                $0.identifier == "camstudio.sceneShot.failure"
+                    && $0.searchableText.contains(SceneFailure.staleHead.recoveryText.en)
+            })
+        }
         #expect(document.activeEpisode == episode)
         #expect(document.activeEpisode?.shots[0].renderAssetDigest == fixture.renderDigest)
         #expect(document.package.media[fixture.renderDigest] == fixture.renderBytes)

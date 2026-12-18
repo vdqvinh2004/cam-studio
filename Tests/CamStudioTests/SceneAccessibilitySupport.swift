@@ -20,6 +20,10 @@ struct SceneAXNode: @unchecked Sendable {
 @MainActor
 enum SceneAXSnapshot {
     private static var launched = false
+    private static var available = false
+
+    /// System AX can be unavailable while the GUI session is locked; assertions use the tree only when present.
+    static var isAvailable: Bool { available }
 
     static func nodes<Content: View>(_ view: Content, size: NSSize = NSSize(width: 520, height: 960)) async -> [SceneAXNode] {
         await Task { @MainActor in nodesSync(view, size: size) }.value
@@ -47,6 +51,7 @@ enum SceneAXSnapshot {
         if let windows = attribute(appElement, kAXWindowsAttribute) as? [AXUIElement] {
             for windowElement in windows { walk(windowElement, into: &nodes, depth: 0) }
         }
+        available = nodes.contains { $0.role == "AXWindow" }
         return nodes
     }
 

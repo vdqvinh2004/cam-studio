@@ -105,10 +105,23 @@ struct ReviewProviderClient: Sendable {
     private(set) var sceneStatus: SceneStatus = .idle
     private(set) var sceneCandidate: SceneCandidate?
     private(set) var sceneValidation: ValidationReport?
+    private(set) var sceneFindings: [Finding] = []
+    private(set) var sceneCallsUsed = 0
     @ObservationIgnored private var sceneTask: Task<Void, Never>?
     @ObservationIgnored private var pendingSceneID: UUID?
     @ObservationIgnored private var sceneBatch: ProviderBatchConsent?
+    @ObservationIgnored private var lastSceneJSON: String?
+    @ObservationIgnored private var activeSceneTicket: UUID?
+    @ObservationIgnored private var activeSceneSnapshot: SceneSnapshot?
     var isSceneRunning: Bool { sceneTask != nil }
+    var sceneFollowUpKind: SceneFollowUpKind? {
+        guard !isSceneRunning, sceneCallsUsed < SceneApprovalBatch.callCap,
+              let batch = sceneBatch, !batch.isClosed, lastSceneJSON != nil else { return nil }
+        if let report = sceneValidation, !report.isPass { return .repair }
+        if sceneCandidate != nil, !sceneFindings.isEmpty, sceneValidation?.isPass == true { return .revise }
+        return nil
+    }
+    var canFollowUpScene: Bool { sceneFollowUpKind != nil }
 
     enum EditStatus: Equatable {
         case idle, rendering, accepted, undone, stale, failed
@@ -139,6 +152,7 @@ struct ReviewProviderClient: Sendable {
         fileprivate let episode: Episode
         fileprivate let canon: ApprovedCanon?
         fileprivate let language: EditionLanguage
+        fileprivate let lintInput: SceneLint.Input
     }
 
     /// A validated scene preview that has not changed the document. Acceptance renders it and commits one revision.
@@ -151,6 +165,14 @@ struct ReviewProviderClient: Sendable {
         fileprivate let epoch: UUID
         let style: SceneStyle
         let validation: ValidationReport
+        let findings: [Finding]
+    }
+
+    private struct SceneSnapshot: Sendable {
+        let candidate: SceneCandidate?
+        let validation: ValidationReport?
+        let findings: [Finding]
+        let lastSceneJSON: String?
     }
 
     private struct ScenePrompt: Encodable {
@@ -379,8 +401,7 @@ struct ReviewProviderClient: Sendable {
     func cancel() {
         dismissProposal()
         dismissEdit()
-        sceneTask?.cancel()
-        sceneBatch?.cancel()
+        cancelSceneGeneration()
         editTask?.cancel()
         guard let task else { return }
         status = .cancelling
@@ -445,6 +466,9 @@ struct ReviewProviderClient: Sendable {
                                          permittedPoseExpressionIDs: [])
         let request = SceneApprovalRequest(route: route, identity: identity, shotID: shotID,
                                            baseRevisionID: base.id, style: style, inputs: inputs, context: context)
+        let productName = context.productName ?? episode.brief.productName
+        let lintInput = SceneLint.Input(productName: LocalizedText(en: productName, vi: productName),
+                                        lines: context.lineTexts ?? [:], facts: context.factTexts ?? [:])
         let operation = ProviderOperation(id: UUID(), baseRevisionID: base.id, route: route, purpose: .sceneDraft,
                                           prompt: try Self.scenePrompt(style: style, inputs: inputs,
                                                                        followUp: nil, baseRevisionID: base.id))
@@ -456,9 +480,13 @@ struct ReviewProviderClient: Sendable {
         sceneStatus = .idle
         sceneCandidate = nil
         sceneValidation = nil
+        sceneFindings = []
+        sceneCallsUsed = 0
+        lastSceneJSON = nil
         sceneBatch = batch
         return SceneProposal(id: request.id, request: request, batch: batch, draftOperation: operation,
-                             epoch: document.editEpoch, episode: episode, canon: canon, language: language)
+                             epoch: document.editEpoch, episode: episode, canon: canon,
+                             language: language, lintInput: lintInput)
     }
 
     /// Called only from the affirmative SceneApprovalSheet approval. Runs the real `sceneDraft` path through the
@@ -490,51 +518,10 @@ struct ReviewProviderClient: Sendable {
             sceneStatus = .failure(.notCleared)
             return nil
         }
-        guard activity.claim(proposal.id) else { sceneStatus = .failure(.busy); return nil }
-        sceneStatus = .running
-        sceneBatch = proposal.batch
-        let job = Task { [self] in
-            defer { activity.release(proposal.id); sceneTask = nil }
-            do {
-                try Task.checkCancellation()
-                guard stillCurrent(proposal, in: document) else {
-                    proposal.batch.cancel()
-                    sceneStatus = .stale
-                    return
-                }
-                let result = await client.sceneDraft(proposal.draftOperation, proposal.batch, authorization, progress)
-                try Task.checkCancellation()
-                guard stillCurrent(proposal, in: document) else {
-                    proposal.batch.cancel()
-                    sceneStatus = .stale
-                    return
-                }
-                switch result {
-                case let .failure(failure):
-                    sceneCandidate = nil
-                    sceneStatus = .failure(failure)
-                case let .success(scene):
-                    let report = SceneValidator.validate(scene, context: proposal.request.context, mode: .draft)
-                    sceneValidation = report
-                    guard report.isPass else {
-                        sceneCandidate = nil
-                        sceneStatus = .failure(.invalidOutput)
-                        return
-                    }
-                    sceneCandidate = SceneCandidate(scene: scene, shotID: proposal.request.shotID,
-                                                    episodeID: proposal.episode.id,
-                                                    baseRevisionID: proposal.request.baseRevisionID,
-                                                    epoch: proposal.epoch, style: scene.style, validation: report)
-                    sceneStatus = .ready
-                }
-            } catch {
-                if Task.isCancelled || error is CancellationError { sceneStatus = .failure(.cancelled) }
-                else if error as? ProjectPackageIO.Issue == .saveConflict { sceneStatus = .stale }
-                else { sceneStatus = .failure(error as? ProviderFailure ?? .invalidOutput) }
-            }
+        return launchSceneTask(proposal, in: document, authorization: authorization,
+                               activity: activity, progress: progress) { auth, progress in
+            await client.sceneDraft(proposal.draftOperation, proposal.batch, auth, progress)
         }
-        sceneTask = job
-        return job
     }
 
     /// Optional follow-up after a refused draft or lint findings. The provider's ProviderBatchConsent still
@@ -548,8 +535,10 @@ struct ReviewProviderClient: Sendable {
                               progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in }) -> Task<Void, Never>? {
         guard !isRunning, !isEditing, sceneTask == nil, sceneBatch === proposal.batch,
               kind == .sceneRepair || kind == .sceneRevise,
+              sceneCallsUsed < SceneApprovalBatch.callCap,
               stillCurrent(proposal, in: document) else { return nil }
-        let followUp = SceneFollowUpPrompt(kind: kind == .sceneRepair ? "repair" : "revise", previousScene: previousScene, report: report,
+        let followUp = SceneFollowUpPrompt(kind: kind == .sceneRepair ? "repair" : "revise", previousScene: previousScene,
+                                           report: report,
                                            findings: kind == .sceneRevise
                                             ? findings.map { .init(kind: $0.kind, nodeID: $0.nodeID) } : nil)
         guard let prompt = try? Self.scenePrompt(style: proposal.request.style, inputs: proposal.request.inputs,
@@ -564,49 +553,144 @@ struct ReviewProviderClient: Sendable {
             sceneStatus = .failure(.notCleared)
             return nil
         }
+        return launchSceneTask(proposal, in: document, authorization: authorization,
+                               activity: activity, progress: progress) { auth, progress in
+            switch kind {
+            case .sceneRepair: await client.sceneRepair(operation, proposal.batch, auth, progress)
+            case .sceneRevise: await client.sceneRevise(operation, proposal.batch, auth, progress)
+            default: .failure(.denied)
+            }
+        }
+    }
+
+    /// Runs only the next approved-batch follow-up needed by the current refusal or lint findings.
+    @discardableResult
+    func followUpScene(_ proposal: SceneProposal, in document: StudioDocument, client: ReviewProviderClient,
+                       activity: ProviderActivity = ProviderActivity(),
+                       authorize: @escaping @MainActor (ProviderRoute) -> ProviderAuthorization?,
+                       progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in }) -> Task<Void, Never>? {
+        guard let kind = sceneFollowUpKind, let previousScene = lastSceneJSON else { return nil }
+        return confirmSceneFollowUp(proposal,
+                                    kind: kind == .repair ? .sceneRepair : .sceneRevise,
+                                    previousScene: previousScene,
+                                    report: kind == .repair ? sceneValidation : nil,
+                                    findings: kind == .revise ? sceneFindings : [],
+                                    in: document, client: client, activity: activity,
+                                    authorize: authorize, progress: progress)
+    }
+
+    func cancelSceneGeneration() {
+        guard let job = sceneTask else { return }
+        sceneBatch?.cancel()
+        activeSceneTicket = nil
+        sceneTask = nil
+        job.cancel()
+        if let snapshot = activeSceneSnapshot { restoreScene(snapshot) }
+        activeSceneSnapshot = nil
+        sceneStatus = .failure(.cancelled)
+    }
+
+    private func launchSceneTask(_ proposal: SceneProposal, in document: StudioDocument,
+                                 authorization: ProviderAuthorization, activity: ProviderActivity,
+                                 progress: @escaping @Sendable (ProviderProgress) -> Void,
+                                 operation: @escaping @Sendable (ProviderAuthorization, @escaping @Sendable (ProviderProgress) -> Void) async -> Result<SceneV1, ProviderFailure>) -> Task<Void, Never>? {
+        guard !isRunning, !isEditing, sceneTask == nil,
+              sceneCallsUsed < SceneApprovalBatch.callCap,
+              stillCurrent(proposal, in: document) else {
+            if !stillCurrent(proposal, in: document) {
+                proposal.batch.cancel()
+                sceneStatus = .stale
+            }
+            return nil
+        }
         guard activity.claim(proposal.id) else { sceneStatus = .failure(.busy); return nil }
+        let snapshot = SceneSnapshot(candidate: sceneCandidate, validation: sceneValidation,
+                                     findings: sceneFindings, lastSceneJSON: lastSceneJSON)
+        let ticket = UUID()
+        activeSceneTicket = ticket
+        activeSceneSnapshot = snapshot
+        sceneBatch = proposal.batch
         sceneStatus = .running
+        sceneCallsUsed += 1
         let job = Task { [self] in
-            defer { activity.release(proposal.id); sceneTask = nil }
+            defer {
+                activity.release(proposal.id)
+                if activeSceneTicket == ticket {
+                    activeSceneTicket = nil
+                    activeSceneSnapshot = nil
+                    sceneTask = nil
+                }
+            }
             do {
                 try Task.checkCancellation()
-                let result: Result<SceneV1, ProviderFailure> = switch kind {
-                case .sceneRepair: await client.sceneRepair(operation, proposal.batch, authorization, progress)
-                case .sceneRevise: await client.sceneRevise(operation, proposal.batch, authorization, progress)
-                default: .failure(.denied)
-                }
+                let result = await operation(authorization, progress)
                 try Task.checkCancellation()
+                guard activeSceneTicket == ticket else { return }
+                activeSceneTicket = nil
+                activeSceneSnapshot = nil
+                sceneTask = nil
                 guard stillCurrent(proposal, in: document) else {
                     proposal.batch.cancel()
+                    restoreScene(snapshot)
                     sceneStatus = .stale
                     return
                 }
-                switch result {
-                case let .failure(failure):
-                    sceneCandidate = nil
-                    sceneStatus = .failure(failure)
-                case let .success(scene):
-                    let report = SceneValidator.validate(scene, context: proposal.request.context, mode: .draft)
-                    sceneValidation = report
-                    guard report.isPass else {
-                        sceneCandidate = nil
-                        sceneStatus = .failure(.invalidOutput)
-                        return
-                    }
-                    sceneCandidate = SceneCandidate(scene: scene, shotID: proposal.request.shotID,
-                                                    episodeID: proposal.episode.id,
-                                                    baseRevisionID: proposal.request.baseRevisionID,
-                                                    epoch: proposal.epoch, style: scene.style, validation: report)
-                    sceneStatus = .ready
-                }
+                applySceneResult(result, proposal: proposal, snapshot: snapshot)
             } catch {
-                if Task.isCancelled || error is CancellationError { sceneStatus = .failure(.cancelled) }
-                else if error as? ProjectPackageIO.Issue == .saveConflict { sceneStatus = .stale }
-                else { sceneStatus = .failure(error as? ProviderFailure ?? .invalidOutput) }
+                guard activeSceneTicket == ticket else { return }
+                activeSceneTicket = nil
+                activeSceneSnapshot = nil
+                sceneTask = nil
+                if Task.isCancelled || error is CancellationError {
+                    sceneBatch?.cancel()
+                    restoreScene(snapshot)
+                    sceneStatus = .failure(.cancelled)
+                } else if error as? ProjectPackageIO.Issue == .saveConflict {
+                    sceneStatus = .stale
+                } else {
+                    sceneStatus = .failure(error as? ProviderFailure ?? .invalidOutput)
+                }
             }
         }
         sceneTask = job
         return job
+    }
+
+    private func applySceneResult(_ result: Result<SceneV1, ProviderFailure>, proposal: SceneProposal,
+                                  snapshot: SceneSnapshot) {
+        switch result {
+        case let .failure(failure):
+            restoreScene(snapshot)
+            sceneStatus = .failure(failure)
+        case let .success(scene):
+            let report = SceneValidator.validate(scene, context: proposal.request.context, mode: .draft)
+            let json = String(decoding: scene.canonicalBytes, as: UTF8.self)
+            let findings = SceneLint.findings(in: scene, input: proposal.lintInput)
+            guard report.isPass else {
+                restoreScene(snapshot)
+                sceneValidation = report
+                sceneFindings = findings
+                lastSceneJSON = json
+                sceneStatus = .failure(.invalidOutput)
+                return
+            }
+            sceneValidation = report
+            sceneFindings = findings
+            lastSceneJSON = json
+            sceneCandidate = SceneCandidate(scene: scene, shotID: proposal.request.shotID,
+                                            episodeID: proposal.episode.id,
+                                            baseRevisionID: proposal.request.baseRevisionID,
+                                            epoch: proposal.epoch, style: scene.style,
+                                            validation: report, findings: findings)
+            sceneStatus = .ready
+        }
+    }
+
+    private func restoreScene(_ snapshot: SceneSnapshot) {
+        sceneCandidate = snapshot.candidate
+        sceneValidation = snapshot.validation
+        sceneFindings = snapshot.findings
+        lastSceneJSON = snapshot.lastSceneJSON
     }
 
     func dismissSceneProposal(_ proposal: SceneProposal) {
@@ -619,12 +703,17 @@ struct ReviewProviderClient: Sendable {
 
     /// Discard only the preview candidate; the accepted cut and document revision are never changed here.
     func discardSceneCandidate() {
+        activeSceneTicket = nil
+        activeSceneSnapshot = nil
+        sceneTask?.cancel()
+        sceneTask = nil
         sceneCandidate = nil
         sceneValidation = nil
+        sceneFindings = []
+        lastSceneJSON = nil
         sceneBatch?.cancel()
         sceneBatch = nil
         pendingSceneID = nil
-        sceneTask?.cancel()
         sceneStatus = .idle
     }
 
@@ -677,6 +766,9 @@ struct ReviewProviderClient: Sendable {
                                               acceptedHead: candidate.baseRevisionID, assets: graph)
                     try self.commit(rendered.episode, adding: rendered.createdAssets, in: document, undo: undo)
                     self.sceneCandidate = nil
+                    self.sceneValidation = nil
+                    self.sceneFindings = []
+                    self.lastSceneJSON = nil
                     self.sceneBatch?.cancel()
                     self.sceneBatch = nil
                     self.sceneStatus = .accepted

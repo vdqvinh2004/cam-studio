@@ -224,8 +224,9 @@ private enum SceneFlowFixture {
         }
     }
 
-    /// Review-2 T035: the fixture provider runs through ReviewSession/ReviewWorkspace scene approval, validation
-    /// and candidate acceptance, and only accepting the candidate renders and commits one new revision.
+    /// T035/T052: the fixture provider runs through ReviewSession/ReviewWorkspace scene approval, validation,
+    /// lint findings, optional follow-up inside the approved three-call batch, and candidate acceptance that commits
+    /// one new revision only when accepted.
     @Test func fixtureProviderFlowCommitsOnlyAfterAccept() async throws {
         try await StyleRelease.$override.withValue([.review: true]) {
             let package = try exportFixturePackage()
@@ -246,13 +247,21 @@ private enum SceneFlowFixture {
             #expect(proposal.request.callCap == 3)
 
             let scene = SceneV1(style: .review, palette: ["#101010", "#F0F0F0"],
-                                background: .init(top: "p0", bottom: "p1"),
+                                background: .init(top: "p0", bottom: "p0"),
                                 nodes: [
-                                    .init(id: "bg", kind: .gradient, x: 0, y: 0, w: 1, h: 1, top: "p0", bottom: "p1"),
+                                    .init(id: "bg", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "p0"),
+                                    .init(id: "title", kind: .text, x: 0.5, y: 0.2, slot: .productName,
+                                          size: 0.08, color: "p0", align: .center, weight: .bold),
+                                ])
+            let revised = SceneV1(style: .review, palette: scene.palette,
+                                  background: scene.background,
+                                  nodes: [
+                                    .init(id: "bg", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "p0"),
                                     .init(id: "title", kind: .text, x: 0.5, y: 0.2, slot: .productName,
                                           size: 0.08, color: "#FFFFFF", align: .center, weight: .bold),
-                                ])
-            #expect(SceneValidator.validate(scene, context: proposal.request.context, mode: .draft).isPass)
+                                  ])
+            let report = SceneValidator.validate(scene, context: proposal.request.context, mode: .draft)
+            #expect(report.isPass)
             final class Recorder: @unchecked Sendable {
                 private let lock = NSLock()
                 private var values: [ProviderPurpose] = []
@@ -278,29 +287,45 @@ private enum SceneFlowFixture {
                 },
                 sceneRevise: { operation, _, _, _ in
                     recorder.add(operation.purpose)
-                    return .success(scene)
+                    return .success(revised)
                 })
             let confirmed = session.confirmScene(proposal, in: document, client: client,
-                                                  activity: ProviderActivity(),
-                                                  authorize: { $0 == route ? authorization : nil })
+                                                 activity: ProviderActivity(),
+                                                 authorize: { $0 == route ? authorization : nil })
             let job = try #require(confirmed)
             await job.value
             #expect(recorder.purposes == [.sceneDraft])
             #expect(session.sceneStatus == .ready)
+            #expect(session.sceneCallsUsed == 1)
+            let firstCandidate = try #require(session.sceneCandidate)
+            #expect(firstCandidate.scene == scene)
+            #expect(!firstCandidate.findings.isEmpty)
+            #expect(firstCandidate.findings.contains { $0.source == .lint && $0.kind == .contrast })
+            #expect(session.sceneFollowUpKind == .revise)
+            #expect(session.canFollowUpScene)
+
             let repair = session.confirmSceneFollowUp(proposal, kind: .sceneRepair, previousScene: "{}",
                                                       in: document, client: client, activity: ProviderActivity(),
                                                       authorize: { $0 == route ? authorization : nil })
             let repairJob = try #require(repair)
             await repairJob.value
-            let revise = session.confirmSceneFollowUp(proposal, kind: .sceneRevise, previousScene: "{}",
-                                                      in: document, client: client, activity: ProviderActivity(),
-                                                      authorize: { $0 == route ? authorization : nil })
+            #expect(session.sceneCallsUsed == 2)
+            #expect(session.sceneFollowUpKind == .revise)
+            let revise = session.followUpScene(proposal, in: document, client: client, activity: ProviderActivity(),
+                                               authorize: { $0 == route ? authorization : nil })
             let reviseJob = try #require(revise)
             await reviseJob.value
             #expect(recorder.purposes == [.sceneDraft, .sceneRepair, .sceneRevise])
+            #expect(session.sceneCallsUsed == 3)
             #expect(session.sceneStatus == .ready)
+            #expect(session.sceneFollowUpKind == nil)
+            #expect(!session.canFollowUpScene)
+            let noFourth = session.followUpScene(proposal, in: document, client: client, activity: ProviderActivity(),
+                                                 authorize: { $0 == route ? authorization : nil })
+            #expect(noFourth == nil)
             let candidate = try #require(session.sceneCandidate)
-            #expect(candidate.scene == scene)
+            #expect(candidate.scene == revised)
+            #expect(candidate.findings.isEmpty)
             #expect(candidate.shotID == shot.id)
             #expect(candidate.baseRevisionID == base.id)
             #expect(candidate.validation.isPass)
@@ -321,7 +346,7 @@ private enum SceneFlowFixture {
             let acceptedShot = try #require(acceptedEpisode.shots.first)
             #expect(acceptedShot.visual.template == .scene)
             let layers = acceptedShot.visual.layers
-            #expect(layers.contains { if case let .scene(value) = $0 { value == scene } else { false } })
+            #expect(layers.contains { if case let .scene(value) = $0 { value == revised } else { false } })
             let digest = try #require(acceptedShot.renderAssetDigest)
             let bytes = try #require(document.package.media[digest])
             #expect(Asset.sha256(of: bytes) == digest)
