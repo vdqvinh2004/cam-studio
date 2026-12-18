@@ -93,7 +93,7 @@ func packageWithEpisode(_ episode: Episode, extending package: ProjectPackage, a
     return ProjectPackage(graph: .init(project: Project(id: graph.project.id, headRevisionID: id,
                                                          episodeIDs: references.map(\.episodeID)),
                                        revisions: graph.revisions + [revision], episodes: graph.episodes + [record],
-                                       canonRevisionIDs: graph.canonRevisionIDs, assets: graph.assets + assets),
+                                       canonRevisionIDs: graph.canonRevisionIDs, assets: graph.assets + assets.filter { new in !graph.assets.contains { $0.digest == new.digest } }),
                           media: package.media.merging(media) { old, _ in old }, episodes: payloads, canon: package.canon)
 }
 

@@ -309,6 +309,11 @@ struct ReviewProviderClient: Sendable {
         }
         var assets = package.graph.assets, media = package.media, episodes = package.episodes
         for item in created {
+            // Content-addressed: the same bytes and record reuse the stored asset; a different record for one hash is refused.
+            if let stored = assets.first(where: { $0.digest == item.asset.digest }) {
+                guard stored == item.asset, media[item.asset.digest] == item.bytes else { throw ProviderFailure.invalidOutput }
+                continue
+            }
             guard media[item.asset.digest] == nil else { throw ProviderFailure.invalidOutput }
             assets.append(item.asset)
             media[item.asset.digest] = item.bytes

@@ -186,6 +186,18 @@ import UniformTypeIdentifiers
         #expect(exporter.previewStatus == .idle)
         #expect(exporter.player == nil)
         #expect(!FileManager.default.fileExists(atPath: folder.path))
+
+        // A new accepted head (same fixture assets reused by digest) also drops the ready preview.
+        let second = ReviewExportController()
+        let again = try #require(second.preview(in: document, workspace: ReviewWorkspace()))
+        await again.value
+        guard case .ready = second.previewStatus else { return #expect(Bool(false), "preview not ready") }
+        let before = document.head?.id
+        try document.accept(try exportFixturePackage(extending: document.package), undoManager: UndoManager())
+        #expect(document.head?.id != before)
+        second.invalidateStalePreview(in: document)
+        #expect(second.previewStatus == .idle)
+        #expect(second.player == nil)
     }
 
     @Test func audioPackConsentShowsExactOfferAndRefusesUnqualifiedVoice() throws {
