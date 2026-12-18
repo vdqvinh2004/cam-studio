@@ -292,7 +292,7 @@ enum PortraitMovie {
     }
 
     static func write(to url: URL, frameCount: Int, audio: [Float]?, source: FrameSource,
-                      progress: (Int) -> Void = { _ in }) async throws {
+                      progress: @escaping (Int) -> Void = { _ in }) async throws {
         guard (1...Episode.frameCount).contains(frameCount) else { throw Issue.timingOutOfRange }
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let video = AVAssetWriterInput(mediaType: .video, outputSettings: outputSettings)
@@ -302,6 +302,7 @@ enum PortraitMovie {
         guard writer.canAdd(video) else { throw Issue.encodeFailed }
         let pixels = writer.inputPixelBufferReceiver(for: video, pixelBufferAttributes: attributes)
         let sound: AVAssetWriterInput.SampleBufferReceiver?
+        let audioInput: AVAssetWriterInput?
         let pcmFormat: CMAudioFormatDescription?
         if audio != nil {
             let format = try makePCMFormat()
@@ -311,54 +312,142 @@ enum PortraitMovie {
             ], sourceFormatHint: format)
             guard writer.canAdd(input) else { throw Issue.encodeFailed }
             sound = writer.inputReceiver(for: input)
+            audioInput = input
             pcmFormat = format
-        } else { sound = nil; pcmFormat = nil }
+        } else { sound = nil; audioInput = nil; pcmFormat = nil }
         try writer.start()
         writer.startSession(atSourceTime: .zero)
         defer { if writer.status == .writing { writer.cancelWriting() } }
         guard let pool = pixels.pixelBufferPool else { throw Issue.encodeFailed }
         let deadline = ContinuousClock.now + .seconds(180)
-        var nextFrame = 0, nextAudio = 0
-        var stagedFrame: CVReadOnlyPixelBuffer?
+        let writerBox = UncheckedSendable(value: writer)
+        let videoInputBox = UncheckedSendable(value: video)
+        let audioInputBox = audioInput.map { UncheckedSendable(value: $0) }
+        let videoReady = ReadinessSignal()
+        let audioReady = ReadinessSignal()
+        let videoReadyBox = UncheckedSendable(value: videoReady)
+        let audioReadyBox = UncheckedSendable(value: audioReady)
+        let soundInput = sound.map { UncheckedSendable(value: $0) }
+        let formatInput = pcmFormat.map { UncheckedSendable(value: $0) }
+        // Observing readiness (the documented KVO signal) is the equivalent of requestMediaDataWhenReady
+        // without a 2 ms poll. The receiver's async append can stall forever with concurrent writers.
+        let videoObservation = video.observe(\.isReadyForMoreMediaData, options: [.initial, .new]) { input, _ in
+            if input.isReadyForMoreMediaData { videoReady.notify() }
+        }
+        let audioObservation = audioInput.map { input in
+            input.observe(\.isReadyForMoreMediaData, options: [.initial, .new]) { observed, _ in
+                if observed.isReadyForMoreMediaData { audioReady.notify() }
+            }
+        }
+        let statusObservation = writer.observe(\.status, options: [.initial, .new]) { observed, _ in
+            if observed.status != .writing { videoReady.notify(); audioReady.notify() }
+        }
+        defer {
+            videoObservation.invalidate()
+            audioObservation?.invalidate()
+            statusObservation.invalidate()
+        }
+        // A stalled wait must still fail at the 180 s deadline: waking the signals makes the producers
+        // re-check the clock and writer status, then throw encodeFailed.
+        let watchdog = Task {
+            do {
+                try await Task.sleep(until: deadline, clock: .continuous)
+                videoReadyBox.value.cancel()
+                audioReadyBox.value.cancel()
+                writerBox.value.cancelWriting()
+            } catch {}
+        }
+        defer { watchdog.cancel() }
         let audioFrames = (audio?.count ?? 0) / 2
-        while nextFrame < frameCount || nextAudio < audioFrames {
-            try Task.checkCancellation()
-            guard ContinuousClock.now < deadline, writer.status == .writing else { throw Issue.encodeFailed }
-            var didWrite = false
-            if nextFrame < frameCount {
-                if stagedFrame == nil {
-                    do { stagedFrame = try await source.frame(in: pool, remaining: frameCount - nextFrame) }
-                    catch let error as CVError where error.rawValue == CVError.wouldExceedAllocationThreshold.rawValue {
-                        // Drain input before requesting more buffers.
+        let pixelsInput = UncheckedSendable(value: pixels)
+        let sourceInput = UncheckedSendable(value: source)
+        let poolInput = UncheckedSendable(value: pool)
+        let progressInput = UncheckedSendable(value: progress)
+        // Video and audio need independent producers: either input can run ahead of the other, and
+        // awaiting both from one loop deadlocks the writer once the leading input's queue is full.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                var nextFrame = 0
+                var stagedFrame: CVReadOnlyPixelBuffer?
+                while nextFrame < frameCount {
+                    try Task.checkCancellation()
+                    guard ContinuousClock.now < deadline, writerBox.value.status == .writing else { throw Issue.encodeFailed }
+                    if stagedFrame == nil {
+                        while true {
+                            do {
+                                stagedFrame = try await sourceInput.value.frame(in: poolInput.value, remaining: frameCount - nextFrame)
+                                break
+                            } catch let error as CVError where error.rawValue == CVError.wouldExceedAllocationThreshold.rawValue {
+                                try await Task.sleep(for: .milliseconds(2))
+                            }
+                        }
+                    }
+                    try await waitUntilReady(videoInputBox.value, signal: videoReady,
+                                             writer: writerBox, deadline: deadline)
+                    guard let frame = stagedFrame else { continue }
+                    if try pixelsInput.value.appendImmediately(frame, with: CMTime(value: Int64(nextFrame), timescale: fps)) {
+                        stagedFrame = nil
+                        nextFrame += 1
+                        try autoreleasepool {
+                            progressInput.value(nextFrame)
+                            if nextFrame.isMultiple(of: Int(fps)),
+                               let fileSize = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                               fileSize > ReviewExport.maximumMovieBytes { throw Issue.outputLimit }
+                        }
+                        if nextFrame == frameCount { pixelsInput.value.finish() }
                     }
                 }
-                if let stagedFrame, try pixels.appendImmediately(stagedFrame, with: CMTime(value: Int64(nextFrame), timescale: fps)) {
-                    nextFrame += 1
-                    progress(nextFrame)
-                    if nextFrame.isMultiple(of: Int(fps)),
-                       let fileSize = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                       fileSize > ReviewExport.maximumMovieBytes { throw Issue.outputLimit }
-                    didWrite = true
-                    if nextFrame == frameCount { pixels.finish() }
-                }
-                if didWrite { stagedFrame = nil }
             }
-            if let audio, let sound, let pcmFormat, nextAudio < audioFrames {
-                let count = min(4096, audioFrames - nextAudio)
-                let sample = try pcmBuffer(audio, start: nextAudio, count: count, format: pcmFormat)
-                if try sound.appendImmediately(sample) {
-                    nextAudio += count
-                    didWrite = true
-                    if nextAudio == audioFrames { sound.finish() }
+            if let audio, let soundInput, let formatInput, let audioInputBox {
+                group.addTask {
+                    var nextAudio = 0
+                    var pending: (count: Int, sample: CMReadySampleBuffer<CMSampleBuffer.DynamicContent>)?
+                    while nextAudio < audioFrames {
+                        try Task.checkCancellation()
+                        guard ContinuousClock.now < deadline, writerBox.value.status == .writing else { throw Issue.encodeFailed }
+                        if pending == nil {
+                            let count = min(4096, audioFrames - nextAudio)
+                            pending = (count, try autoreleasepool {
+                                try pcmBuffer(audio, start: nextAudio, count: count, format: formatInput.value)
+                            })
+                        }
+                        try await waitUntilReady(audioInputBox.value, signal: audioReady,
+                                                 writer: writerBox, deadline: deadline)
+                        guard let active = pending else { continue }
+                        if try soundInput.value.appendImmediately(active.sample) {
+                            nextAudio += active.count
+                            pending = nil
+                            if nextAudio == audioFrames { soundInput.value.finish() }
+                        }
+                    }
                 }
             }
-            if !didWrite { try await Task.sleep(for: .milliseconds(2)) }
+            do {
+                while try await group.next() != nil {}
+            } catch {
+                group.cancelAll()
+                videoReady.cancel()
+                audioReady.cancel()
+                throw error
+            }
         }
+        watchdog.cancel()
         try Task.checkCancellation()
         writer.endSession(atSourceTime: CMTime(value: Int64(frameCount), timescale: fps))
         await writer.finishWriting()
         try Task.checkCancellation()
         guard writer.status == .completed else { throw Issue.encodeFailed }
+    }
+
+    private static func waitUntilReady(_ input: AVAssetWriterInput, signal: ReadinessSignal,
+                                       writer: UncheckedSendable<AVAssetWriter>,
+                                       deadline: ContinuousClock.Instant) async throws {
+        while true {
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline, writer.value.status == .writing else { throw Issue.encodeFailed }
+            if input.isReadyForMoreMediaData { return }
+            _ = await signal.wait()
+        }
     }
 
     private static func makePCMFormat() throws -> CMAudioFormatDescription {
@@ -425,4 +514,61 @@ enum PortraitMovie {
         }
         guard count == frameCount else { throw Issue.timingOutOfRange }
     }
+
+    /// One-shot readiness wake-up from a KVO callback to the async producer; cancellation also resumes it.
+    private final class ReadinessSignal: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Bool, Never>?
+        private var pending = false
+        private var cancelled = false
+
+        func notify() {
+            lock.lock()
+            pending = true
+            if let continuation {
+                self.continuation = nil
+                lock.unlock()
+                continuation.resume(returning: true)
+            } else {
+                lock.unlock()
+            }
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            pending = true
+            if let continuation {
+                self.continuation = nil
+                lock.unlock()
+                continuation.resume(returning: false)
+            } else {
+                lock.unlock()
+            }
+        }
+
+        func wait() async -> Bool {
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                    lock.lock()
+                    if cancelled {
+                        lock.unlock()
+                        continuation.resume(returning: false)
+                    } else if pending {
+                        pending = false
+                        lock.unlock()
+                        continuation.resume(returning: true)
+                    } else {
+                        self.continuation = continuation
+                        lock.unlock()
+                    }
+                }
+            } onCancel: {
+                self.cancel()
+            }
+        }
+    }
+
+    private struct UncheckedSendable<T>: @unchecked Sendable { let value: T }
+
 }

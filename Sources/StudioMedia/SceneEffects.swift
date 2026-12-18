@@ -135,7 +135,7 @@ enum SceneEffects {
             for y in stride(from: 0, to: height, by: 6) {
                 context.fill(CGRect(x: 0, y: y, width: width, height: 3))
             }
-        } else {
+        } else if !drawGrain(amount: amount, in: context, width: width, height: height) {
             let black = CGColor(gray: 0, alpha: amount * 0.12)
             let white = CGColor(gray: 1, alpha: amount * 0.12)
             var rng = LCG(state: 99)
@@ -146,6 +146,41 @@ enum SceneEffects {
                 context.fill(CGRect(x: x, y: y, width: 2, height: 2))
             }
         }
+    }
+
+    /// Grain blends two premultiplied 8-bit fills per hit; writing the same rounded byte arithmetic straight
+    /// into the sRGB RGBA8 buffer matches Quartz byte-for-byte without 60,000 context fills per frame.
+    private static func drawGrain(amount: Double, in context: CGContext, width: Int, height: Int) -> Bool {
+        guard let data = context.data, context.bitsPerComponent == 8, context.bitsPerPixel == 32,
+              context.alphaInfo == .premultipliedLast, context.bytesPerRow >= width * 4,
+              context.bitmapInfo.rawValue & CGBitmapInfo.byteOrder32Big.rawValue != 0 else { return false }
+        let stride = context.bytesPerRow
+        let pixels = data.bindMemory(to: UInt8.self, capacity: stride * height)
+        let alpha = max(0, min(255, Int((amount * 0.12 * 255).rounded())))
+        let inverse = 255 - alpha
+        var rng = LCG(state: 99)
+        for _ in 0..<60_000 {
+            let source = rng.next() > 0.5 ? alpha : 0
+            let x = Int(rng.next() * Double(width))
+            let y = Int(rng.next() * Double(height))
+            let x0 = max(0, x), x1 = min(width, x + 2)
+            // Quartz fills in bottom-up user space; bitmap memory row 0 is the top scanline.
+            let y0 = max(0, height - y - 2), y1 = min(height, height - y)
+            guard x0 < x1, y0 < y1 else { continue }
+            for row in y0..<y1 {
+                var index = row * stride + x0 * 4
+                for _ in x0..<x1 {
+                    for channel in 0..<3 {
+                        let blended = (Int(pixels[index + channel]) * inverse + 127) / 255
+                        pixels[index + channel] = UInt8(min(255, source + blended))
+                    }
+                    let alphaBlended = (Int(pixels[index + 3]) * inverse + 127) / 255
+                    pixels[index + 3] = UInt8(min(255, alpha + alphaBlended))
+                    index += 4
+                }
+            }
+        }
+        return true
     }
 
     private static func overlayBitmap(_ image: CGImage, _ draw: (CGContext) throws -> Void) throws -> CGImage {

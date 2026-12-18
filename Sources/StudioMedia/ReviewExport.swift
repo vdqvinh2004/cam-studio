@@ -39,7 +39,7 @@ public enum ReviewExport {
                                          approvedFacts: [ProductFact] = [], to parent: URL, folderName: String,
                                          mode: ShotRenderer.Mode,
                                          characters: [String: CharacterDefinition] = [:],
-                                         progress: @Sendable (Progress) -> Void = { _ in }) async throws -> Result {
+                                         progress: @escaping @Sendable (Progress) -> Void = { _ in }) async throws -> Result {
         try await export(episode, language: language, assets: assets, approvedFacts: approvedFacts,
                          to: parent, folderName: folderName, mode: mode, characters: characters,
                          frameCount: Episode.frameCount, progress: progress)
@@ -50,7 +50,7 @@ public enum ReviewExport {
                                    approvedFacts: [ProductFact] = [], to parent: URL, folderName: String,
                                    mode: ShotRenderer.Mode, characters: [String: CharacterDefinition] = [:],
                                    frameCount: Int,
-                                   progress: @Sendable (Progress) -> Void = { _ in }) async throws -> Result {
+                                   progress: @escaping @Sendable (Progress) -> Void = { _ in }) async throws -> Result {
         guard (1...Episode.frameCount).contains(frameCount),
               (frameCount * ReviewAudio.sampleRate).isMultiple(of: Episode.framesPerSecond) else {
             throw Issue.timingOutOfRange

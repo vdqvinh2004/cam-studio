@@ -60,6 +60,17 @@ GPU use, EBU R128 pass time and AVAssetWriter throughput. For these the audit ha
   Compositing 60,000 overlapping translucent squares in one pass can round differently, so this needs SSIM 1.0
   on the 150 frames or it must not ship.
 
+
+- Final measurement (base e159411 before -> branch after, T083 `frame-draw.sh`, host load 7-9 / 6; medians EN
+  ms/frame): pixel 26.3 -> 19.0, flat 64.0 -> 26.6, motion 33.3 -> 24.6, review 35.0 -> 25.4, review VI
+  33.5 -> 27.1. Grain now writes the seeded premultiplied-8-bit blends straight into the sRGB RGBA8 bitmap
+  (`SceneEffects.drawGrain`: `(dst * (255 - a) + 127) / 255`, `a = round(amount * 0.12 * 255)`) instead of
+  60,000 `CGContext.fill` calls; the old fill loop remains only as a format fallback. Byte guard: all 1,200 raw
+  reference hashes match manifest `d5b528defa469c274ae6662466d57567731e791d0418550e0777b83d9526201c`, all 36
+  effect-corpus hashes match `bfd07daa58241d0cdadcd7cfcaa9b74487387c36a4f44d638f3bce5219c0479b`, and
+  `SceneRenderByteStabilityTests` pins frame 75 per style plus the grain hash. R-06 repeat-draw and
+  GPU-equals-software tests still pass.
+
 ### 2. A global `paintLock` serializes all drawing
 - Baseline: 150 frames on all cores give only 1.0-1.6x speedup (motion 0.94x). CPU/wall is about 0.56-0.94, so
   cores sit idle.
@@ -218,6 +229,13 @@ both revisions and `cmp` the resulting manifests. Warm runs can pass `--skip-bui
 - Proof test: same output hashes; `/usr/bin/time -l` peak footprint of a scene export before and after, and a
   10-minute repeat-export session for drift.
 
+
+- Final measurement (base e159411 before -> branch after, T083 `shot-export.sh review en`, 150 frames EN, host
+  load 7.3 / 6.2): peak RSS 146,210,816 -> 137,789,440 bytes; export 1.2065 -> 1.3676 s (render-bound single
+  samples on a shared host). Render-side `autoreleasepool`s already ship in `FrameSource` from items 2+3; the
+  write loop also pools its synchronous progress/stat and PCM-buffer steps (`await` cannot sit in an autoreleasepool).
+  Earlier pre-rebase full-path run on f389685: peak RSS 1,167,130,624 -> 399,130,624 bytes, export 29.28 -> 23.78 s.
+
 ### 7. Encode loop polls with a 2 ms sleep (unmeasured)
 - Hot spot: `PortraitMovie.swift:206` (`Task.sleep(.milliseconds(2))` when no input is ready), plus a
   `resourceValues(.fileSizeKey)` stat every second (fine).
@@ -225,6 +243,21 @@ both revisions and `cmp` the resulting manifests. Warm runs can pass `--skip-bui
   tags) and the pixel-buffer pool (`PortraitMovie.swift:~150-170`, shared pool, threshold 16) are fine; keep them.
 - Gain: small; the renderer, not the writer, is the bottleneck while it runs at 5-9 fps. Quality risk: none.
 - Proof test: identical MP4 stream hashes; cancel and 180 s deadline tests still pass.
+
+
+- Final measurement (base e159411 before -> branch after, T083 `shot-export.sh review en`, host load 7.3 / 6.2):
+  the 2 ms sleep poll is gone. `PortraitMovie.write` runs independent video and audio producer tasks that await the
+  documented KVO readiness signal (`isReadyForMoreMediaData`, the pull-producer equivalent of
+  `requestMediaDataWhenReady`) before calling `appendImmediately`. The receiver's async `append` was tried first
+  and stalled forever on a third concurrent writer (stuck at frame 0, audio 245,760 samples, through the 180 s
+  deadline), so it was rejected. A 180 s watchdog cancels the writer and wakes both readiness signals; the first
+  child error cancels its sibling through `group.next()` + `cancelAll()`, so cancel, failure and finish all release
+  waiters instead of hanging. Review export: 1.2065 s -> 1.3676 s (render-bound, no clear wall gain on single noisy
+  samples); movie size 1,433,286 bytes both sides, `PortraitMovie.check` passes, the 900-frame audio/video export
+  and cancellation tests pass (five export-path tests passed five consecutive runs). MP4 container digests differ
+  because writer metadata differs; rendered frames stay byte-identical via the pinned manifests above. Full
+  foreground `swift build` and full `swift test` passed (five bundles, 0 failures; one pre-existing pending skip),
+  including both owner-approved T021 golden-pin tests and the R-06 determinism tests.
 
 ### 8. Test suite: 323 s, why
 - Causes: (a) every CamStudioTests export test renders both editions (up to 900 frames each) with the slow
