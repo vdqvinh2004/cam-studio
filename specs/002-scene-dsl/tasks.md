@@ -97,7 +97,7 @@ Freeze Core values and the validator first; other lanes build against them with 
 - [x] T042 [US2] (Media) Only if `evidence/R-03-decision.md` chose a helper: implement the killable render helper and its pinned launch contract after T041 in `Sources/StudioMedia/SceneRenderHelper/` and make the deadline tests pass through it; otherwise mark this task done with the note 'not needed per R-03' (FR-006). — not needed per R-03.
 - [x] T043 [US2] (Providers) After T039, T030: implement strict reply handling and distinct terminal reasons for malformed, truncated and over-limit replies in `Sources/StudioProviders/SceneAuthoring.swift` (FR-004).
 - [x] T044 [US2] (App) After T040: implement failure states, EN and VI reason text for every closed refusal reason and recovery actions in `Sources/CamStudio/SceneShotView.swift` and the localization resources (FR-014, SC-011).
-- [ ] T045 [US2] (App) Join: after T041, T042, T043, T044, run T040, T008 and T038; confirm the corpus gives 0 drawn pictures and the previous shot unchanged (SC-002, SC-003). Record the run in `specs/002-scene-dsl/evidence/join-us2.md`.
+- [x] T045 [US2] (App) Join: after T041, T042, T043, T044, run T040, T008 and T038; confirm the corpus gives 0 drawn pictures and the previous shot unchanged (SC-002, SC-003). Record the run in `specs/002-scene-dsl/evidence/join-us2.md`.
 
 **Checkpoint**: All corpus cases refused with reasons; slow scene stops in time; accepted media untouched by failures.
 
