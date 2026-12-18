@@ -107,6 +107,19 @@ public enum ProviderProgress: Sendable {
     case running, receivingOutput
 }
 
+/// Binds one follow-up operation to the exact prior reply and the one approved batch snapshot.
+public struct SceneFollowUpBinding: Equatable, Sendable {
+    public let priorOperationID: UUID
+    public let priorReplyDigest: String
+    public let draftOperationID: UUID
+
+    public init(priorOperationID: UUID, priorReplyDigest: String, draftOperationID: UUID) {
+        self.priorOperationID = priorOperationID
+        self.priorReplyDigest = priorReplyDigest
+        self.draftOperationID = draftOperationID
+    }
+}
+
 public struct ProviderOperation: Equatable, Sendable {
     public let id: UUID
     public let baseRevisionID: UUID
@@ -114,15 +127,17 @@ public struct ProviderOperation: Equatable, Sendable {
     public let purpose: ProviderPurpose
     public let prompt: String
     public let attachmentDigests: [String]
+    public let followUpBinding: SceneFollowUpBinding?
 
     public init(id: UUID, baseRevisionID: UUID, route: ProviderRoute, purpose: ProviderPurpose,
-                prompt: String, attachmentDigests: [String] = []) {
+                prompt: String, attachmentDigests: [String] = [], followUpBinding: SceneFollowUpBinding? = nil) {
         self.id = id
         self.baseRevisionID = baseRevisionID
         self.route = route
         self.purpose = purpose
         self.prompt = prompt
         self.attachmentDigests = attachmentDigests
+        self.followUpBinding = followUpBinding
     }
 }
 

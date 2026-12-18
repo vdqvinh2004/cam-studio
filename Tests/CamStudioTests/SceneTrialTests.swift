@@ -295,7 +295,8 @@ struct SceneTrialRunner: Sendable {
                     approved: approved,
                     followUp: .repair(previousScene: previousScene, report: report))
                 operation = ProviderOperation(id: UUID(), baseRevisionID: baseID, route: route,
-                                              purpose: purpose, prompt: prompt)
+                                              purpose: purpose, prompt: prompt,
+                                              followUpBinding: batch.expectedFollowUpBinding)
             case let .revise(findings):
                 guard let previousScene else { return (result(stopped: nil), nil) }
                 purpose = .sceneRevise
@@ -306,7 +307,8 @@ struct SceneTrialRunner: Sendable {
                         TrialLintTarget(kind: $0.kind.rawValue, nodeID: $0.nodeID)
                     }))
                 operation = ProviderOperation(id: UUID(), baseRevisionID: baseID, route: route,
-                                              purpose: purpose, prompt: prompt)
+                                              purpose: purpose, prompt: prompt,
+                                              followUpBinding: batch.expectedFollowUpBinding)
             }
 
             let started = ContinuousClock.now
