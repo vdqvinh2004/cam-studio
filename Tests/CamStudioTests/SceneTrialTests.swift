@@ -511,7 +511,9 @@ struct SceneTrialTests {
         #expect(evidence.firstTryValid == 0 && evidence.withinCapValid == 1)
         let logText = try String(contentsOf: log, encoding: .utf8)
         #expect(logText.contains("Repair the previous scene"))
-        #expect(logText.contains("outOfRange"))
+        #expect(logText.contains(#""reason":"outOfRange""#))
+        #expect(logText.contains(#""paths":["$.nodes[0].id"]"#))
+        #expect(logText.contains(#""allowed":"unique id, 1..32 ASCII characters: a-z, 0-9, _ or -""#))
         let countText = try String(contentsOf: count, encoding: .utf8)
         #expect(countText.split(separator: "\n").count == 2)
     }

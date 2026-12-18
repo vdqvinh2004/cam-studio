@@ -67,7 +67,7 @@ enum ScenePromptBuilder {
 
     static func repairPrompt(context: ScenePromptContext, previousScene: String, report: ValidationReport) -> String? {
         build(context: context,
-              instruction: "Repair every listed path using its reason and allowed values. Simplify the scene to fit the render budget above. Return only one typed scene JSON object.",
+              instruction: "Repair the previous scene at every listed path using its reason and allowed values. Simplify the scene to fit the render budget above. Return only one typed scene JSON object.",
               followUp: FollowUp(kind: "repair", previousScene: previousScene,
                                  report: SceneRepairFeedback.summarize(report, previousScene: previousScene), findings: nil))
     }

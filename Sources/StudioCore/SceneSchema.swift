@@ -75,7 +75,10 @@ public enum SceneSchema {
         static let id = "unique id, 1..\(SceneLimits.maxNodeIDBytes) ASCII characters: a-z, 0-9, _ or -"
         static let color = "colors are #RRGGBB, #RRGGBBAA or pN (zero-based index into palette)"
         static let palette = "0..\(SceneLimits.maxPalette) entries, hex colors only"
-        static let lowres = "one of \(SceneLimits.allowedLowres.map { \"[\($0.map(String.init).joined(separator: \",\"))]\" }.joined(separator: \", \")); required for pixel"
+        static let lowres = {
+            let pairs = SceneLimits.allowedLowres.map { "[\($0.map(String.init).joined(separator: ","))]" }
+            return "one of \(pairs.joined(separator: ", ")); required for pixel"
+        }()
         static let nodes = "\(SceneLimits.minNodes)..\(SceneLimits.maxNodes) nodes"
         static let effects = "0..\(SceneLimits.maxEffects) effects"
         static let depth = "\(SceneLimits.minDepth)..\(SceneLimits.maxDepth)"

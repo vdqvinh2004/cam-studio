@@ -1,0 +1,9 @@
+# Claude pixel draft contract repair (T019, T043, T051, T075)
+
+The dispatch reports that the partial Claude pixel trial attempted 7 prompts with 19 calls: 0 valid on the first try and 3 valid within the cap. First drafts failed at `$.nodes[N].preset:unknownKind`; follow-ups also hit `outOfRange` and `costOverBudget`. The partial `pixel-claude.json` was not available in this checkout or Git history, so these counts are reported, not independently replayed from that file.
+
+Source comparison confirmed the preset mismatch. `08c2696` made `scatter` the only explicit preset and kept omission valid; the schema still advertised an arbitrary string. `0aacdd3` left numeric bounds out of the shared structured-output keyword subset, but stdin did not restore all the validator's bounds. The shared schema now closes the preset field. The stdin spec states the numeric limits and kind-specific rules and explains why legal complexity can still exceed the render budget. For example, a low effect amount does not make an effect cheaper.
+
+Both repair paths now group by reason and allowed range or values, listing each exact JSON path once per group. The repair still receives the prior reply and only the previously approved context. Call caps, admission, and validation boundaries are unchanged.
+
+Offline tests check the schema against Core's closed sets and numeric boundaries, replay an invented Claude preset through the terminal parser, check grouped repairs for 20 repeated coordinate errors, and assert the app and trial repairs carry paths and limits. No live provider calls were made. `8a26cb3` binds scene qualification to the schema and stdin spec, so the old Claude scene qualification is stale. One fresh user-approved Claude scene qualification call is required before resuming the live pixel trial; this fix does not measure the new first-try success rate.
