@@ -6,13 +6,17 @@ import StudioProviders
 struct StyleRelease: Codable, Equatable, Sendable {
     enum Style: String, CaseIterable, Codable, Sendable {
         case pixel, flat, motion, review
-    }
 
-    static let minimumPrompts = 10
-    static let firstTryNumerator = 4
-    static let firstTryDenominator = 5
-    static let afterFollowUpsNumerator = 19
-    static let afterFollowUpsDenominator = 20
+        // SHA-256 of the committed scripts/scene-trial/prompts/<style>.txt bytes.
+        var committedPromptDigest: String {
+            switch self {
+            case .pixel: "e843a432b1140630b1cea5e2bc652d61d6421a741aa232f51b4eb218747db7f9"
+            case .flat: "a74e1c9d0d8f0377aadc6e01fd9e654a348f40a8f69176f28f9a73f6db5b7677"
+            case .motion: "85a36853d22e3e54ca2e24e733858ed7483d5c053774e1d7a6c9993d565024dc"
+            case .review: "aff37be590c93693cf7f60b8bec7e2e94e6e4ccb44eb49f7adc604998ae4420c"
+            }
+        }
+    }
 
     let style: Style
     let route: String
@@ -23,27 +27,25 @@ struct StyleRelease: Codable, Equatable, Sendable {
     let released: Bool
 
     init(style: Style, route: String, prompts: Int, firstTryValid: Int, afterFollowUpsValid: Int,
-         promptSetDigest: String = "", released: Bool? = nil) {
+         promptSetDigest: String, released: Bool) {
         self.style = style
         self.route = route
         self.prompts = prompts
         self.firstTryValid = firstTryValid
         self.afterFollowUpsValid = afterFollowUpsValid
         self.promptSetDigest = promptSetDigest
-        self.released = (released ?? true) && Self.passesGate(
-            prompts: prompts, firstTryValid: firstTryValid, afterFollowUpsValid: afterFollowUpsValid)
-    }
-
-    var meetsGate: Bool {
-        Self.passesGate(prompts: prompts, firstTryValid: firstTryValid, afterFollowUpsValid: afterFollowUpsValid)
+        self.released = released && Self.eligibleRoute(route) && promptSetDigest == style.committedPromptDigest
+            && Self.passesGate(prompts: prompts, firstTryValid: firstTryValid, afterFollowUpsValid: afterFollowUpsValid)
     }
 
     static func passesGate(prompts: Int, firstTryValid: Int, afterFollowUpsValid: Int) -> Bool {
-        guard prompts >= minimumPrompts,
-              firstTryValid >= 0, firstTryValid <= prompts,
-              afterFollowUpsValid >= firstTryValid, afterFollowUpsValid <= prompts else { return false }
-        return firstTryValid * firstTryDenominator >= prompts * firstTryNumerator
-            && afterFollowUpsValid * afterFollowUpsDenominator >= prompts * afterFollowUpsNumerator
+        prompts == 20 && (16...20).contains(firstTryValid)
+            && (19...20).contains(afterFollowUpsValid) && firstTryValid <= afterFollowUpsValid
+    }
+
+    private static func eligibleRoute(_ route: String) -> Bool {
+        guard let vendor = ProviderVendor(rawValue: route) else { return false }
+        return ProviderRoute(provider: vendor, capability: .scene) != nil
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -57,8 +59,8 @@ struct StyleRelease: Codable, Equatable, Sendable {
         let prompts = try container.decode(Int.self, forKey: .prompts)
         let firstTryValid = try container.decode(Int.self, forKey: .firstTryValid)
         let afterFollowUpsValid = try container.decode(Int.self, forKey: .afterFollowUpsValid)
-        let digest = try container.decodeIfPresent(String.self, forKey: .promptSetDigest) ?? ""
-        let claimed = try container.decodeIfPresent(Bool.self, forKey: .released)
+        let digest = try container.decode(String.self, forKey: .promptSetDigest)
+        let claimed = try container.decode(Bool.self, forKey: .released)
         self.init(style: style, route: route, prompts: prompts, firstTryValid: firstTryValid,
                   afterFollowUpsValid: afterFollowUpsValid, promptSetDigest: digest, released: claimed)
     }

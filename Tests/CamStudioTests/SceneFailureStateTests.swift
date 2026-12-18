@@ -1,8 +1,8 @@
 import Foundation
 import StudioCore
 import StudioMedia
-import StudioProviders
 import Testing
+@testable import StudioProviders
 @testable import CamStudio
 
 private enum FailureStateFixture {
@@ -163,10 +163,17 @@ private enum FailureStateFixture {
         #expect(englishRecoveries.count == SceneRefusalReason.allCases.count)
         #expect(vietnameseRecoveries.count == SceneRefusalReason.allCases.count)
 
-        let route = try #require(ProviderRoute(provider: .claude, capability: .text))
-        let request = SceneApprovalRequest(route: route, shotID: UUID(), baseRevisionID: UUID(), style: .review,
-                                           inputs: SceneApprovalInputs(shotBrief: "Review the Cam Flask."))
-        let model = SceneShotModel(request: request)
+        let route = try #require(ProviderRoute(provider: .claude, capability: .scene))
+        let executable = try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh")))
+        let identity = ProviderCLIIdentity(executable: executable, version: "1.2.3")
+        let authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
+                                                  paidFallbackDisabled: true, cliIdentity: identity)
+        func approvedModel() -> SceneShotModel {
+            let request = SceneApprovalRequest(route: route, identity: identity, shotID: UUID(), baseRevisionID: UUID(),
+                                               style: .review, inputs: .init(shotBrief: "Review the Cam Flask."), context: .init())
+            return SceneShotModel(approval: SceneApprovalBatch(approving: request))
+        }
+        let model = approvedModel()
         let acceptedScene = try FailureStateFixture.scene()
         _ = try model.present(.init(scene: acceptedScene, validation: .init()))
         _ = try model.accept(acceptedHead: model.baseRevisionID)
@@ -191,8 +198,8 @@ private enum FailureStateFixture {
         _ = SceneShotView(model: model, language: .vi)
 
         struct Offline: Error {}
-        let failedModel = SceneShotModel(shotID: UUID(), baseRevisionID: UUID(), style: .review)
-        let failedTask = try #require(failedModel.runCall { () async throws -> SceneShotModel.Draft in
+        let failedModel = approvedModel()
+        let failedTask = try #require(failedModel.runCall(acceptedHead: failedModel.baseRevisionID, authorization: authorization) { _ in
             throw Offline()
         })
         await failedTask.value
@@ -203,18 +210,18 @@ private enum FailureStateFixture {
         #expect(failedModel.failure?.recoveryText.en.isEmpty == false)
         #expect(failedModel.failure?.recoveryText.vi.isEmpty == false)
 
-        let decodeModel = SceneShotModel(shotID: UUID(), baseRevisionID: UUID(), style: .review)
-        let decodeTask = try #require(decodeModel.runCall { () async throws -> SceneShotModel.Draft in
+        let decodeModel = approvedModel()
+        let decodeTask = try #require(decodeModel.runCall(acceptedHead: decodeModel.baseRevisionID, authorization: authorization) { _ in
             throw SceneDecodeError(reason: .textSource, path: "nodes[0].text")
         })
         await decodeTask.value
         #expect(decodeModel.failure == .refused([.init(reason: .textSource, path: "nodes[0].text")]))
         #expect(decodeModel.failure?.reasonText.vi.contains(SceneRefusalReason.textSource.reasonText.vi) == true)
 
-        let cancelModel = SceneShotModel(shotID: UUID(), baseRevisionID: UUID(), style: .review)
-        let pending = try #require(cancelModel.runCall {
+        let cancelModel = approvedModel()
+        let pending = try #require(cancelModel.runCall(acceptedHead: cancelModel.baseRevisionID, authorization: authorization) { operation in
             try await Task.sleep(for: .seconds(30))
-            return SceneShotModel.Draft(scene: acceptedScene, validation: .init())
+            return (.init(scene: acceptedScene), .init(operationID: operation.operation.id, payload: acceptedScene.canonicalBytes))
         })
         cancelModel.cancel()
         await pending.value

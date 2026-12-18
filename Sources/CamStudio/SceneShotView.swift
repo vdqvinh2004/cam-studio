@@ -1,6 +1,7 @@
 import CamKit
 import Foundation
 import StudioCore
+import StudioProviders
 import SwiftUI
 
 /// Plain EN/VI reason and recovery text for every closed scene refusal reason.
@@ -128,7 +129,7 @@ private enum SceneLocalization {
     enum Phase: Equatable { case empty, loading, ready }
 
     enum Issue: Error, Equatable {
-        case noCandidate
+        case noCandidate, replyMismatch
     }
 
     struct Draft: Equatable, Sendable {
@@ -143,7 +144,7 @@ private enum SceneLocalization {
         }
     }
 
-    private struct Snapshot {
+    private struct Snapshot: Sendable {
         let previewScene: SceneV1?
         let acceptedScene: SceneV1?
         let findings: [Finding]
@@ -154,8 +155,7 @@ private enum SceneLocalization {
     let shotID: UUID
     let baseRevisionID: UUID
     let style: SceneStyle
-    private let approvalRequest: SceneApprovalRequest?
-    private(set) var approval: SceneApprovalBatch?
+    let approval: SceneApprovalBatch?
     private(set) var attempt: SceneAttempt
     private(set) var phase: Phase = .empty
     private(set) var previewScene: SceneV1?
@@ -163,18 +163,17 @@ private enum SceneLocalization {
     private(set) var findings: [Finding] = []
     private(set) var candidate: Candidate?
     private(set) var failure: SceneFailure?
-    private(set) var actualCallCount = 0
     @ObservationIgnored private var runTask: Task<Void, Never>?
     @ObservationIgnored private var activeTicket: UUID?
     @ObservationIgnored private var activeSnapshot: Snapshot?
 
-    init(request: SceneApprovalRequest) {
+    init(approval: SceneApprovalBatch) {
+        let request = approval.request
         let sceneStyle = SceneStyle(rawValue: request.style.rawValue) ?? .review
         shotID = request.shotID
         baseRevisionID = request.baseRevisionID
         style = sceneStyle
-        approvalRequest = request
-        approval = SceneApprovalBatch(approving: request)
+        self.approval = approval
         attempt = SceneAttempt(requestID: request.id, baseRevisionID: request.baseRevisionID,
                                shotID: request.shotID, style: sceneStyle)
     }
@@ -183,13 +182,13 @@ private enum SceneLocalization {
         self.shotID = shotID
         self.baseRevisionID = baseRevisionID
         self.style = style
-        approvalRequest = nil
         approval = nil
         attempt = SceneAttempt(requestID: UUID(), baseRevisionID: baseRevisionID, shotID: shotID, style: style)
     }
 
     var shownCallCount: Int { approval == nil ? attempt.callCap : SceneApprovalBatch.callCap }
-    var callsRemaining: Int { max(0, shownCallCount - actualCallCount) }
+    var actualCallCount: Int { approval?.callsUsed ?? attempt.callsUsed }
+    var callsRemaining: Int { approval?.callsRemaining ?? shownCallCount }
 
     func description(_ language: EditionLanguage) -> String {
         guard let previewScene else { return "" }
@@ -230,6 +229,7 @@ private enum SceneLocalization {
         guard let candidate else { throw Issue.noCandidate }
         do {
             let scene = try candidate.accept(acceptedHead: acceptedHead)
+            approval?.cancel()
             self.candidate = nil
             acceptedScene = scene
             previewScene = scene
@@ -268,66 +268,57 @@ private enum SceneLocalization {
     /// Claims one call against the shown batch and the attempt cap, then awaits the provider operation.
     /// A cancelled or superseded result is dropped and the previous preview/findings are restored.
     @discardableResult
-    func runCall(followUp: Bool = false,
-                 operation: @escaping @Sendable () async throws -> Draft) -> Task<Void, Never>? {
-        guard phase != .loading, !attempt.isTerminal, attempt.callsUsed < attempt.callCap else { return nil }
-        if var batch = approval {
-            guard let request = approvalRequest,
-                  batch.claimCall(route: request.route, dataFingerprint: request.dataFingerprint, followUp: followUp) else {
-                approval = batch
-                return nil
-            }
-            approval = batch
-        }
-        do { try attempt.recordCall() } catch { return nil }
-        actualCallCount += 1
+    func runCall(acceptedHead: UUID, authorization: ProviderAuthorization,
+                 operation: @escaping @Sendable (SceneApprovalBatch.Claim) async throws -> (Draft, ProviderSceneReply)) -> Task<Void, Never>? {
+        guard phase != .loading, !attempt.isTerminal, let approval,
+              let claim = approval.claimCall(shotID: shotID, baseRevisionID: acceptedHead, authorization: authorization) else { return nil }
         failure = nil
-
-        let ticket = UUID()
+        let ticket = claim.operation.id
         let snapshot = Snapshot(previewScene: previewScene, acceptedScene: acceptedScene,
                                 findings: findings, candidate: candidate, phase: phase)
         activeTicket = ticket
         activeSnapshot = snapshot
         phase = .loading
-        let task = Task { [weak self] in
-            do {
-                let draft = try await operation()
-                try Task.checkCancellation()
-                guard let self, self.activeTicket == ticket else { return }
-                self.activeTicket = nil
-                self.activeSnapshot = nil
-                self.runTask = nil
-                _ = try? self.present(draft)
-            } catch is CancellationError {
-                guard let self, self.activeTicket == ticket else { return }
-                self.activeTicket = nil
-                self.activeSnapshot = nil
-                self.runTask = nil
-                self.restore(snapshot)
-                self.failure = .cancelled
-                if !self.attempt.isTerminal { try? self.attempt.finish(.cancelled) }
-            } catch {
-                guard let self, self.activeTicket == ticket else { return }
-                self.activeTicket = nil
-                self.activeSnapshot = nil
-                self.runTask = nil
-                let nextFailure: SceneFailure
-                if let error = error as? SceneDecodeError {
-                    nextFailure = .refused([.init(reason: error.reason, path: error.path)])
-                } else {
-                    nextFailure = .failed
-                }
-                self.restore(snapshot)
-                self.failure = nextFailure
-                if !self.attempt.isTerminal { try? self.attempt.finish(.failed) }
-            }
+        // Start off the main actor so busy UI work cannot hold an unused, expiring claim.
+        let task = Task.detached { [weak self] in
+            let result: Result<(Draft, ProviderSceneReply), any Error>
+            do { result = .success(try await operation(claim)) }
+            catch { result = .failure(error) }
+            await self?.completeCall(ticket: ticket, snapshot: snapshot, result: result)
+
         }
         runTask = task
         return task
     }
 
+    private func completeCall(ticket: UUID, snapshot: Snapshot, result: Result<(Draft, ProviderSceneReply), any Error>) {
+        guard activeTicket == ticket, let approval else { return }
+        activeTicket = nil
+        activeSnapshot = nil
+        runTask = nil
+        syncCallCount()
+        do {
+            try Task.checkCancellation()
+            let (draft, reply) = try result.get()
+            guard (!draft.validation.isPass || (try? SceneV1.decode(reply.payload)) == draft.scene),
+                  approval.recordReply(reply, lint: draft.findings) else { throw Issue.replyMismatch }
+            _ = try present(draft)
+        } catch {
+            approval.cancel()
+            restore(snapshot)
+            switch error {
+            case is CancellationError: failure = .cancelled
+            case let decode as SceneDecodeError: failure = .refused([.init(reason: decode.reason, path: decode.path)])
+            default: failure = .failed
+            }
+            if !attempt.isTerminal { try? attempt.finish(error is CancellationError ? .cancelled : .failed) }
+        }
+    }
+
     func cancel() {
+        approval?.cancel()
         guard phase == .loading else { return }
+        syncCallCount()
         runTask?.cancel()
         runTask = nil
         activeTicket = nil
@@ -336,6 +327,11 @@ private enum SceneLocalization {
         if let snapshot { restore(snapshot) }
         failure = .cancelled
         if !attempt.isTerminal { try? attempt.finish(.cancelled) }
+    }
+
+    private func syncCallCount() {
+        guard let approval else { return }
+        for _ in attempt.callsUsed..<approval.callsUsed { try? attempt.recordCall() }
     }
 
     private func restore(_ snapshot: Snapshot) {

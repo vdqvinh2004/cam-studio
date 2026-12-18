@@ -1,77 +1,60 @@
 import Foundation
+import StudioCore
 import Testing
 @testable import CamStudio
 
 @Suite struct SceneStyleReleaseTests {
-    @Test func sixteenOfTwentyFirstTryAndNineteenAfterFollowUpsPass() {
-        let release = StyleRelease(style: .pixel, route: "claude", prompts: 20, firstTryValid: 16,
-                                   afterFollowUpsValid: 19, promptSetDigest: "abc")
-        #expect(release.released)
-        #expect(StyleRelease.offeredStyles(from: [release]) == [.pixel])
+    private func release(_ style: StyleRelease.Style = .pixel, route: String = "claude", prompts: Int = 20,
+                         first: Int = 16, final: Int = 19, digest: String? = nil, released: Bool = true) -> StyleRelease {
+        StyleRelease(style: style, route: route, prompts: prompts, firstTryValid: first, afterFollowUpsValid: final,
+                     promptSetDigest: digest ?? style.committedPromptDigest, released: released)
     }
 
-    @Test func fifteenOfTwentyFirstTryFailsTheGate() {
-        let release = StyleRelease(style: .pixel, route: "claude", prompts: 20, firstTryValid: 15,
-                                   afterFollowUpsValid: 20)
-        #expect(!release.released)
-        #expect(StyleRelease.offeredStyles(from: [release]).isEmpty)
+    @Test func releasedStylesNeedExactlyTwentyPromptsAndBothThresholds() {
+        #expect(StyleRelease.offeredStyles(from: [release()]) == [.pixel])
+        for record in [release(prompts: 10, first: 10, final: 10), release(prompts: 21, first: 21, final: 21),
+                       release(prompts: Int.max, first: Int.max, final: Int.max), release(first: 15),
+                       release(final: 18), release(first: 20, final: 19)] {
+            #expect(!record.released)
+        }
     }
 
-    @Test func eighteenOfTwentyAfterFollowUpsFailsTheGate() {
-        let release = StyleRelease(style: .flat, route: "codex", prompts: 20, firstTryValid: 20,
-                                   afterFollowUpsValid: 18)
-        #expect(!release.released)
-        #expect(StyleRelease.offeredStyles(from: [release]).isEmpty)
-    }
-
-    @Test func tenOfTenPassesButFewerThanTenPromptsDoesNot() {
-        let ten = StyleRelease(style: .motion, route: "claude", prompts: 10, firstTryValid: 8, afterFollowUpsValid: 10)
-        let five = StyleRelease(style: .review, route: "claude", prompts: 5, firstTryValid: 5, afterFollowUpsValid: 5)
-        #expect(ten.released)
-        #expect(!five.released)
-    }
-
-    @Test func shippedClaimCannotOverrideFailingCounts() throws {
-        let json = """
-        [{"style":"pixel","route":"claude","prompts":20,"firstTryValid":15,"afterFollowUpsValid":19,
-          "promptSetDigest":"abc","released":true}]
-        """
-        let records = StyleRelease.decode(Data(json.utf8))
-        #expect(records.count == 1)
-        #expect(records[0].released == false)
-        #expect(StyleRelease.offeredStyles(from: records).isEmpty)
-    }
-
-    @Test func readerLoadsArrayAndSingleRecordAndHidesMissingOrMalformedData() throws {
-        let record = StyleRelease(style: .review, route: "claude", prompts: 20, firstTryValid: 16,
-                                  afterFollowUpsValid: 19, promptSetDigest: "abc")
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let array = try encoder.encode([record])
-        let single = try encoder.encode(record)
-        #expect(StyleRelease.decode(array) == [record])
-        #expect(StyleRelease.decode(single) == [record])
+    @Test func readerRequiresExplicitReleaseAndMatchingEvidenceForAnEligibleRoute() throws {
+        let valid = release()
+        let encoded = try JSONEncoder().encode(valid)
+        let original = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(StyleRelease.decode(encoded) == [valid])
+        #expect(StyleRelease.decode(try JSONEncoder().encode([valid])) == [valid])
+        for key in ["released", "promptSetDigest"] {
+            var missing = original
+            missing.removeValue(forKey: key)
+            #expect(StyleRelease.decode(try JSONSerialization.data(withJSONObject: missing)).isEmpty)
+        }
+        for (key, value) in [("released", false as Any), ("firstTryValid", 15), ("promptSetDigest", ""),
+                             ("promptSetDigest", StyleRelease.Style.flat.committedPromptDigest), ("route", "opencode"), ("route", "unknown")] {
+            var changed = original
+            changed[key] = value
+            let records = StyleRelease.decode(try JSONSerialization.data(withJSONObject: changed))
+            #expect(records.count == 1 && StyleRelease.offeredStyles(from: records).isEmpty)
+        }
         #expect(StyleRelease.decode(Data("not json".utf8)).isEmpty)
         #expect(StyleRelease.load(from: URL(fileURLWithPath: "/nonexistent/StyleReleases.json")).isEmpty)
+    }
 
-        let directory = FileManager.default.temporaryDirectory.appending(path: "StyleReleaseTests-\(UUID())")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appending(path: "StyleReleases.json")
-        try array.write(to: url)
-        #expect(StyleRelease.load(from: url) == [record])
+    @Test(arguments: StyleRelease.Style.allCases) func pinnedDigestMatchesCommittedPromptBytes(style: StyleRelease.Style) throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "scripts/scene-trial/prompts/\(style.rawValue).txt")
+        let bytes = try Data(contentsOf: file)
+        #expect(Asset.sha256(of: bytes) == style.committedPromptDigest)
     }
 
     @Test func onlyPassingReleasedStylesAreOfferedForTheRoute() {
-        let pixel = StyleRelease(style: .pixel, route: "claude", prompts: 20, firstTryValid: 16, afterFollowUpsValid: 19)
-        let flatHeld = StyleRelease(style: .flat, route: "claude", prompts: 20, firstTryValid: 15, afterFollowUpsValid: 20)
-        let motionCodex = StyleRelease(style: .motion, route: "codex", prompts: 20, firstTryValid: 16, afterFollowUpsValid: 19)
-        let releases = [pixel, flatHeld, motionCodex]
+        let releases = [release(), release(.flat, first: 15), release(.motion, route: "codex")]
         #expect(StyleRelease.offeredStyles(from: releases) == [.pixel, .motion])
         #expect(StyleRelease.offeredStyles(from: releases, on: "claude") == [.pixel])
         #expect(StyleRelease.offeredStyles(from: releases, on: "codex") == [.motion])
-        #expect(StyleRelease.isOffered(.flat, releases: releases) == false)
-        #expect(StyleRelease.isOffered(.pixel, on: "codex", releases: releases) == false)
+        #expect(!StyleRelease.isOffered(.flat, releases: releases))
+        #expect(!StyleRelease.isOffered(.pixel, on: "codex", releases: releases))
     }
 
     @Test func testOnlyOverrideHidesTheShippedCatalog() {

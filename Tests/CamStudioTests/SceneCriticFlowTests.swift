@@ -1,27 +1,39 @@
 import Foundation
 import StudioCore
-import StudioProviders
 import Testing
+@testable import StudioProviders
 @testable import CamStudio
 
 private enum CriticFlowFixture {
     static let shotID = UUID()
     static let baseRevisionID = UUID()
-    static let route = ProviderRoute(provider: .claude, capability: .text)!
+    static let route = ProviderRoute(provider: .claude, capability: .scene)!
 
     static func scene(titleY: Double = 0.5) -> SceneV1 {
         SceneV1(style: .review, palette: ["#101010", "#F5F5F5"],
                 background: .init(top: "#101010", bottom: "#202020"),
                 nodes: [
                     SceneNode(id: "card", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "p0"),
-                    SceneNode(id: "title", kind: .text, x: 0.5, y: titleY, slot: .productName, size: 0.05, color: "p1"),
-                    SceneNode(id: "price", kind: .text, x: 0.5, y: 0.7, slot: .label("price"), size: 0.04, color: "p1"),
+                    SceneNode(id: "title", kind: .text, x: 0.5, y: titleY, slot: .productName, size: 0.05,
+                              color: "p1", align: .center, weight: .regular),
+                    SceneNode(id: "price", kind: .text, x: 0.5, y: 0.7, slot: .label("price"), size: 0.04,
+                              color: "p1", align: .center, weight: .regular),
                 ])
     }
 
-    static func request() -> SceneApprovalRequest {
-        SceneApprovalRequest(route: route, shotID: shotID, baseRevisionID: baseRevisionID, style: .review,
-                             inputs: SceneApprovalInputs(shotBrief: "Review the Cam Flask."))
+    static func approval() throws -> (SceneApprovalBatch, ProviderAuthorization, ExecutableIdentity) {
+        let executable = try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh")))
+        let identity = ProviderCLIIdentity(executable: executable, version: "1.2.3")
+        let request = SceneApprovalRequest(route: route, identity: identity, shotID: shotID, baseRevisionID: baseRevisionID,
+                                           style: .review, inputs: .init(shotBrief: "Review the Cam Flask."),
+                                           context: .init(productName: "Cam Flask"))
+        let authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
+                                                  paidFallbackDisabled: true, cliIdentity: identity)
+        return (SceneApprovalBatch(approving: request), authorization, executable)
+    }
+
+    static func reply(_ draft: SceneShotModel.Draft, _ claim: SceneApprovalBatch.Claim) -> (SceneShotModel.Draft, ProviderSceneReply) {
+        (draft, .init(operationID: claim.operation.id, payload: draft.scene.canonicalBytes))
     }
 
     static let lintFinding = Finding(source: .lint, kind: .textOverflow, nodeID: "title",
@@ -150,14 +162,16 @@ private actor CallCounter {
     }
 
     @Test func cancelDuringFollowUpDropsLateResultAndRestoresPreviousPreview() async throws {
-        let model = SceneShotModel(request: CriticFlowFixture.request())
+        let (approval, authorization, executable) = try CriticFlowFixture.approval()
+        let model = SceneShotModel(approval: approval)
         let firstScene = CriticFlowFixture.scene(titleY: 0.4)
         let lateScene = CriticFlowFixture.scene(titleY: 0.6)
         let lint = CriticFlowFixture.lintFinding
         let critic = CriticFlowFixture.criticFinding
 
-        let draftTask = try #require(model.runCall(followUp: false) {
-            SceneShotModel.Draft(scene: firstScene, findings: [lint], validation: .init())
+        let draftTask = try #require(model.runCall(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
+            try #require(claim.consent.consume(for: claim.operation, executable: executable))
+            return CriticFlowFixture.reply(.init(scene: firstScene, findings: [lint]), claim)
         })
         await draftTask.value
         #expect(model.phase == .ready)
@@ -166,7 +180,10 @@ private actor CallCounter {
         #expect(model.findings == [lint])
 
         let held = HeldDraft(.init(scene: lateScene, findings: [critic], validation: .init()))
-        let followUp = try #require(model.runCall(followUp: true) { await held.fetch() })
+        let followUp = try #require(model.runCall(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
+            try #require(claim.consent.consume(for: claim.operation, executable: executable))
+            return CriticFlowFixture.reply(await held.fetch(), claim)
+        })
         await held.waitForEntry()
         #expect(model.phase == .loading)
         #expect(model.actualCallCount == 2)
@@ -188,32 +205,34 @@ private actor CallCounter {
     }
 
     @Test func shownCallCountMatchesActualCallsAndRefusesAFourthCall() async throws {
-        let model = SceneShotModel(request: CriticFlowFixture.request())
+        let (approval, authorization, executable) = try CriticFlowFixture.approval()
+        let model = SceneShotModel(approval: approval)
         let scene = CriticFlowFixture.scene()
         let counter = CallCounter()
         #expect(model.shownCallCount == 3)
         #expect(model.actualCallCount == 0)
 
-        func run(followUp: Bool) -> Task<Void, Never>? {
-            model.runCall(followUp: followUp) {
+        func run() -> Task<Void, Never>? {
+            model.runCall(acceptedHead: model.baseRevisionID, authorization: authorization) { claim in
+                try #require(claim.consent.consume(for: claim.operation, executable: executable))
                 await counter.increment()
-                return SceneShotModel.Draft(scene: scene, findings: [], validation: .init())
+                return CriticFlowFixture.reply(.init(scene: scene, findings: [CriticFlowFixture.lintFinding]), claim)
             }
         }
 
-        let draft = try #require(run(followUp: false))
+        let draft = try #require(run())
         await draft.value
         #expect(model.actualCallCount == 1)
         #expect(model.attempt.callsUsed == 1)
         #expect(await counter.current() == 1)
 
-        let firstFollowUp = try #require(run(followUp: true))
+        let firstFollowUp = try #require(run())
         await firstFollowUp.value
         #expect(model.actualCallCount == 2)
         #expect(model.attempt.callsUsed == 2)
         #expect(await counter.current() == 2)
 
-        let secondFollowUp = try #require(run(followUp: true))
+        let secondFollowUp = try #require(run())
         await secondFollowUp.value
         #expect(model.actualCallCount == 3)
         #expect(model.attempt.callsUsed == 3)
@@ -222,7 +241,7 @@ private actor CallCounter {
         #expect(model.callsRemaining == 0)
         #expect(model.approval?.callsUsed == 3)
 
-        let overCap = run(followUp: true)
+        let overCap = run()
         #expect(overCap == nil)
         #expect(model.actualCallCount == 3)
         #expect(model.attempt.callsUsed == 3)

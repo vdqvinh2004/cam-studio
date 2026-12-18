@@ -162,6 +162,7 @@ extension ProviderRoute {
         switch capability {
         case .text: studioText("Text planning")
         case .still: studioText("Illustrative stills")
+        case .scene: studioText("Scene")
         }
     }
 }

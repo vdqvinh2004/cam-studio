@@ -16,9 +16,15 @@ public enum ProviderVendor: String, CaseIterable, Sendable {
 }
 
 public enum ProviderCapability: String, Sendable {
-    case text, still
+    case text, still, scene
 
-    var timeout: Duration { self == .text ? .seconds(120) : .seconds(300) }
+    var timeout: Duration {
+        switch self {
+        case .text: .seconds(120)
+        case .still: .seconds(300)
+        case .scene: .seconds(240)
+        }
+    }
 }
 
 public struct ProviderRoute: Equatable, Hashable, Sendable {
@@ -26,7 +32,7 @@ public struct ProviderRoute: Equatable, Hashable, Sendable {
     public let capability: ProviderCapability
 
     public init?(provider: ProviderVendor, capability: ProviderCapability) {
-        guard capability == .text || provider == .codex else { return nil }
+        guard capability == .text || provider == .codex || (capability == .scene && provider == .claude) else { return nil }
         self.provider = provider
         self.capability = capability
     }
@@ -58,6 +64,15 @@ public struct ProviderOutputDiagnostic: Equatable, Sendable, CustomStringConvert
 
 public enum ProviderPurpose: Sendable {
     case plan, edit, still, qualification
+    case sceneDraft, sceneRepair, sceneRevise
+
+    var capability: ProviderCapability {
+        switch self {
+        case .plan, .edit, .qualification: .text
+        case .still: .still
+        case .sceneDraft, .sceneRepair, .sceneRevise: .scene
+        }
+    }
 }
 
 /// Current Settings choices. Rebuild from the current preferences for every operation.
@@ -108,24 +123,52 @@ public struct ProviderOperation: Equatable, Sendable {
     }
 }
 
+/// A scene payload extracted from the settled terminal for an admitted operation. The Providers
+/// adapter (T030/T051), not the app, constructs this after checking the terminal envelope.
+package struct ProviderSceneReply: Sendable {
+    package let operationID: UUID
+    package let payload: Data
+
+    init(operationID: UUID, payload: Data) {
+        self.operationID = operationID
+        self.payload = payload
+    }
+}
+
 /// Construct only after showing the exact operation and subscription quota notice and receiving affirmative consent.
 /// Every approval is subscription-only with no paid extras or fallback, and is never serialized.
 public final class ProviderConsent: Sendable {
     private let operation: ProviderOperation
     private let expiry: ContinuousClock.Instant
     private let consumed = OSAllocatedUnfairLock(initialState: false)
+    private let sceneIdentity: ProviderCLIIdentity?
+    private let startSceneCall: (@Sendable () -> Bool)?
 
     public init(approving operation: ProviderOperation, validFor: Duration = .seconds(60)) {
         self.operation = operation
         expiry = ContinuousClock.now.advanced(by: min(validFor, .seconds(300)))
+        sceneIdentity = nil
+        startSceneCall = nil
     }
 
-    func consume(for operation: ProviderOperation) -> Bool {
+    package init(approvingScene operation: ProviderOperation, identity: ProviderCLIIdentity,
+                 start: @escaping @Sendable () -> Bool) {
+        self.operation = operation
+        expiry = ContinuousClock.now.advanced(by: .seconds(60))
+        sceneIdentity = identity
+        startSceneCall = start
+    }
+
+    func consume(for operation: ProviderOperation, executable: ExecutableIdentity? = nil) -> Bool {
         guard self.operation == operation,
               self.operation.prompt.utf8.elementsEqual(operation.prompt.utf8),
-              ContinuousClock.now < expiry else { return false }
+              operation.purpose.capability == operation.route.capability else { return false }
+        if operation.purpose.capability == .scene {
+            guard let sceneIdentity, let executable,
+                  sceneIdentity == ProviderCLIIdentity(executable: executable, version: sceneIdentity.version) else { return false }
+        }
         return consumed.withLock { used in
-            guard !used else { return false }
+            guard !used, ContinuousClock.now < expiry, startSceneCall?() ?? (sceneIdentity == nil) else { return false }
             used = true
             return true
         }

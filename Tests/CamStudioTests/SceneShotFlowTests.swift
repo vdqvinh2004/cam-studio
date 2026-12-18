@@ -1,8 +1,8 @@
 import Foundation
 import StudioCore
 import StudioMedia
-import StudioProviders
 import Testing
+@testable import StudioProviders
 @testable import CamStudio
 
 private enum SceneFlowFixture {
@@ -11,7 +11,7 @@ private enum SceneFlowFixture {
         .deletingLastPathComponent()
         .appending(path: "StudioCoreTests/Fixtures/Scenes", directoryHint: .isDirectory)
     static let root = scenesRoot.appending(path: "reference", directoryHint: .isDirectory)
-    static let route = ProviderRoute(provider: .claude, capability: .text)!
+    static let route = ProviderRoute(provider: .claude, capability: .scene)!
     static let shotID = UUID()
     static let baseRevisionID = UUID()
     static let facts = ["It holds 500 mL.", "Bình chứa được 500 mL."]
@@ -31,8 +31,23 @@ private enum SceneFlowFixture {
         let inputs = SceneApprovalInputs(shotBrief: "Review the Cam Flask for \(language.rawValue).",
                                          approvedFacts: [fact], characterNames: [],
                                          permittedPoseExpressionIDs: [])
-        return SceneApprovalRequest(route: route, shotID: shotID, baseRevisionID: baseRevisionID,
-                                    style: releaseStyle, inputs: inputs)
+        let identity = ProviderCLIIdentity(executable: try executable(), version: "1.2.3")
+        return SceneApprovalRequest(route: route, identity: identity, shotID: shotID, baseRevisionID: baseRevisionID,
+                                    style: releaseStyle, inputs: inputs, context: try context())
+    }
+
+    static func executable() throws -> ExecutableIdentity {
+        try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/zsh")))
+    }
+
+    static func authorization(_ request: SceneApprovalRequest, route: ProviderRoute? = nil,
+                              identity: ProviderCLIIdentity? = nil, enabled: Bool = true) -> ProviderAuthorization {
+        ProviderAuthorization(route: route ?? request.route, termsRead: true, enabled: enabled,
+                              paidFallbackDisabled: true, cliIdentity: identity ?? request.identity)
+    }
+
+    static func claim(_ batch: SceneApprovalBatch, _ request: SceneApprovalRequest) -> SceneApprovalBatch.Claim? {
+        batch.claimCall(shotID: request.shotID, baseRevisionID: request.baseRevisionID, authorization: authorization(request))
     }
 }
 
@@ -51,12 +66,18 @@ private enum SceneFlowFixture {
         for language in [EditionLanguage.en, .vi] {
             let request = try SceneFlowFixture.request(style: style, language: language)
             #expect(request.callCap == 3)
-            var batch = SceneApprovalBatch(approving: request)
+            let batch = SceneApprovalBatch(approving: request)
+            let copy = SceneApprovalBatch(approving: request)
             #expect(batch.callsRemaining == 3)
 
             // The fixture provider admits exactly the approved draft call and returns the stored reply.
-            let draftClaimed = batch.claimCall(route: request.route, dataFingerprint: request.dataFingerprint, followUp: false)
-            #expect(draftClaimed)
+            let draftClaim = try #require(SceneFlowFixture.claim(batch, request))
+            #expect(draftClaim.operation.purpose == .sceneDraft)
+            #expect(draftClaim.operation.prompt.contains(request.inputs.approvedFacts[0]))
+            #expect(draftClaim.operation.attachmentDigests.isEmpty)
+            let executable = try SceneFlowFixture.executable()
+            #expect(draftClaim.consent.consume(for: draftClaim.operation, executable: executable))
+            #expect(SceneFlowFixture.claim(copy, request) == nil)
             let draft = try SceneV1.decode(data)
             #expect(draft == scene)
 
@@ -66,14 +87,25 @@ private enum SceneFlowFixture {
                                           scene: draft, validation: report)
             #expect(candidate.sceneDigest == Asset.sha256(of: draft.canonicalBytes))
 
-            // Both follow-ups share the same shown approval; the fourth call needs a new approval.
-            let firstFollowUp = batch.claimCall(route: request.route, dataFingerprint: request.dataFingerprint, followUp: true)
-            let secondFollowUp = batch.claimCall(route: request.route, dataFingerprint: request.dataFingerprint, followUp: true)
-            #expect(firstFollowUp)
-            #expect(secondFollowUp)
-            #expect(batch.callsUsed == 3)
-            let overCap = batch.claimCall(route: request.route, dataFingerprint: request.dataFingerprint, followUp: true)
-            #expect(!overCap)
+            // Known lint targets may authorize one revision; no supplied prose leaves the app.
+            let marker = "new unapproved project data"
+            let lint = Finding(source: .lint, kind: .margin, nodeID: try #require(draft.nodes.first?.id),
+                               text: .init(en: marker, vi: marker))
+            let draftReply = ProviderSceneReply(operationID: draftClaim.operation.id, payload: data)
+            #expect(batch.recordReply(draftReply, lint: [lint]))
+            let revise = try #require(SceneFlowFixture.claim(copy, request))
+            #expect(revise.operation.purpose == .sceneRevise && !revise.operation.prompt.contains(marker))
+            #expect(revise.consent.consume(for: revise.operation, executable: executable))
+            #expect(!batch.recordReply(draftReply, lint: [lint]))
+
+            let invalid = ProviderSceneReply(operationID: revise.operation.id, payload: Data(#"{"version":2}"#.utf8))
+            #expect(copy.recordReply(invalid))
+            let repair = try #require(SceneFlowFixture.claim(batch, request))
+            #expect(repair.operation.purpose == .sceneRepair && repair.operation.prompt.contains("unsupportedVersion"))
+            #expect(repair.consent.consume(for: repair.operation, executable: executable))
+            #expect(batch.callsUsed == 3 && copy.callsUsed == 3)
+            #expect(copy.recordReply(.init(operationID: repair.operation.id, payload: data), lint: [lint]))
+            #expect(SceneFlowFixture.claim(batch, request) == nil)
 
             let accepted = try candidate.accept(acceptedHead: request.baseRevisionID)
             #expect(accepted == scene)
@@ -83,25 +115,46 @@ private enum SceneFlowFixture {
         }
     }
 
-    @Test func approvalRefusesAnotherRouteAnotherVendorNewDataOrCancelledBatch() throws {
+    @Test func changedRouteCLIShotHeadOrSettingsCloseBatch() throws {
+        let route = try #require(ProviderRoute(provider: .codex, capability: .scene))
+        let alternate = ProviderCLIIdentity(executable: try SceneFlowFixture.executable(), version: "1.2.4")
+        for change in ["route", "cli", "shot", "head", "settings"] {
+            let request = try SceneFlowFixture.request(style: .review, language: .en)
+            let batch = SceneApprovalBatch(approving: request)
+            let authorization = SceneFlowFixture.authorization(request, route: change == "route" ? route : nil,
+                                                                 identity: change == "cli" ? alternate : nil, enabled: change != "settings")
+            #expect(batch.claimCall(shotID: change == "shot" ? UUID() : request.shotID,
+                                    baseRevisionID: change == "head" ? UUID() : request.baseRevisionID,
+                                    authorization: authorization) == nil)
+            #expect(batch.isClosed && batch.callsUsed == 0)
+            #expect(SceneFlowFixture.claim(batch, request) == nil)
+        }
+    }
+
+    @Test func simultaneousClaimsShareOneSlotAndCancellationRevokesAnOutstandingClaim() async throws {
         let request = try SceneFlowFixture.request(style: .review, language: .en)
-        let codex = try #require(ProviderRoute(provider: .codex, capability: .text))
-
-        var vendorBatch = SceneApprovalBatch(approving: request)
-        let vendorRefused = vendorBatch.claimCall(route: codex, dataFingerprint: request.dataFingerprint, followUp: false)
-        #expect(!vendorRefused)
-        #expect(vendorBatch.isClosed)
-
-        var dataBatch = SceneApprovalBatch(approving: request)
-        let dataRefused = dataBatch.claimCall(route: request.route, dataFingerprint: "new-data", followUp: false)
-        #expect(!dataRefused)
-        #expect(dataBatch.isClosed)
-
-        var cancelled = SceneApprovalBatch(approving: request)
-        cancelled.cancel()
-        let cancelledRefused = cancelled.claimCall(route: request.route, dataFingerprint: request.dataFingerprint, followUp: false)
-        #expect(!cancelledRefused)
-        #expect(cancelled.callsUsed == 0)
+        let batch = SceneApprovalBatch(approving: request)
+        let alias = SceneApprovalBatch(approving: request)
+        let authorization = SceneFlowFixture.authorization(request)
+        let contenders = await withTaskGroup(of: SceneApprovalBatch.Claim?.self) { group in
+            for copy in [batch, alias] {
+                group.addTask { copy.claimCall(shotID: request.shotID, baseRevisionID: request.baseRevisionID, authorization: authorization) }
+            }
+            var claims: [SceneApprovalBatch.Claim] = []
+            for await claim in group { if let claim { claims.append(claim) } }
+            return claims
+        }
+        try #require(contenders.count == 1)
+        let claim = contenders[0]
+        let op = claim.operation
+        let executable = try SceneFlowFixture.executable()
+        let changed = ProviderOperation(id: op.id, baseRevisionID: op.baseRevisionID, route: op.route, purpose: op.purpose,
+                                        prompt: op.prompt + "new data", attachmentDigests: ["new attachment"])
+        #expect(!claim.consent.consume(for: changed, executable: executable))
+        alias.cancel()
+        #expect(batch.isClosed)
+        #expect(!claim.consent.consume(for: op, executable: executable))
+        #expect(batch.callsUsed == 0 && SceneFlowFixture.claim(batch, request) == nil)
     }
 
     @Test(arguments: [SceneStyle.pixel, .flat, .motion, .review])
