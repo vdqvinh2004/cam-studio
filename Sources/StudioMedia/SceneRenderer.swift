@@ -37,14 +37,13 @@ enum SceneRenderer {
         guard scene.nodes.count <= SceneLimits.maxNodes else {
             throw SceneDecodeError(reason: .tooManyNodes, path: "nodes")
         }
-        guard scene.effects.isEmpty else { throw Issue.effectsUnavailable }
         guard scene.camera.isEmpty else { throw Issue.motionUnavailable }
         for node in scene.nodes {
             switch node.kind {
-            case .rect, .gradient, .ellipse, .poly, .path, .image: break
+            case .rect, .gradient, .ellipse, .poly, .path, .pixelGrid, .particles, .image: break
             case .text:
                 guard input != nil else { throw Issue.unsupportedNode(.text) }
-            case .pixelGrid, .particles, .character:
+            case .character:
                 throw Issue.unsupportedNode(node.kind)
             }
             guard node.anim.isEmpty else { throw Issue.motionUnavailable }
@@ -103,6 +102,12 @@ enum SceneRenderer {
             frame = image
         }
         try Task.checkCancellation()
+        for effect in scene.effects {
+            try Task.checkCancellation()
+            try paintLock.withLock {
+                frame = try SceneEffects.apply(effect, to: frame)
+            }
+        }
         return frame
     }
 
@@ -180,7 +185,17 @@ enum SceneRenderer {
             case .image:
                 try image(node, at: field)
                 return
-            case .pixelGrid, .particles, .character:
+            case .pixelGrid:
+                try SceneEffects.drawPixelGrid(node, in: context, width: width, height: height, at: field) {
+                    try color($0, at: "\(field).colors")
+                }
+                return
+            case .particles:
+                try SceneEffects.drawParticles(node, in: context, width: width, height: height) {
+                    try color($0, at: "\(field).color")
+                }
+                return
+            case .character:
                 throw Issue.unsupportedNode(node.kind)
             }
 
