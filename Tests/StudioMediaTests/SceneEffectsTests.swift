@@ -119,6 +119,53 @@ struct SceneEffectsTests {
         }
     }
 
+    @Test("pooled overlays preserve byte boundaries and retain images across concurrent renders")
+    func pooledOverlaysMatchSeparatePasses() async throws {
+        let scene = SceneV1(style: .flat, background: .init(top: "#4C90E866", bottom: "#601010D0"), nodes: [
+            .init(id: "clear", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "#00000000"),
+        ])
+        let base = try SceneRenderer.render(scene)
+        let effects: [SceneEffect] = [
+            .init(kind: .scanlines, amount: 0.5), .init(kind: .grain, amount: 0.4),
+            .init(kind: .scanlines, amount: 0.1), .init(kind: .bloom, amount: 0.4),
+            .init(kind: .grain, amount: 0.03),
+        ]
+        let sources = try [SceneEffects.defaultContext, CIContext(options: [.useSoftwareRenderer: true])].map { context in
+            let frame = try effects.reduce(base) { try SceneEffects.apply([$1], to: $0, context: context) }
+            let expected = SHA256.hash(data: try Pixels(frame).data)
+            let batch = try SceneEffects.apply(effects, to: base, context: context)
+            #expect(SHA256.hash(data: try Pixels(batch).data) == expected)
+            return (context, batch, expected)
+        }
+        #expect(sources[0].2 == sources[1].2)
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for lane in 0..<4 {
+                group.addTask {
+                    let (context, retained, expected) = sources[lane % sources.count]
+                    for _ in 0..<3 {
+                        try autoreleasepool {
+                            let redraw = try SceneEffects.apply(effects, to: base, context: context)
+                            let different = try SceneEffects.apply([.init(kind: .scanlines, amount: 0.8)],
+                                                                   to: base, context: context)
+                            #expect(SHA256.hash(data: try Pixels(different).data) != expected)
+                            #expect(SHA256.hash(data: try Pixels(redraw).data) == expected)
+                            #expect(SHA256.hash(data: try Pixels(retained).data) == expected)
+                        }
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+        var checkpoints = 0
+        #expect(throws: CancellationError.self) {
+            try SceneEffects.apply(effects, to: base) {
+                checkpoints += 1
+                if checkpoints == 2 { throw CancellationError() }
+            }
+        }
+        #expect(checkpoints == 2)
+    }
+
     private func encodePNG(_ image: CGImage) throws -> Data {
         let bytes = NSMutableData()
         let encoder = try #require(CGImageDestinationCreateWithData(bytes, UTType.png.identifier as CFString, 1, nil))

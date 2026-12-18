@@ -2,13 +2,12 @@ import CoreGraphics
 import CoreImage
 import Foundation
 import StudioCore
+import Synchronization
 
 /// T027 pixel grids, seeded particles and the R-06 effect path: default Core Image GPU context,
 /// with scanlines and grain drawn deterministically into an sRGB bitmap.
 enum SceneEffects {
     static let defaultContext = CIContext()
-
-    private static let paintLock = NSLock()
 
     enum Issue: Error, Equatable {
         case graphicsUnavailable
@@ -69,93 +68,149 @@ enum SceneEffects {
         }
     }
 
-    static func apply(_ effect: SceneEffect, to image: CGImage,
-                      context: CIContext = defaultContext) throws -> CGImage {
+    private static func applyFilter(_ effect: SceneEffect, to image: CGImage, context: CIContext) throws -> CGImage {
+        let input = CIImage(cgImage: image)
         let amount = effect.amount ?? 0.3
+        let output: CIImage
         switch effect.kind {
-        case .scanlines:
-            return try scanlines(image, amount: amount)
-        case .grain:
-            return try grain(image, amount: amount)
-        case .vignette, .bloom, .posterize:
-            let input = CIImage(cgImage: image)
-            let output: CIImage
-            switch effect.kind {
-            case .vignette:
-                output = input.applyingFilter("CIVignette", parameters: [
-                    kCIInputIntensityKey: amount * 2,
-                    kCIInputRadiusKey: 2.0,
-                ])
-            case .bloom:
-                output = input.applyingFilter("CIBloom", parameters: [
-                    kCIInputRadiusKey: 20.0,
-                    kCIInputIntensityKey: amount,
-                ])
-            case .posterize:
-                output = input.applyingFilter("CIColorPosterize", parameters: [
-                    "inputLevels": max(2, Double(effect.levels ?? 6)),
-                ])
-            case .scanlines, .grain:
-                fatalError("handled above")
-            }
-            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                  let result = context.createCGImage(output.cropped(to: input.extent), from: input.extent,
-                                                      format: .RGBA8, colorSpace: space) else {
-                throw Issue.effectUnavailable
-            }
-            return result
+        case .vignette:
+            output = input.applyingFilter("CIVignette", parameters: [
+                kCIInputIntensityKey: amount * 2,
+                kCIInputRadiusKey: 2.0,
+            ])
+        case .bloom:
+            output = input.applyingFilter("CIBloom", parameters: [
+                kCIInputRadiusKey: 20.0,
+                kCIInputIntensityKey: amount,
+            ])
+        case .posterize:
+            output = input.applyingFilter("CIColorPosterize", parameters: [
+                "inputLevels": max(2, Double(effect.levels ?? 6)),
+            ])
+        case .scanlines, .grain:
+            throw Issue.effectUnavailable
         }
+        // This boundary quantizes each filter to sRGB RGBA8. A fused float graph changes pixels.
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let result = context.createCGImage(output.cropped(to: input.extent), from: input.extent,
+                                                  format: .RGBA8, colorSpace: space) else {
+            throw Issue.effectUnavailable
+        }
+        return result
     }
 
     static func apply(_ effects: [SceneEffect], to image: CGImage,
                       context: CIContext = defaultContext,
                       checkpoint: () throws -> Void = {}) throws -> CGImage {
+        func isOverlay(_ effect: SceneEffect) -> Bool { effect.kind == .scanlines || effect.kind == .grain }
+        var index = effects.startIndex
         var frame = image
-        for effect in effects {
+        while index < effects.endIndex {
             try checkpoint()
-            frame = try apply(effect, to: frame, context: context)
+            let effect = effects[index]
+            index += 1
+            if isOverlay(effect) {
+                let first = index
+                while index < effects.endIndex, isOverlay(effects[index]) { index += 1 }
+                frame = try overlayBitmap(frame) { bitmap in
+                    // These draws touch only whole pixels and do not need antialiasing.
+                    bitmap.setAllowsAntialiasing(false)
+                    drawOverlay(effect, in: bitmap, width: image.width, height: image.height)
+                    for overlay in effects[first..<index] {
+                        try checkpoint()
+                        drawOverlay(overlay, in: bitmap, width: image.width, height: image.height)
+                    }
+                }
+            } else {
+                frame = try applyFilter(effect, to: frame, context: context)
+            }
         }
         return frame
     }
 
-    private static func scanlines(_ image: CGImage, amount: Double) throws -> CGImage {
-        try paintLock.withLock {
-            let context = try bitmap(width: image.width, height: image.height)
-            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    private static func drawOverlay(_ effect: SceneEffect, in context: CGContext, width: Int, height: Int) {
+        let amount = effect.amount ?? 0.3
+        if effect.kind == .scanlines {
             context.setFillColor(CGColor(gray: 0, alpha: amount * 0.5))
-            var y = 0
-            while y < image.height {
-                context.fill(CGRect(x: 0, y: y, width: image.width, height: 3))
-                y += 6
+            for y in stride(from: 0, to: height, by: 6) {
+                context.fill(CGRect(x: 0, y: y, width: width, height: 3))
             }
-            guard let result = context.makeImage() else { throw Issue.effectUnavailable }
-            return result
-        }
-    }
-
-    private static func grain(_ image: CGImage, amount: Double) throws -> CGImage {
-        try paintLock.withLock {
-            let context = try bitmap(width: image.width, height: image.height)
-            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        } else {
+            let black = CGColor(gray: 0, alpha: amount * 0.12)
+            let white = CGColor(gray: 1, alpha: amount * 0.12)
             var rng = LCG(state: 99)
             for _ in 0..<60_000 {
-                context.setFillColor(CGColor(gray: rng.next() > 0.5 ? 1 : 0, alpha: amount * 0.12))
-                let x = Int(rng.next() * Double(image.width))
-                let y = Int(rng.next() * Double(image.height))
+                context.setFillColor(rng.next() > 0.5 ? white : black)
+                let x = Int(rng.next() * Double(width))
+                let y = Int(rng.next() * Double(height))
                 context.fill(CGRect(x: x, y: y, width: 2, height: 2))
             }
-            guard let result = context.makeImage() else { throw Issue.effectUnavailable }
-            return result
         }
     }
 
-    private static func bitmap(width: Int, height: Int) throws -> CGContext {
+    private static func overlayBitmap(_ image: CGImage, _ draw: (CGContext) throws -> Void) throws -> CGImage {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw Issue.graphicsUnavailable }
+        if image.width == SceneRenderer.width, image.height == SceneRenderer.height {
+            return try EffectBitmap.render(image, in: space, draw)
+        }
         let rgba = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+        guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
                                       bytesPerRow: 0, space: space, bitmapInfo: rgba) else {
             throw Issue.graphicsUnavailable
         }
-        return context
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        try draw(context)
+        guard let result = context.makeImage() else { throw Issue.effectUnavailable }
+        return result
+    }
+
+    /// Pool only portrait RGBA surfaces. The image provider owns its surface until its last consumer
+    /// releases it; never return a buffer while Core Image or the encoder can still read it.
+    private final class EffectBitmap: @unchecked Sendable {
+        static let stride = SceneRenderer.width * 4
+        static let byteCount = stride * SceneRenderer.height
+        private static let idle = Mutex<[EffectBitmap]>([])
+        private let bytes: UnsafeMutableRawPointer
+
+        private init() throws {
+            var bytes: UnsafeMutableRawPointer? = nil
+            guard posix_memalign(&bytes, 64, Self.byteCount) == 0, let bytes else { throw Issue.graphicsUnavailable }
+            self.bytes = bytes
+        }
+
+        deinit { free(bytes) }
+
+        static func render(_ image: CGImage, in space: CGColorSpace,
+                           _ draw: (CGContext) throws -> Void) throws -> CGImage {
+            let bitmap = try idle.withLock { $0.popLast() } ?? EffectBitmap()
+            let width = SceneRenderer.width, height = SceneRenderer.height
+            let rgba = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            do {
+                guard let context = CGContext(data: bitmap.bytes, width: width, height: height,
+                    bitsPerComponent: 8, bytesPerRow: stride, space: space, bitmapInfo: rgba) else {
+                    throw Issue.graphicsUnavailable
+                }
+                // Match a fresh Quartz bitmap and clear any pixels from a previous frame.
+                memset(bitmap.bytes, 0, byteCount)
+                context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                try draw(context)
+            }
+            let owner = Unmanaged.passRetained(bitmap)
+            guard let provider = CGDataProvider(dataInfo: owner.toOpaque(), data: bitmap.bytes, size: byteCount,
+                                               releaseData: { owner, _, _ in
+                guard let owner else { return }
+                let surface = Unmanaged<EffectBitmap>.fromOpaque(owner).takeRetainedValue()
+                EffectBitmap.idle.withLock { if $0.count < 4 { $0.append(surface) } }
+            }) else {
+                owner.release()
+                throw Issue.effectUnavailable
+            }
+            guard let result = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                       bytesPerRow: stride, space: space, bitmapInfo: .init(rawValue: rgba),
+                                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
+                throw Issue.effectUnavailable
+            }
+            return result
+        }
     }
 }
