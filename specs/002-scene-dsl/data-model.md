@@ -62,7 +62,7 @@ shapes are in [contracts/scene-schema.md](contracts/scene-schema.md). Terms foll
 
 | Entity | Constraint |
 |---|---|
-| `SceneAttempt` | Request ID, base revision, shot ID, style, `callsUsed` 0-3, `callCap` 3, per-call approval record (one per call, 001 `Attempt.consent`), terminal outcome; not accepted history. |
+| `SceneAttempt` | Request ID, base revision, shot ID, style, `callsUsed` 0-3, `callCap` 3, one batch approval record covering the shown cap (001 `Attempt.consent`), terminal outcome; not accepted history. |
 | `ValidationReport` | Pass, or ordered list of `{reason, path, limit?}` from a closed reason list; never contains model text beyond the offending key name and path. |
 | `Finding` | Source `lint` or `critic`; kind from the lint list; target node ID; plain-language text in EN and VI. |
 | `Candidate` | A validated scene awaiting accept/discard; at most one per shot; commits only against the unchanged base head. |

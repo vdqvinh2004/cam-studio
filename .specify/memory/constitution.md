@@ -16,7 +16,7 @@ CamStudio MUST use only the user's already-installed, signed-in, unmodified vend
 (`claude`, `codex`, `opencode`) for subscription calls, as that user on that Mac. Show the terms
 notice with vendor links on first run and in Settings > Providers. A call is allowed only when:
 (a) the user has read the notice and enabled that route in Settings > Providers; (b) the user
-started the action and explicitly approved the operation and any data sent; and (c) runtime safety
+started the action and explicitly approved the operation, its shown capped batch of calls and any data sent; and (c) runtime safety
 qualification passes for that installed CLI version. Vendor written permission is not a gate;
 detection proves neither authorization nor entitlement. Keep subscription-only behavior and no
 silent spending: no token extraction, account sharing, credential proxy, API-key fallback, paid
@@ -101,4 +101,11 @@ qualification records apply only to verified CLI versions; a different installed
 needs a user-approved local self-qualification before creative work. Existing subscription-only,
 no-token-extraction, no-proxy, no-silent-spending and isolation rules remain in force.
 
-**Version**: 2.0.0 | **Ratified**: 2026-12-17 | **Last Amended**: 2026-12-17
+**Amendment 2.1.0 (owner decision 2026-12-18)**: Clarified principle II(b). One operation may be a shown,
+capped batch of provider calls approved by one user action: the app shows "up N calls (cap per operation)"
+before generating, and one click approves exactly that bounded batch. Cancel stays available at any time.
+Calls beyond the shown cap, calls on another route or vendor, and calls carrying new data each need a new
+approval. Single-call operations (for example 001's one text call) are a batch of one and need no change.
+Scene generation uses a cap of 3 calls per shot request (feature 002, OD-2).
+
+**Version**: 2.1.0 | **Ratified**: 2026-12-17 | **Last Amended**: 2026-12-18

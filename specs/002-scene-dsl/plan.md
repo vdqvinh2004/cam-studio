@@ -43,7 +43,7 @@ The work extends the existing four lanes; it adds no package, target or third-pa
 | Gate | Before research | After design |
 |---|---|---|
 | I. Native/CamKit/en+vi | Pass: preview and approval in the document window, EN/VI strings and descriptions | Pass: scene review pane, findings list, call-count sheet and character approval have keyboard/VoiceOver paths (contract) |
-| II. User-owned providers | Pass: only the qualified text route; model output is data | Pass: no new route; scene operation reuses stdin/schema/no-tools rules; approval is per operation: the draft is approved before start and each follow-up is approved before it sends (Constitution 2.0.0 II(b)); each call re-checks route state; no retry of uncertain outcomes |
+| II. User-owned providers | Pass: only the qualified text route; model output is data | Pass: no new route; scene operation reuses stdin/schema/no-tools rules; one user approval covers the shown, capped batch of up to 3 calls (Constitution 2.1.0 II(b)); each call re-checks route state; no retry of uncertain outcomes |
 | III. Rights-clean media | Pass: no third-party art in v1 (OD-1) | Pass: base character and every shipped asset is our own work with provenance recorded; user photos only through admitted assets |
 | IV. Package and canon | Pass: scenes and characters travel in the package | Pass: character changes only via user-approved canon; older episodes keep their canon revision; scoped edits preserve other shots |
 | V. Testable claims | Pass: every FR has an offline test | Pass: quickstart separates stored-reply proof, measured Mac proof and live style trials |
@@ -51,7 +51,7 @@ The work extends the existing four lanes; it adds no package, target or third-pa
 
 No violations; Complexity Tracking is empty. Two points need verification during implementation, not waivers:
 the exact consent wording must be confirmed against the 001 exact-operation consent wording (research R-04;
-per-operation approval is the required reading until an owner amendment says otherwise), and the
+the batch reading is recorded in Constitution 2.1.0), and the
 deadline guarantee must be proven by measurement (R-03).
 
 ## Project Structure

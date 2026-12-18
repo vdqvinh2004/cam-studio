@@ -27,20 +27,20 @@ JSON mode, so tasks must test the real structured mode. A partial draw is never 
 
 ## Consent
 
-Consent is per operation (Constitution 2.0.0 II(b); 001 `Attempt.consent` is single-operation and not reusable).
-Before the first call the approval sheet shows: the call cap (3), that follow-ups may run, which data go to the
-vendor (shot brief text, approved fact text and character names, scene data, finding text) and the provider
-route. That approval covers the draft call only. Before each follow-up (`sceneRepair` or `sceneRevise`), the app
-shows that call's data and the calls used and left, and sends only after a new explicit approval. Declining or
-cancelling sends nothing further and ends the request; the last valid candidate, if any, stays a candidate.
-Each call re-checks route enabled, runtime qualification and billing guards; any failure ends the request with a
-distinct reason. The exact wording is confirmed against the 001 provider contract (research R-04, T003, T004).
+Consent is one approval per shown, capped batch (Constitution 2.1.0 II(b), owner decision 2026-12-18). Before generating,
+the approval sheet shows: "up to 3 calls (3 per shot)", that follow-ups may run, which data go to the vendor (shot
+brief text, approved fact text and character names, scene data, finding text) and the provider route. One approval
+covers exactly that bounded batch. Calls beyond the shown cap, on another route or vendor, or with new data attached
+need a new approval. Cancel stays available at any time; declining or cancelling sends nothing further and ends the
+request; the last valid candidate, if any, stays a candidate. Each call re-checks route enabled, runtime
+qualification and billing guards; any failure ends the request with a distinct reason. 001 single text calls are a
+batch of one. The exact wording is confirmed against the 001 provider contract (research R-04, T003, T004).
 
 ## Request flow
 
 1. Style must be released (OD-3). 2. User approves. 3. `sceneDraft`. 4. Core validates; on a validation refusal (not an uncertain outcome such as timeout or lost response) and calls left,
 `sceneRepair` with the report; on success run lint. 5. If lint has findings and calls remain, offer `sceneRevise`
-(user may skip; it sends only after its own approval). 6. Each valid result is a candidate; only the user's accept commits it. 7. A request ending
+(user may skip; within the approved batch cap). 6. Each valid result is a candidate; only the user's accept commits it. 7. A request ending
 without a valid candidate leaves the shot unchanged and shows the failure.
 
 ## Fixed lint (no model, in Media)
