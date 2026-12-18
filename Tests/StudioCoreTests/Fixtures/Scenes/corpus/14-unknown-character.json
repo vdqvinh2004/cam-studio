@@ -1,0 +1,46 @@
+{
+ "version": 1,
+ "style": "flat",
+ "palette": [
+  "#112233",
+  "#445566"
+ ],
+ "background": {
+  "top": "p0",
+  "bottom": "p1"
+ },
+ "nodes": [
+  {
+   "id": "bg",
+   "kind": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "p0"
+  },
+  {
+   "id": "title",
+   "kind": "text",
+   "slot": {
+    "slot": "productName"
+   },
+   "x": 0.5,
+   "y": 0.5,
+   "size": 0.08,
+   "color": "p1",
+   "align": "center",
+   "weight": "bold"
+  },
+  {
+   "id": "mira",
+   "kind": "character",
+   "ref": "nobody",
+   "pose": "idle",
+   "expression": "smile",
+   "x": 0.5,
+   "y": 0.8,
+   "size": 0.3
+  }
+ ]
+}
