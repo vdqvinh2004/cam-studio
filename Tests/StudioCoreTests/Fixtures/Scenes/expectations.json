@@ -1,0 +1,194 @@
+[
+ {
+  "file": "corpus/01-unsupported-version.json",
+  "mode": "draft",
+  "reason": "unsupportedVersion",
+  "path": "version"
+ },
+ {
+  "file": "corpus/02-unknown-top-key.json",
+  "mode": "draft",
+  "reason": "unknownKey",
+  "path": "shadow"
+ },
+ {
+  "file": "corpus/03-unknown-node-key.json",
+  "mode": "draft",
+  "reason": "unknownKey",
+  "path": "nodes[0].shadow"
+ },
+ {
+  "file": "corpus/04-unknown-kind.json",
+  "mode": "draft",
+  "reason": "unknownKind",
+  "path": "nodes[0].kind"
+ },
+ {
+  "file": "corpus/05-image-url-link.json",
+  "mode": "draft",
+  "reason": "badReference",
+  "path": "nodes[2].assetDigest"
+ },
+ {
+  "file": "corpus/06-image-file-path.json",
+  "mode": "draft",
+  "reason": "badReference",
+  "path": "nodes[2].assetDigest"
+ },
+ {
+  "file": "corpus/07-embedded-code.json",
+  "mode": "draft",
+  "reason": "unknownKey",
+  "path": "nodes[2].script"
+ },
+ {
+  "file": "corpus/08-bad-colour.json",
+  "mode": "draft",
+  "reason": "badColor",
+  "path": "nodes[0].fill"
+ },
+ {
+  "file": "corpus/09-non-finite-number.json",
+  "mode": "draft",
+  "reason": "badNumber",
+  "path": "nodes[0].w"
+ },
+ {
+  "file": "corpus/10-out-of-range.json",
+  "mode": "draft",
+  "reason": "outOfRange",
+  "path": "nodes[0].x"
+ },
+ {
+  "file": "corpus/11-duplicate-id.json",
+  "mode": "draft",
+  "reason": "duplicateID",
+  "path": "nodes[1].id"
+ },
+ {
+  "file": "corpus/12-bad-palette-index.json",
+  "mode": "draft",
+  "reason": "badReference",
+  "path": "nodes[0].fill"
+ },
+ {
+  "file": "corpus/13-unknown-asset.json",
+  "mode": "draft",
+  "reason": "badReference",
+  "path": "nodes[2].assetDigest"
+ },
+ {
+  "file": "corpus/14-unknown-character.json",
+  "mode": "draft",
+  "reason": "badReference",
+  "path": "nodes[2].ref"
+ },
+ {
+  "file": "corpus/15-unknown-pose.json",
+  "mode": "draft",
+  "reason": "badReference",
+  "path": "nodes[2].pose"
+ },
+ {
+  "file": "corpus/16-unknown-expression.json",
+  "mode": "draft",
+  "reason": "badReference",
+  "path": "nodes[2].expression"
+ },
+ {
+  "file": "corpus/17-unknown-slot-id.json",
+  "mode": "draft",
+  "reason": "badReference",
+  "path": "nodes[2].slot.id"
+ },
+ {
+  "file": "corpus/18-literal-text.json",
+  "mode": "draft",
+  "reason": "textSource",
+  "path": "nodes[1].slot"
+ },
+ {
+  "file": "corpus/19-over-long-path.json",
+  "mode": "draft",
+  "reason": "pathTooLong",
+  "path": "nodes[2].d"
+ },
+ {
+  "file": "corpus/20-too-many-nodes.json",
+  "mode": "draft",
+  "reason": "tooManyNodes",
+  "path": "nodes"
+ },
+ {
+  "file": "corpus/21-too-many-points.json",
+  "mode": "draft",
+  "reason": "tooManyPoints",
+  "path": "nodes"
+ },
+ {
+  "file": "corpus/22-too-many-grid-cells.json",
+  "mode": "draft",
+  "reason": "gridTooLarge",
+  "path": "nodes[2].rows"
+ },
+ {
+  "file": "corpus/23-too-many-particles.json",
+  "mode": "draft",
+  "reason": "tooManyParticles",
+  "path": "nodes[2].count"
+ },
+ {
+  "file": "corpus/24-too-many-effects.json",
+  "mode": "draft",
+  "reason": "tooManyEffects",
+  "path": "effects"
+ },
+ {
+  "file": "corpus/25-oversized-scene.json",
+  "mode": "draft",
+  "reason": "sceneTooLarge",
+  "path": "nodes"
+ },
+ {
+  "file": "export/image-cleared.json",
+  "mode": "export",
+  "reason": null,
+  "path": null
+ },
+ {
+  "file": "export/image-uncleared.json",
+  "mode": "export",
+  "reason": "badReference",
+  "path": "nodes[2].assetDigest"
+ },
+ {
+  "file": "export/image-unadmitted.json",
+  "mode": "export",
+  "reason": "badReference",
+  "path": "nodes[2].assetDigest"
+ },
+ {
+  "file": "reference/pixel.json",
+  "mode": "draft",
+  "reason": null,
+  "path": null
+ },
+ {
+  "file": "reference/flat.json",
+  "mode": "draft",
+  "reason": null,
+  "path": null
+ },
+ {
+  "file": "reference/motion.json",
+  "mode": "draft",
+  "reason": null,
+  "path": null
+ },
+ {
+  "file": "reference/review.json",
+  "mode": "draft",
+  "reason": null,
+  "path": null
+ }
+]

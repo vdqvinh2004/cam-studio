@@ -1,0 +1,46 @@
+{
+ "version": 1,
+ "style": "flat",
+ "palette": [
+  "#112233",
+  "#445566"
+ ],
+ "background": {
+  "top": "p0",
+  "bottom": "p1"
+ },
+ "nodes": [
+  {
+   "id": "bg",
+   "kind": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "p0"
+  },
+  {
+   "id": "title",
+   "kind": "text",
+   "slot": {
+    "slot": "productName"
+   },
+   "x": 0.5,
+   "y": 0.5,
+   "size": 0.08,
+   "color": "p1",
+   "align": "center",
+   "weight": "bold"
+  },
+  {
+   "id": "photo",
+   "kind": "image",
+   "assetDigest": "/Users/me/photo.png",
+   "x": 0.1,
+   "y": 0.1,
+   "w": 0.8,
+   "h": 0.4,
+   "fit": "cover"
+  }
+ ]
+}
