@@ -23,6 +23,12 @@ colours, outfit, face set, pose set) saved in series canon.
 - Q: May a scene show words other than reviewed script text and facts? → A: Only fixed label words (for example "Price", "Pros", "Cons") from a bilingual label list, plus the exact product name; nothing else (001 claims rule).
 - Q: Can a scene use the user's product photo? → A: Yes, as a picture element that points to an already admitted photo under 001 rights and illustrative rules; no background removal in v1.
 
+### Owner decisions (resolved 2026-12-18)
+
+- **OD-1 Character art**: Base character art is CamStudio's own original procedural work. Version 1 ships no third-party asset pack (no Kenney, no OpenGameArt).
+- **OD-2 Call cap**: The default cap is 3 subscription calls per shot request (1 scene call plus at most 2 follow-ups), shown to the user before the run starts.
+- **OD-3 Style gate**: A style ships only if live trials reach at least 80% valid on the first try and at least 95% valid after up to two follow-ups; otherwise that style is held back (hidden or disabled in the app) until it does.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Get a styled shot from a prompt, with no image model (Priority: P1)
@@ -151,7 +157,7 @@ and exported pieces stay byte-identical, as in 001.
 - **FR-014**: Invalid, failed, cancelled, late or stale results MUST NOT replace the last good accepted picture; a failure MUST show a distinct reason and a recovery path.
 - **FR-015**: A parametric character MUST be defined from approved choices (shipped base character, proportions within bounds, palette slots, outfit slots, face set, available poses and expressions) and saved in series canon; the user alone approves creating or changing it; earlier episodes keep their approved version.
 - **FR-016**: Scenes MUST refer to a character by name with a pose, expression and position only; a scene MUST NOT override its fixed traits.
-- **FR-017**: CamStudio MUST ship at least one original base character, with poses and expressions, whose art and license are fully ours, and record the provenance of every shipped asset. Third-party asset packs MAY be used only if licensed CC0 or equivalent, with exact source, version and license recorded.
+- **FR-017**: CamStudio MUST ship at least one original base character, with poses and expressions, whose art and license are fully ours, and record the provenance of every shipped asset. Version 1 MUST NOT ship any third-party asset pack (OD-1); a later pack needs a new owner decision and a recorded source, version and license.
 - **FR-018**: Regenerating a scene shot MUST follow 001 scoped-edit rules: show the proposed scope and preserve all unaffected accepted artifacts byte for byte.
 - **FR-019**: A package MUST keep each accepted scene, its character definitions and its validation result as part of the portable `.camstudio` project; scenes MUST reopen with no machine-specific paths and no network.
 - **FR-020**: Packages without scene shots MUST open and export as before; packages with scene shots MUST be refused unmodified by versions that cannot read them.
@@ -177,7 +183,7 @@ and exported pieces stay byte-identical, as in 001.
 - **SC-003**: No scene can take the app out of responsiveness: while any bad-reply case draws, the window keeps responding, and the draw ends within the per-scene frame allowance plus 1 s.
 - **SC-004**: A typical scene frame (up to 200 elements) draws in under 0.5 s on an Apple Silicon Mac, and a 5 s shot exports in under 60 s; measured values are recorded per style.
 - **SC-005**: Drawing the same stored scene 10 times gives 10 identical pictures.
-- **SC-006**: In live text-model trials of at least 10 prompts per style, the share of replies valid on the first try and after up to two follow-up calls (repairs or critic revisions) is reported; the goal is at least 80% first-try and 95% after repairs. If the goal is missed, the report says which style falls short and the style is not marked shipped.
+- **SC-006**: In live text-model trials of at least 10 prompts per style, the share of replies valid on the first try and after up to two follow-up calls (repairs or critic revisions) is reported; the gate is at least 80% first-try and 95% after the follow-ups (OD-3). A reply counts as valid when it passes all checks and draws within the time allowances. A style that misses the gate is reported and held back from users, not shipped.
 - **SC-007**: After the text critic loop on a stored faulty scene, all fixed-check findings the revision targets are gone, and no new findings appear in at least 4 of 5 trial scenes.
 - **SC-008**: A character approved in episode one looks identical in its fixed traits in episode two, in at least 3 different poses and 3 expressions, and rejecting a proposed change leaves episode one and canon unchanged.
 - **SC-009**: Changing one shot of a four-shot cut leaves every other accepted media file byte-identical; cancelled, failed and late scene results never replace the accepted cut.
@@ -192,5 +198,6 @@ and exported pieces stay byte-identical, as in 001.
 - Scenes use the project's fixed 1080×1920 portrait frame; the model never sets output size.
 - At least one shipped base character is our own original art; extra characters and styles can follow.
 - Only reviewed script text and product facts may appear in scene text; this reuses 001's no-free-form-claims rule.
+- Styles are released one by one: the app offers only styles whose recorded trial evidence meets OD-3.
 - Anime, 3D and realistic people are not reachable here; the user's photos, Codex stills and later local models cover that (Decision 2).
 - The prototype numbers (draw times, first-try validity) come from one run of three prompts and are a hint, not proof.
