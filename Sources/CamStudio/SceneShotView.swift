@@ -128,6 +128,7 @@ extension SceneShotIssue {
         switch self {
         case .invalid(let report): return SceneFailure.refused(report.issues).reasonText[language]
         case .storedValidationMismatch: return SceneFailure.storedValidationMismatch.reasonText[language]
+        case .unclearedScenePhoto: return SceneLocalization.text("This scene uses a photo without export rights.", language: language)
         }
     }
 
@@ -135,6 +136,9 @@ extension SceneShotIssue {
         switch self {
         case .invalid(let report): return SceneFailure.refused(report.issues).recoveryText[language]
         case .storedValidationMismatch: return SceneFailure.storedValidationMismatch.recoveryText[language]
+        case .unclearedScenePhoto:
+            return SceneLocalization.text("Clear the photo rights or replace the photo in this scene, then try again.",
+                                          language: language)
         }
     }
 }

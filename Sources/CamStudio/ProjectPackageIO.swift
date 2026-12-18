@@ -55,6 +55,7 @@ struct ProjectPackage: Sendable {
 enum SceneShotIssue: Equatable, Sendable {
     case invalid(ValidationReport)
     case storedValidationMismatch
+    case unclearedScenePhoto
 }
 
 extension ProjectPackage {
@@ -73,11 +74,16 @@ extension ProjectPackage {
                 continue
             }
             let computed = SceneValidator.validate(scene, context: context, mode: .draft)
-            if let stored = shot.sceneValidation {
-                if stored != computed { issues[shot.id] = .storedValidationMismatch }
-                else if !computed.isPass { issues[shot.id] = .invalid(computed) }
-            } else if !computed.isPass {
+            if let stored = shot.sceneValidation, stored != computed {
+                issues[shot.id] = .storedValidationMismatch
+                continue
+            }
+            if !computed.isPass {
                 issues[shot.id] = .invalid(computed)
+                continue
+            }
+            if !SceneValidator.validate(scene, context: context, mode: .export).isPass {
+                issues[shot.id] = .unclearedScenePhoto
             }
         }
         return issues
@@ -116,6 +122,19 @@ private extension Shot {
     var sceneLayer: SceneV1? {
         guard visual.template == .scene, case let .scene(scene)? = visual.layers.first else { return nil }
         return scene
+    }
+}
+
+extension Episode {
+    /// 1-based scene index of the first scene shot whose photo lacks export rights, if any.
+    func unclearedScenePhotoScene(approvedFacts: [ProductFact], assets: [Asset],
+                                  characters: [String: CharacterDefinition]) -> Int? {
+        let context = sceneValidationContext(approvedFacts: approvedFacts, assets: assets, characters: characters)
+        for (index, shot) in shots.enumerated() {
+            guard let scene = shot.sceneLayer else { continue }
+            if !SceneValidator.validate(scene, context: context, mode: .export).isPass { return index + 1 }
+        }
+        return nil
     }
 }
 

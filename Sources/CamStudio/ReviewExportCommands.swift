@@ -28,6 +28,7 @@ struct ReviewExportRequest: Equatable, Sendable {
         case unclearedMix(EditionLanguage)
         case missingCaptions(EditionLanguage)
         case invalidCut
+        case unclearedScenePhoto(scene: Int)
         case privatePreviewVoice
 
         var reason: String {
@@ -48,6 +49,8 @@ struct ReviewExportRequest: Equatable, Sendable {
                 String(format: studioText("The %@ edition has no captions."), language.editionName)
             case .invalidCut:
                 studioText("This cut does not pass export validation.")
+            case .unclearedScenePhoto(let scene):
+                String(format: studioText("Scene %d uses a photo without export rights."), scene)
             case .privatePreviewVoice:
                 studioText("System Voice is for private preview only and cannot be exported.")
             }
@@ -63,6 +66,8 @@ struct ReviewExportRequest: Equatable, Sendable {
                 studioText("Import or record rights-cleared audio for this edition, rebuild its mix, then try again.")
             case .invalidCut:
                 studioText("Check the captions, narration timing and cleared assets, then try again.")
+            case .unclearedScenePhoto:
+                studioText("Clear the photo rights or replace the photo in this scene, then try again.")
             case .privatePreviewVoice:
                 studioText("Switch Preview voice to Cleared narration before exporting.")
             }
@@ -197,7 +202,11 @@ struct ReviewExportRequest: Equatable, Sendable {
     func readiness(in document: StudioDocument, workspace: ReviewWorkspace) -> Readiness {
         if workspace.previewVoice == .privateSystemVoice { return .blocked(.privatePreviewVoice) }
         guard let episode = document.activeEpisode, !episode.shots.isEmpty else { return .blocked(.noAcceptedCut) }
-        guard episode.shots.allSatisfy({ document.sceneShotIssues[$0.id] == nil }) else { return .blocked(.invalidCut) }
+        let issues = document.sceneShotIssues
+        if let index = episode.shots.firstIndex(where: { issues[$0.id] == .unclearedScenePhoto }) {
+            return .blocked(.unclearedScenePhoto(scene: index + 1))
+        }
+        guard episode.shots.allSatisfy({ issues[$0.id] == nil }) else { return .blocked(.invalidCut) }
         let canon = try? SeriesStore.pinnedCanon(in: document, for: episode)
         return Self.readiness(for: episode, language: workspace.language, assets: document.package.graph.assets,
                               media: document.package.media, approvedFacts: canon?.productFacts ?? [],
@@ -230,6 +239,10 @@ struct ReviewExportRequest: Equatable, Sendable {
             try episode.validatePlan(expectedBrief: episode.brief, approvedFacts: approvedFacts, assets: assets,
                                      characters: characters, requirePairedScriptLines: false)
         } catch { return .blocked(.invalidCut) }
+        if let scene = episode.unclearedScenePhotoScene(approvedFacts: approvedFacts, assets: assets,
+                                                         characters: characters) {
+            return .blocked(.unclearedScenePhoto(scene: scene))
+        }
         return .ready(ReviewExportRequest(episode: episode, edition: edition, language: language))
     }
 

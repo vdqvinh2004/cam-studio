@@ -69,6 +69,54 @@ import UniformTypeIdentifiers
         }
     }
 
+    @Test func unclearedScenePhotoBlocksPreviewAndExportReadiness() throws {
+        let root = try temporaryExportFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let package = try unclearedScenePhotoPackage()
+        let url = root.appending(path: "UnclearedScene.camstudio", directoryHint: .isDirectory)
+        _ = try ProjectPackageIO.save(package, to: url, expecting: nil)
+        let reopened = try ProjectPackageIO.read(from: url)
+        let document = StudioDocument(package: reopened)
+        let episode = try #require(document.activeEpisode)
+        let shot = try #require(episode.shots.first)
+
+        let issue = try #require(document.sceneShotIssues[shot.id])
+        #expect(issue == .unclearedScenePhoto)
+        #expect(issue.reasonText(.en).contains("photo without export rights"))
+        #expect(issue.recoveryText(.en).contains("Clear the photo rights"))
+        guard case let .scene(scene)? = shot.visual.layers.first else {
+            return #expect(Bool(false), "expected a scene shot")
+        }
+        let context = episode.sceneValidationContext(approvedFacts: episode.brief.facts, assets: reopened.graph.assets)
+        #expect(SceneValidator.validate(scene, context: context, mode: .draft).isPass)
+        #expect(SceneShotEntry.acceptedScene(in: document, shotID: shot.id) == scene)
+
+        let workspace = ReviewWorkspace()
+        workspace.language = .en
+        let readiness = ReviewExportController().readiness(in: document, workspace: workspace)
+        guard case .blocked(let blocker) = readiness else {
+            return #expect(Bool(false), "expected blocked scene-photo readiness")
+        }
+        #expect(blocker == .unclearedScenePhoto(scene: 1))
+        #expect(blocker.reason.contains("Scene 1"))
+        #expect(blocker.reason.contains("export rights"))
+        #expect(blocker.recovery.contains("Clear the photo rights"))
+        #expect(blocker.recovery.contains("replace"))
+        #expect(workspace.exportRequest(in: document) == nil)
+        #expect(ReviewExportController.readiness(for: episode, language: .en, assets: reopened.graph.assets,
+                                                 media: reopened.media, approvedFacts: episode.brief.facts)
+                == .blocked(blocker))
+
+        let exportRoot = try temporaryExportFolder()
+        defer { try? FileManager.default.removeItem(at: exportRoot) }
+        let exporter = ReviewExportController()
+        #expect(exporter.export(in: document, workspace: workspace, to: exportRoot, folderName: "Blocked") == nil)
+        #expect(exporter.exportStatus == .failed(.blocked(blocker)))
+        #expect(exporter.preview(in: document, workspace: workspace) == nil)
+        #expect(exporter.previewStatus == .failed(.blocked(blocker)))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: exportRoot.path).isEmpty)
+    }
+
     @Test func privateSystemVoicePreviewBlocksExportAndPublishesNothing() async throws {
         let document = StudioDocument()
         let package = try exportFixturePackage(extending: document.package)
@@ -248,6 +296,29 @@ private func temporaryExportFolder() throws -> URL {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
     return folder
+}
+
+private func unclearedScenePhotoPackage() throws -> ProjectPackage {
+    let base = try exportFixturePackage()
+    let episode = try #require(base.episodes.values.first)
+    let png = Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jOVsAAAAASUVORK5CYII=")!
+    let digest = Asset.sha256(of: png)
+    let photo = Asset(digest: digest, kind: .photo, format: .png,
+                      provenance: .init(origin: .userImport, source: "Fixture photo", rights: "User confirmed"),
+                      exportUse: .unknown)
+    let scene = SceneV1(style: .review, palette: ["#101010"],
+                        background: .init(top: "#101010", bottom: "#101010"),
+                        nodes: [.init(id: "photo", kind: .image, x: 0.25, y: 0.25, w: 0.5, h: 0.5,
+                                      assetDigest: digest, fit: .contain)])
+    var shots = episode.shots
+    let first = shots[0]
+    shots[0] = Shot(id: first.id, range: first.range,
+                    visual: .init(template: .scene, palette: .neutral, layers: [.scene(scene)]),
+                    sceneValidation: nil)
+    let updated = Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID,
+                          shots: shots, editions: episode.editions)
+    return try packageWithEpisode(updated, extending: base, assets: [photo], media: [digest: png])
 }
 
 func exportFixturePackage(extending base: ProjectPackage = .empty(), languages: [EditionLanguage] = [.en, .vi],
