@@ -470,6 +470,49 @@ struct SceneDeadlineBehaviourTests {
         }
     }
 
+    @Test("production shot render refuses the over-budget particle fixture before drawing")
+    func productionShotRenderRefusesOverBudget() async throws {
+        let fixture = try #require(DeadlineFixtures.overBudgetScenes().first { $0.name == "F_2000_particles" })
+        let scene = try SceneV1.decode(fixture.data)
+        let shot = Shot(id: UUID(), range: FrameRange(start: 0, end: 2),
+                        visual: .init(template: .scene, palette: .neutral, layers: [.scene(scene)]))
+        let started = ContinuousClock.now
+        await #expect(throws: SceneDeadline.Issue.costOverBudget) {
+            _ = try await ReviewExport.renderShot(shot, productName: "Fixture", assets: [], mode: .photoAndNative)
+        }
+        #expect(started.duration(to: .now) < .seconds(5))
+    }
+
+    @Test("production scene accept refuses the over-budget particle fixture before drawing")
+    func productionSceneAcceptRefusesOverBudget() async throws {
+        let fixture = try #require(DeadlineFixtures.overBudgetScenes().first { $0.name == "F_2000_particles" })
+        let overBudget = try SceneV1.decode(fixture.data)
+        let base = UUID()
+        let brief = ProductBrief(text: "Synthetic product review", productName: "Fixture")
+        let original = SceneV1(style: .flat, nodes: [
+            .init(id: "bg", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "#000000"),
+        ])
+        let ranges = [FrameRange(start: 0, end: 4), FrameRange(start: 4, end: 300),
+                      FrameRange(start: 300, end: 600), FrameRange(start: 600, end: 900)]
+        let shots = ranges.enumerated().map { index, range in
+            Shot(id: UUID(), range: range,
+                 visual: index == 0
+                    ? .init(template: .scene, palette: .neutral, layers: [.scene(original)])
+                    : .init(template: .productCard, palette: .warm, layers: [.accent, .productName]))
+        }
+        let line = ScriptLine(id: UUID(), text: brief.productName)
+        let episode = Episode(id: UUID(), brief: brief, canonRevisionID: UUID(), shots: shots,
+                              editions: [CutEdition(language: .en, script: [line]),
+                                         CutEdition(language: .vi, script: [line])])
+        let intent = EditIntent(baseRevisionID: base, episodeID: episode.id,
+                                operation: .replaceScene(shotID: shots[0].id, scene: overBudget))
+        let scope = try intent.scope(in: episode, acceptedHead: base, assets: [])
+        await #expect(throws: SceneDeadline.Issue.costOverBudget) {
+            _ = try await SelectiveRender.apply(intent, to: episode, acceptedHead: base, approvedScope: scope,
+                                                assets: [], approvedFacts: episode.brief.facts, mode: .photoAndNative)
+        }
+    }
+
     @Test("a discarded late result never commits over the accepted picture")
     func lateResultNeverCommits() async throws {
         let scene = try SceneV1.decode(DeadlineFixtures.singleNodeScene().data)

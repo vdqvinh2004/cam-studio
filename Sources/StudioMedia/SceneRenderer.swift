@@ -10,8 +10,9 @@ import StudioCore
 /// `character` node through `CharacterRig.Geometry.draw` in y-down bounds using approved canon.
 /// Isolate each node's graphics state. Apply `SceneMotion` before drawing that node, and T027
 /// effects in order after nearest upscale, with a checkpoint between effects. T041 wraps this stage
-/// with `SceneCost` admission and the worker watchdog; the callback receives each node ID before
-/// drawing and may throw to discard the frame. This stage is not the shot/export entry point.
+/// with `SceneCost` admission and the worker watchdog; `beforeNode`/`beforeEffect` callbacks run
+/// before each draw and may throw to discard the frame. Production render/export/accept paths run
+/// this through `ShotRenderer.Prepared.guardedSceneImage` and `PortraitMovie.FrameSource`.
 /// Work not yet implemented is refused, not omitted.
 enum SceneRenderer {
     static let width = 1080
@@ -34,7 +35,8 @@ enum SceneRenderer {
                        time: Double = 0,
                        assets: [MediaAdmission.Admitted] = [],
                        characters: [String: CharacterDefinition] = [:],
-                       beforeNode: (String) throws -> Void = { _ in }) throws -> CGImage {
+                       beforeNode: (String) throws -> Void = { _ in },
+                       beforeEffect: (String) throws -> Void = { _ in }) throws -> CGImage {
         try Task.checkCancellation()
         guard scene.nodes.count <= SceneLimits.maxNodes else {
             throw SceneDecodeError(reason: .tooManyNodes, path: "nodes")
@@ -104,6 +106,7 @@ enum SceneRenderer {
         try Task.checkCancellation()
         for effect in scene.effects {
             try Task.checkCancellation()
+            try beforeEffect(effect.kind.rawValue)
             try paintLock.withLock {
                 frame = try SceneEffects.apply(effect, to: frame)
             }
@@ -183,9 +186,9 @@ enum SceneRenderer {
                             allowances: SceneDeadline.Allowances = SceneDeadline.Policy.allowances,
                             shot: SceneDeadline.ShotClock? = nil) async throws -> CGImage {
         try await SceneDeadline.runFrame(scene: scene, allowances: allowances, shot: shot) { checkpoint in
-            try render(scene, input: input, language: language, assets: assets) { id in
-                try checkpoint.beginNode(id)
-            }
+            try render(scene, input: input, language: language, assets: assets,
+                       beforeNode: { id in try checkpoint.beginNode(id) },
+                       beforeEffect: { kind in try checkpoint.beginEffect(kind) })
         }
     }
 

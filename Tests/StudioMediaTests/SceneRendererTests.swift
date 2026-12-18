@@ -91,6 +91,16 @@ struct SceneRendererTests {
         await #expect(throws: CancellationError.self) { try await cancelled.value }
     }
 
+    @Test("effect checkpoints run before each effect")
+    func effectCheckpoints() throws {
+        let scene = SceneV1(style: .flat, nodes: [
+            .init(id: "box", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "#FFFFFF"),
+        ], effects: [.init(kind: .grain, amount: 0.3), .init(kind: .vignette, amount: 0.3)])
+        var reached: [String] = []
+        _ = try SceneRenderer.render(scene, beforeEffect: { reached.append($0) })
+        #expect(reached == ["grain", "vignette"])
+    }
+
     @Test("palette colour tracks blend rendered pixels instead of snapping")
     func paletteColourTrackBlends() throws {
         let scene = SceneV1(style: .motion, palette: ["#FF000000", "#0000FF"],

@@ -41,17 +41,7 @@ public enum ShotRenderer {
         public func frame(at frame: Int) throws -> CGImage {
             guard frame >= shot.range.start, frame < shot.range.end else { throw Issue.invalidFrame }
             if let scene {
-                let image = try renderScene(scene, at: frame)
-                if shot.visual.grade == .neutral { return image }
-                guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                              bytesPerRow: 0, space: colorSpace,
-                                              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
-                    throw Issue.graphicsUnavailable
-                }
-                context.draw(image, in: canvas)
-                drawGrade(in: context)
-                guard let graded = context.makeImage() else { throw Issue.graphicsUnavailable }
-                return graded
+                return try graded(renderScene(scene, at: frame))
             }
             guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                           bytesPerRow: 0, space: colorSpace,
@@ -64,20 +54,52 @@ public enum ShotRenderer {
         }
 
         private func renderScene(_ state: SceneState, at frame: Int) throws -> CGImage {
+            try SceneRenderer.render(state.scene, input: state.input, language: state.language,
+                                     time: sceneTime(at: frame), assets: state.assets, characters: state.characters)
+        }
+
+        /// Production frame path: pre-draw cost gate and cooperative deadline/watchdog with the live clock.
+        func guardedSceneImage(at frame: Int, shotClock: SceneDeadline.ShotClock) async throws -> CGImage {
+            guard frame >= shot.range.start, frame < shot.range.end else { throw Issue.invalidFrame }
+            guard let state = scene else { throw Issue.invalidVisual }
+            let time = sceneTime(at: frame)
+            return try await SceneDeadline.runFrame(scene: state.scene, shot: shotClock) { checkpoint in
+                try SceneRenderer.render(state.scene, input: state.input, language: state.language,
+                                         time: time, assets: state.assets, characters: state.characters,
+                                         beforeNode: { id in try checkpoint.beginNode(id) },
+                                         beforeEffect: { kind in try checkpoint.beginEffect(kind) })
+            }
+        }
+
+        private func sceneTime(at frame: Int) -> Double {
             let count = shot.range.end - shot.range.start
-            let time = count <= 1 ? 0 : Double(frame - shot.range.start) / Double(count - 1)
-            return try SceneRenderer.render(state.scene, input: state.input, language: state.language,
-                                            time: time, assets: state.assets, characters: state.characters)
+            return count <= 1 ? 0 : Double(frame - shot.range.start) / Double(count - 1)
+        }
+
+        private func graded(_ image: CGImage) throws -> CGImage {
+            guard shot.visual.grade != .neutral else { return image }
+            guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: 0, space: colorSpace,
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+                throw Issue.graphicsUnavailable
+            }
+            context.draw(image, in: canvas)
+            drawGrade(in: context)
+            guard let graded = context.makeImage() else { throw Issue.graphicsUnavailable }
+            return graded
+        }
+
+        func drawSceneImage(_ image: CGImage, in context: CGContext) {
+            context.saveGState()
+            context.draw(image, in: canvas)
+            drawGrade(in: context)
+            context.restoreGState()
         }
 
         func draw(frame: Int, in context: CGContext) throws {
             guard frame >= shot.range.start, frame < shot.range.end else { throw Issue.invalidFrame }
             if let scene {
-                let image = try renderScene(scene, at: frame)
-                context.saveGState()
-                context.draw(image, in: canvas)
-                drawGrade(in: context)
-                context.restoreGState()
+                drawSceneImage(try renderScene(scene, at: frame), in: context)
                 return
             }
             let colors: (CGFloat, CGFloat, CGFloat) = switch shot.visual.palette {

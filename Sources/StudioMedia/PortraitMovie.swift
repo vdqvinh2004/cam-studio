@@ -39,6 +39,7 @@ enum PortraitMovie {
         private let characters: [String: CharacterDefinition]
         private var prepared: ShotRenderer.Prepared?
         private var reader: FrameReader?
+        private var sceneShotClock: SceneDeadline.ShotClock?
         private var frameInShot = 0
 
         init(_ shots: [Shot], productName: String, assets: [MediaAdmission.Admitted], mode: ShotRenderer.Mode,
@@ -94,6 +95,15 @@ enum PortraitMovie {
                                                                        language: language, lines: lines, facts: facts,
                                                                        characters: characters)
                 prepared = renderer
+                let frameIndex = item.shot.range.start + frameInShot
+                let sceneImage: CGImage?
+                if item.shot.visual.template == .scene {
+                    let clock = sceneShotClock ?? SceneDeadline.ShotClock()
+                    sceneShotClock = clock
+                    sceneImage = try await renderer.guardedSceneImage(at: frameIndex, shotClock: clock)
+                } else {
+                    sceneImage = nil
+                }
                 var pixel = try pool.makeMutablePixelBuffer(.init(allocationThreshold: 16))
                 try pixel.accessUnsafeMutableRawPlaneBytes { planes in
                     guard let plane = planes.first, let context = CGContext(data: plane.bytes.baseAddress,
@@ -102,7 +112,11 @@ enum PortraitMovie {
                         bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue) else {
                         throw Issue.encodeFailed
                     }
-                    try renderer.draw(frame: item.shot.range.start + frameInShot, in: context)
+                    if let sceneImage {
+                        renderer.drawSceneImage(sceneImage, in: context)
+                    } else {
+                        try renderer.draw(frame: frameIndex, in: context)
+                    }
                 }
                 output = CVReadOnlyPixelBuffer(pixel)
                 if item.shot.visual.template == .productCard
@@ -117,6 +131,7 @@ enum PortraitMovie {
                 index += 1
                 reader = nil
                 prepared = nil
+                sceneShotClock = nil
                 retainedStill = nil
             }
             return output
