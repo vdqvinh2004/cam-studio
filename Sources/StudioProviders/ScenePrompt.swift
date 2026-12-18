@@ -50,7 +50,7 @@ enum ScenePromptBuilder {
     private struct FollowUp: Encodable {
         let kind: String
         let previousScene: String
-        let report: ValidationReport?
+        let report: [SceneRepairFeedback]?
         let findings: [Target]?
     }
 
@@ -67,8 +67,9 @@ enum ScenePromptBuilder {
 
     static func repairPrompt(context: ScenePromptContext, previousScene: String, report: ValidationReport) -> String? {
         build(context: context,
-              instruction: "Repair the previous scene so it passes local validation. Return only one typed scene JSON object.",
-              followUp: FollowUp(kind: "repair", previousScene: previousScene, report: report, findings: nil))
+              instruction: "Repair every listed path using its reason and allowed values. Simplify the scene to fit the render budget above. Return only one typed scene JSON object.",
+              followUp: FollowUp(kind: "repair", previousScene: previousScene,
+                                 report: SceneRepairFeedback.summarize(report, previousScene: previousScene), findings: nil))
     }
 
     static func revisePrompt(context: ScenePromptContext, previousScene: String,

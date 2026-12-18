@@ -256,7 +256,7 @@ struct SceneTrialRunner: Sendable {
                 var report = SceneValidator.validate(scene, context: context)
                 if report.isPass && !SceneCost.estimate(scene).withinBudget {
                     report = ValidationReport(issues: report.issues + [
-                        ValidationReport.Issue(reason: .costOverBudget, path: "scene")
+                        ValidationReport.Issue(reason: .costOverBudget, path: "$")
                     ])
                 }
                 if report.isPass {

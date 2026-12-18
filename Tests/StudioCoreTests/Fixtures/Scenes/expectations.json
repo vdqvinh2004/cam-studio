@@ -165,13 +165,13 @@
   "file": "corpus/27-numeric-fill-animation.json",
   "mode": "draft",
   "reason": "badKeyframe",
-  "path": "nodes[0].anim[0].keys[0]"
+  "path": "nodes[0].anim[0].keys[0][1]"
  },
  {
   "file": "corpus/28-out-of-range-animated-size.json",
   "mode": "draft",
   "reason": "outOfRange",
-  "path": "nodes[0].anim[0].keys[1]"
+  "path": "nodes[0].anim[0].keys[1][1]"
  },
  {
   "file": "corpus/29-animation-prop-wrong-kind.json",

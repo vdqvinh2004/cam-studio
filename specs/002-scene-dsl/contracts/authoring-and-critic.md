@@ -9,12 +9,14 @@ all semantic validation. No new provider route, capability or CLI flag is added.
 | Operation | Input (stdin only, <= 64 KiB) | Output |
 |---|---|---|
 | `sceneDraft` | Scene spec text, style, shot brief, approved facts and character names/pose sets, label list | One SceneV1 JSON object (untrusted) |
-| `sceneRepair` | The same plus the previous scene and the validation report (reason, path, limit) | One revised SceneV1 object |
+| `sceneRepair` | The same plus the previous scene and a repair list (reason, allowed values/range, exact JSON paths grouped by shared rule) | One revised SceneV1 object |
 | `sceneRevise` | The same plus lint findings as text | One revised SceneV1 object |
 | `characterPropose` | Shipped base character bounded choices (proportions ranges, palette slots, outfit choices, poses, expressions) and optional request text | One CharacterDefinition JSON object (untrusted) |
 
-Output contract: the adapter's structured-output schema is the top-level SceneV1 shape; the reply is decoded by
-Core's strict decoder. A code fence or prose around the object is not accepted by the app unless the adapter's
+Output contract: the adapter uses the closed SceneV1 schema and Core's strict decoder. The stdin spec supplies
+numeric ranges, counts and cross-field rules not expressed in the vendors' shared schema subset, plus practical
+render-budget guidance. Drafts and repairs use the same limits. Changing the schema or stdin spec invalidates
+existing scene qualification records; qualify each used route again before rerunning a live trial. A code fence or prose around the object is not accepted by the app unless the adapter's
 structured mode removes it deterministically; the prototype needed fence stripping with plain `claude -p`
 JSON mode, so tasks must test the real structured mode. A partial draw is never produced.
 

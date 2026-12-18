@@ -158,20 +158,23 @@ public struct SceneAuthoring: Sendable {
             case .opencode:
                 throw .unsupported
             }
-            guard data.count <= 131_072 else {
-                throw .invalidOutput(at: "$", rule: "reply exceeds the 128 KiB input limit")
+            guard data.count <= SceneSchema.maxReplyBytes else {
+                throw .invalidOutput(at: "$", rule: "reply exceeds the \(SceneSchema.maxReplyBytes / 1024) KiB input limit")
             }
-            if let diagnostic = schemaDiagnostic(object, schema: SceneSchema.jsonSchema, path: "$") {
-                throw .invalidOutput(reason: diagnostic)
-            }
+            let scene: SceneV1
             do {
-                return try SceneV1.decode(data)
+                // Prefer the decoder's exact path and closed reason over a generic schema mismatch.
+                scene = try SceneV1.decode(data)
             } catch let error as SceneDecodeError {
                 let path = error.path.isEmpty ? "$" : "$.\(error.path)"
                 throw .invalidOutput(at: path, rule: error.reason.rawValue)
             } catch {
                 throw .invalidOutput(at: "$", rule: "strict scene decode failed")
             }
+            if let diagnostic = schemaDiagnostic(object, schema: SceneSchema.jsonSchema, path: "$") {
+                throw .invalidOutput(reason: diagnostic)
+            }
+            return scene
         }
     }
 
@@ -209,7 +212,7 @@ public struct SceneAuthoring: Sendable {
                 throw .unsupported
             }
         }
-        guard case .success(let data) = extracted, data.count <= 131_072 else { return nil }
+        guard case .success(let data) = extracted, data.count <= SceneSchema.maxReplyBytes else { return nil }
         return data
     }
 
@@ -684,11 +687,11 @@ public final class ProviderBatchConsent: Sendable {
             let failed: Bool
             switch result {
             case .success:
-                guard answerLevel, let reply, reply.count <= 131_072 else { state.closed = true; return }
+                guard answerLevel, let reply, reply.count <= SceneSchema.maxReplyBytes else { state.closed = true; return }
                 payload = reply
                 failed = false
             case .failure(let failure):
-                guard case .invalidOutput = failure, answerLevel, let reply, reply.count <= 131_072 else {
+                guard case .invalidOutput = failure, answerLevel, let reply, reply.count <= SceneSchema.maxReplyBytes else {
                     state.closed = true
                     return
                 }

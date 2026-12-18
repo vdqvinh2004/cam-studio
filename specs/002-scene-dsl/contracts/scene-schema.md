@@ -1,8 +1,8 @@
 # Scene schema contract (SceneV1)
 
-Data only. The text model sees this contract as a short spec (about 3 KB, see
-[prototype spec](../../../prototypes/scene-dsl/prompts/spec.md)) plus the brief; the validator in `StudioCore`
-is the authority. Anything not listed is refused. Constraints per field are in [data-model](../data-model.md).
+Data only. The model receives `SceneSchema.specText` and the brief via stdin, plus the closed structured-output
+schema. `SceneValidator` and the strict decoder in `StudioCore` are authoritative. See also
+[data-model](../data-model.md).
 
 ## Coordinates and colour
 
@@ -24,7 +24,7 @@ Sizes marked "of width" are fractions of width. Colour is `#RRGGBB`, `#RRGGBBAA`
 | `path` | d (`M`,`L`,`Q`,`C`,`Z`), fill, stroke, strokeW |
 | `text` | slot, x, y, size, color, align, weight (no literal text) |
 | `pixelGrid` | x, y, w, rows, colors |
-| `particles` | preset, seed, count, x,y,w,h, size, color |
+| `particles` | preset (omit or use `scatter`), seed, count, x,y,w,h, size, color |
 | `image` | assetDigest, x,y,w,h, fit (`cover` or `contain`) |
 | `character` | ref, pose, expression, x, y, size |
 
@@ -44,7 +44,7 @@ list: that kind's geometry keys (`x,y,cx,cy,w,h,rx,ry,size` where supported), `s
 |---|---|
 | Scene bytes (canonical) | 64 KiB |
 | Nodes | 400 |
-| Path commands per path | 256 |
+| Path commands per path | 64 |
 | Points per scene | 8,000 (rect 4, ellipse 16, poly pts, path by segment) |
 | Grid | 128x128 per grid, 20,000 cells per scene |
 | Particles / effects | 2,000 / 6 |
