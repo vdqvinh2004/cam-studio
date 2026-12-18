@@ -296,7 +296,7 @@ private enum SceneFlowFixture {
             await job.value
             #expect(recorder.purposes == [.sceneDraft])
             #expect(session.sceneStatus == .ready)
-            #expect(session.sceneCallsUsed == 1)
+            #expect(session.sceneCallsUsed == 0)
             let firstCandidate = try #require(session.sceneCandidate)
             #expect(firstCandidate.scene == scene)
             #expect(!firstCandidate.findings.isEmpty)
@@ -304,19 +304,17 @@ private enum SceneFlowFixture {
             #expect(session.sceneFollowUpKind == .revise)
             #expect(session.canFollowUpScene)
 
-            let repair = session.confirmSceneFollowUp(proposal, kind: .sceneRepair, previousScene: "{}",
-                                                      in: document, client: client, activity: ProviderActivity(),
-                                                      authorize: { $0 == route ? authorization : nil })
-            let repairJob = try #require(repair)
-            await repairJob.value
-            #expect(session.sceneCallsUsed == 2)
-            #expect(session.sceneFollowUpKind == .revise)
+            let unsolicited = session.confirmSceneFollowUp(proposal, kind: .sceneRepair, previousScene: "{}",
+                                                           in: document, client: client, activity: ProviderActivity(),
+                                                           authorize: { $0 == route ? authorization : nil })
+            #expect(unsolicited == nil)
+            #expect(recorder.purposes == [.sceneDraft])
             let revise = session.followUpScene(proposal, in: document, client: client, activity: ProviderActivity(),
                                                authorize: { $0 == route ? authorization : nil })
             let reviseJob = try #require(revise)
             await reviseJob.value
-            #expect(recorder.purposes == [.sceneDraft, .sceneRepair, .sceneRevise])
-            #expect(session.sceneCallsUsed == 3)
+            #expect(recorder.purposes == [.sceneDraft, .sceneRevise])
+            #expect(session.sceneCallsUsed == 0)
             #expect(session.sceneStatus == .ready)
             #expect(session.sceneFollowUpKind == nil)
             #expect(!session.canFollowUpScene)

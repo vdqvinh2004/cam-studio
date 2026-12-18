@@ -127,17 +127,17 @@ struct ReviewProviderClient: Sendable {
     private(set) var sceneCandidate: SceneCandidate?
     private(set) var sceneValidation: ValidationReport?
     private(set) var sceneFindings: [Finding] = []
-    private(set) var sceneCallsUsed = 0
+    var sceneCallsUsed: Int { sceneBatch?.callsUsed ?? 0 }
     @ObservationIgnored private var sceneTask: Task<Void, Never>?
     @ObservationIgnored private var pendingSceneID: UUID?
     @ObservationIgnored private var sceneBatch: ProviderBatchConsent?
-    @ObservationIgnored private var lastSceneJSON: String?
+    @ObservationIgnored private var lastSceneReply: ScenePreviousReply?
     @ObservationIgnored private var activeSceneTicket: UUID?
     @ObservationIgnored private var activeSceneSnapshot: SceneSnapshot?
     var isSceneRunning: Bool { sceneTask != nil }
     var sceneFollowUpKind: SceneFollowUpKind? {
-        guard !isSceneRunning, sceneCallsUsed < SceneApprovalBatch.callCap,
-              let batch = sceneBatch, !batch.isClosed, lastSceneJSON != nil else { return nil }
+        guard !isSceneRunning, let batch = sceneBatch, !batch.isClosed,
+              batch.callsUsed < batch.callCap, lastSceneReply != nil else { return nil }
         if let report = sceneValidation, !report.isPass { return .repair }
         if sceneCandidate != nil, !sceneFindings.isEmpty, sceneValidation?.isPass == true { return .revise }
         return nil
@@ -189,11 +189,17 @@ struct ReviewProviderClient: Sendable {
         let findings: [Finding]
     }
 
+    private struct ScenePreviousReply: Sendable, Equatable {
+        let operationID: UUID
+        let text: String
+        let digest: String
+    }
+
     private struct SceneSnapshot: Sendable {
         let candidate: SceneCandidate?
         let validation: ValidationReport?
         let findings: [Finding]
-        let lastSceneJSON: String?
+        let lastSceneReply: ScenePreviousReply?
     }
 
     private struct ScenePrompt: Encodable {
@@ -520,8 +526,7 @@ struct ReviewProviderClient: Sendable {
         sceneCandidate = nil
         sceneValidation = nil
         sceneFindings = []
-        sceneCallsUsed = 0
-        lastSceneJSON = nil
+        lastSceneReply = nil
         sceneBatch = batch
         let canon = try? SeriesStore.pinnedCanon(in: document, for: episode)
         return SceneProposal(id: request.id, request: request, batch: batch, draftOperation: operation,
@@ -559,13 +564,14 @@ struct ReviewProviderClient: Sendable {
             return nil
         }
         return launchSceneTask(proposal, in: document, authorization: authorization,
-                               activity: activity, progress: progress) { auth, progress in
+                               activity: activity, progress: progress,
+                               operationID: proposal.draftOperation.id) { auth, progress in
             await client.sceneDraft(proposal.draftOperation, proposal.batch, auth, progress)
         }
     }
 
-    /// Optional follow-up after a refused draft or lint findings. The provider's ProviderBatchConsent still
-    /// enforces one draft plus at most two follow-ups over the same approved batch.
+    /// Optional follow-up after a refused draft or lint findings. Prompt data is derived only from the
+    /// exact settled reply and the approved batch snapshot; a mismatched or unsolicited request is refused.
     @discardableResult
     func confirmSceneFollowUp(_ proposal: SceneProposal, kind: ProviderPurpose, previousScene: String,
                               report: ValidationReport? = nil, findings: [Finding] = [],
@@ -573,19 +579,33 @@ struct ReviewProviderClient: Sendable {
                               activity: ProviderActivity = ProviderActivity(),
                               authorize: @escaping @MainActor (ProviderRoute) -> ProviderAuthorization?,
                               progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in }) -> Task<Void, Never>? {
-        guard !isRunning, !isEditing, sceneTask == nil, sceneBatch === proposal.batch,
-              kind == .sceneRepair || kind == .sceneRevise,
-              sceneCallsUsed < SceneApprovalBatch.callCap,
+        guard let due = sceneFollowUpKind,
+              let settled = lastSceneReply,
+              kind == (due == .repair ? .sceneRepair : .sceneRevise),
+              previousScene == settled.text,
+              report == nil || report == sceneValidation,
+              findings.isEmpty || findings == sceneFindings,
+              sceneBatch === proposal.batch,
+              proposal.draftOperation == proposal.batch.descriptor.draftOperation,
+              proposal.request.baseRevisionID == proposal.batch.descriptor.baseRevisionID,
+              proposal.request.route == proposal.batch.descriptor.route,
+              proposal.request.identity == proposal.batch.descriptor.identity,
+              !isRunning, !isEditing, sceneTask == nil,
               stillCurrent(proposal, in: document) else { return nil }
-        let followUp = SceneFollowUpPrompt(kind: kind == .sceneRepair ? "repair" : "revise", previousScene: previousScene,
-                                           report: report,
+        let followUp = SceneFollowUpPrompt(kind: kind == .sceneRepair ? "repair" : "revise",
+                                           previousScene: settled.text,
+                                           report: kind == .sceneRepair ? sceneValidation : nil,
                                            findings: kind == .sceneRevise
-                                            ? findings.map { .init(kind: $0.kind, nodeID: $0.nodeID) } : nil)
+                                            ? sceneFindings.map { .init(kind: $0.kind, nodeID: $0.nodeID) } : nil)
         guard let prompt = try? Self.scenePrompt(style: proposal.request.style, inputs: proposal.request.inputs,
                                                  followUp: followUp, baseRevisionID: proposal.request.baseRevisionID),
               prompt.utf8.count <= 64 * 1024 else { return nil }
+        let binding = SceneFollowUpBinding(priorOperationID: settled.operationID,
+                                           priorReplyDigest: settled.digest,
+                                           draftOperationID: proposal.batch.descriptor.draftOperation.id)
         let operation = ProviderOperation(id: UUID(), baseRevisionID: proposal.request.baseRevisionID,
-                                          route: proposal.request.route, purpose: kind, prompt: prompt)
+                                          route: proposal.request.route, purpose: kind, prompt: prompt,
+                                          followUpBinding: binding)
         guard let authorization = authorize(proposal.request.route),
               authorization.route == proposal.request.route,
               authorization.enabled, authorization.termsRead, authorization.paidFallbackDisabled,
@@ -594,7 +614,7 @@ struct ReviewProviderClient: Sendable {
             return nil
         }
         return launchSceneTask(proposal, in: document, authorization: authorization,
-                               activity: activity, progress: progress) { auth, progress in
+                               activity: activity, progress: progress, operationID: operation.id) { auth, progress in
             switch kind {
             case .sceneRepair: await client.sceneRepair(operation, proposal.batch, auth, progress)
             case .sceneRevise: await client.sceneRevise(operation, proposal.batch, auth, progress)
@@ -609,10 +629,10 @@ struct ReviewProviderClient: Sendable {
                        activity: ProviderActivity = ProviderActivity(),
                        authorize: @escaping @MainActor (ProviderRoute) -> ProviderAuthorization?,
                        progress: @escaping @Sendable (ProviderProgress) -> Void = { _ in }) -> Task<Void, Never>? {
-        guard let kind = sceneFollowUpKind, let previousScene = lastSceneJSON else { return nil }
+        guard let kind = sceneFollowUpKind, let settled = lastSceneReply else { return nil }
         return confirmSceneFollowUp(proposal,
                                     kind: kind == .repair ? .sceneRepair : .sceneRevise,
-                                    previousScene: previousScene,
+                                    previousScene: settled.text,
                                     report: kind == .repair ? sceneValidation : nil,
                                     findings: kind == .revise ? sceneFindings : [],
                                     in: document, client: client, activity: activity,
@@ -633,9 +653,11 @@ struct ReviewProviderClient: Sendable {
     private func launchSceneTask(_ proposal: SceneProposal, in document: StudioDocument,
                                  authorization: ProviderAuthorization, activity: ProviderActivity,
                                  progress: @escaping @Sendable (ProviderProgress) -> Void,
+                                 operationID: UUID,
                                  operation: @escaping @Sendable (ProviderAuthorization, @escaping @Sendable (ProviderProgress) -> Void) async -> Result<SceneV1, ProviderFailure>) -> Task<Void, Never>? {
         guard !isRunning, !isEditing, sceneTask == nil,
-              sceneCallsUsed < SceneApprovalBatch.callCap,
+              sceneBatch === proposal.batch,
+              proposal.batch.callsUsed < proposal.batch.callCap,
               stillCurrent(proposal, in: document) else {
             if !stillCurrent(proposal, in: document) {
                 proposal.batch.cancel()
@@ -645,13 +667,12 @@ struct ReviewProviderClient: Sendable {
         }
         guard activity.claim(proposal.id) else { sceneStatus = .failure(.busy); return nil }
         let snapshot = SceneSnapshot(candidate: sceneCandidate, validation: sceneValidation,
-                                     findings: sceneFindings, lastSceneJSON: lastSceneJSON)
+                                     findings: sceneFindings, lastSceneReply: lastSceneReply)
         let ticket = UUID()
         activeSceneTicket = ticket
         activeSceneSnapshot = snapshot
         sceneBatch = proposal.batch
         sceneStatus = .running
-        sceneCallsUsed += 1
         let job = Task { [self] in
             defer {
                 activity.release(proposal.id)
@@ -675,7 +696,7 @@ struct ReviewProviderClient: Sendable {
                     sceneStatus = .stale
                     return
                 }
-                applySceneResult(result, proposal: proposal, snapshot: snapshot)
+                applySceneResult(result, operationID: operationID, proposal: proposal, snapshot: snapshot)
             } catch {
                 guard activeSceneTicket == ticket else { return }
                 activeSceneTicket = nil
@@ -696,27 +717,40 @@ struct ReviewProviderClient: Sendable {
         return job
     }
 
-    private func applySceneResult(_ result: Result<SceneV1, ProviderFailure>, proposal: SceneProposal,
-                                  snapshot: SceneSnapshot) {
+    private func applySceneResult(_ result: Result<SceneV1, ProviderFailure>, operationID: UUID,
+                                  proposal: SceneProposal, snapshot: SceneSnapshot) {
         switch result {
         case let .failure(failure):
+            if case .invalidOutput = failure, let reply = proposal.batch.settledReply(for: operationID),
+               let text = String(data: reply.payload, encoding: .utf8) {
+                restoreScene(snapshot)
+                sceneValidation = Self.rejectionReport(for: reply.payload, failure: failure,
+                                                       context: proposal.request.context)
+                sceneFindings = []
+                lastSceneReply = ScenePreviousReply(operationID: operationID, text: text,
+                                                    digest: Asset.sha256(of: reply.payload))
+                sceneStatus = .failure(failure)
+                return
+            }
             restoreScene(snapshot)
             sceneStatus = .failure(failure)
         case let .success(scene):
+            let raw = proposal.batch.settledReply(for: operationID)?.payload ?? scene.canonicalBytes
+            let json = String(data: raw, encoding: .utf8) ?? String(decoding: scene.canonicalBytes, as: UTF8.self)
+            let stored = ScenePreviousReply(operationID: operationID, text: json, digest: Asset.sha256(of: raw))
             let report = SceneValidator.validate(scene, context: proposal.request.context, mode: .draft)
-            let json = String(decoding: scene.canonicalBytes, as: UTF8.self)
             let findings = SceneLint.findings(in: scene, input: proposal.lintInput)
             guard report.isPass else {
                 restoreScene(snapshot)
                 sceneValidation = report
                 sceneFindings = findings
-                lastSceneJSON = json
+                lastSceneReply = stored
                 sceneStatus = .failure(.invalidOutput)
                 return
             }
             sceneValidation = report
             sceneFindings = findings
-            lastSceneJSON = json
+            lastSceneReply = stored
             sceneCandidate = SceneCandidate(scene: scene, shotID: proposal.request.shotID,
                                             episodeID: proposal.episode.id,
                                             baseRevisionID: proposal.request.baseRevisionID,
@@ -726,11 +760,20 @@ struct ReviewProviderClient: Sendable {
         }
     }
 
+    private static func rejectionReport(for payload: Data, failure: ProviderFailure,
+                                        context: SceneValidationContext) -> ValidationReport {
+        let report = SceneValidator.validate(payload, context: context, mode: .draft)
+        if !report.isPass { return report }
+        let path: String
+        if case let .invalidOutput(reason) = failure, let reason { path = reason.path } else { path = "$" }
+        return ValidationReport(issues: [.init(reason: .unknownKey, path: path, limit: nil)])
+    }
+
     private func restoreScene(_ snapshot: SceneSnapshot) {
         sceneCandidate = snapshot.candidate
         sceneValidation = snapshot.validation
         sceneFindings = snapshot.findings
-        lastSceneJSON = snapshot.lastSceneJSON
+        lastSceneReply = snapshot.lastSceneReply
     }
 
     func dismissSceneProposal(_ proposal: SceneProposal) {
@@ -750,7 +793,7 @@ struct ReviewProviderClient: Sendable {
         sceneCandidate = nil
         sceneValidation = nil
         sceneFindings = []
-        lastSceneJSON = nil
+        lastSceneReply = nil
         sceneBatch?.cancel()
         sceneBatch = nil
         pendingSceneID = nil
@@ -808,7 +851,7 @@ struct ReviewProviderClient: Sendable {
                     self.sceneCandidate = nil
                     self.sceneValidation = nil
                     self.sceneFindings = []
-                    self.lastSceneJSON = nil
+                    self.lastSceneReply = nil
                     self.sceneBatch?.cancel()
                     self.sceneBatch = nil
                     self.sceneStatus = .accepted

@@ -2,6 +2,12 @@ import Foundation
 import StudioCore
 import os
 
+struct SceneCallOutcome: Sendable {
+    let result: Result<SceneV1, ProviderFailure>
+    let reply: Data?
+    let answerLevel: Bool
+}
+
 /// Scene text operations over the qualified text runner (T030, T043).
 public struct SceneAuthoring: Sendable {
     private let process: ProviderProcess
@@ -79,42 +85,45 @@ public struct SceneAuthoring: Sendable {
         case .success(let admitted):
             consent = admitted
         }
-        let result: Result<SceneV1, ProviderFailure>
-        switch expected {
-        case .sceneDraft:
-            result = await sceneDraft(operation, consent: consent, authorization: authorization,
-                                      explicitChoice: explicitChoice, progress: progress)
-        case .sceneRepair:
-            result = await sceneRepair(operation, consent: consent, authorization: authorization,
+        let outcome = await runOutcome(operation, consent: consent, authorization: authorization,
                                        explicitChoice: explicitChoice, progress: progress)
-        case .sceneRevise:
-            result = await sceneRevise(operation, consent: consent, authorization: authorization,
-                                       explicitChoice: explicitChoice, progress: progress)
-        default:
-            result = .failure(.denied)
-        }
-        batch.settle(operation.id, result: result)
-        return result
+        batch.settle(operation.id, result: outcome.result, reply: outcome.reply, answerLevel: outcome.answerLevel)
+        return outcome.result
     }
 
     private func run(_ operation: ProviderOperation, consent: ProviderConsent,
                      authorization: ProviderAuthorization, explicitChoice: URL?,
                      progress: @escaping @Sendable (ProviderProgress) -> Void)
         async -> Result<SceneV1, ProviderFailure> {
-        guard operation.route.capability == .scene, operation.attachmentDigests.isEmpty else { return .failure(.denied) }
+        await runOutcome(operation, consent: consent, authorization: authorization,
+                         explicitChoice: explicitChoice, progress: progress).result
+    }
+
+    private func runOutcome(_ operation: ProviderOperation, consent: ProviderConsent,
+                            authorization: ProviderAuthorization, explicitChoice: URL?,
+                            progress: @escaping @Sendable (ProviderProgress) -> Void)
+        async -> SceneCallOutcome {
+        guard operation.route.capability == .scene, operation.attachmentDigests.isEmpty else {
+            return SceneCallOutcome(result: .failure(.denied), reply: nil, answerLevel: false)
+        }
         let promptBytes = operation.prompt.utf8.count
         guard promptBytes > 0, promptBytes <= 65_536 else {
-            return .failure(.invalidOutput(at: "stdin", rule: "scene prompt must be 1 to 64 KiB"))
+            return SceneCallOutcome(result: .failure(.invalidOutput(at: "stdin", rule: "scene prompt must be 1 to 64 KiB")),
+                                    reply: nil, answerLevel: false)
         }
         switch await qualification.authorizedInstallation(operation.route, authorization: authorization,
                                                           explicitChoice: explicitChoice) {
         case .failure(let failure):
-            return .failure(failure)
+            return SceneCallOutcome(result: .failure(failure), reply: nil, answerLevel: false)
         case .success(let installed):
             let provider = operation.route.provider
-            return await TextCLICommand.run(process, installed: installed, operation: operation, consent: consent,
-                                            schema: SceneSchema.jsonSchema, progress: progress) { transcript in
-                Self.parseScene(transcript, provider: provider)
+            let outcome = await TextCLICommand.run(process, installed: installed, operation: operation, consent: consent,
+                                                   schema: SceneSchema.jsonSchema, progress: progress) { transcript in
+                .success(Self.parseSceneOutcome(transcript, provider: provider))
+            }
+            switch outcome {
+            case .success(let parsed): return parsed
+            case .failure(let failure): return SceneCallOutcome(result: .failure(failure), reply: nil, answerLevel: false)
             }
         }
     }
@@ -164,6 +173,44 @@ public struct SceneAuthoring: Sendable {
                 throw .invalidOutput(at: "$", rule: "strict scene decode failed")
             }
         }
+    }
+
+    /// Companion to the strict parser: keeps the exact bounded terminal reply object so an answer-level
+    /// refusal can be repaired, while transcript/limit failures yield nil and stay closed.
+    static func parseSceneOutcome(_ transcript: ProviderTranscript, provider: ProviderVendor) -> SceneCallOutcome {
+        let result = parseScene(transcript, provider: provider)
+        let reply = sceneReplyData(transcript, provider: provider)
+        return SceneCallOutcome(result: result, reply: reply, answerLevel: reply != nil)
+    }
+
+    private static func sceneReplyData(_ transcript: ProviderTranscript, provider: ProviderVendor) -> Data? {
+        let extracted: Result<Data, ProviderFailure> = Result {
+            () throws(ProviderFailure) -> Data in
+            switch provider {
+            case .claude:
+                _ = try terminalValue(Result { () throws(ProviderFailure) -> [String: Any] in
+                    try ProviderTerminal.claude(transcript)
+                })
+                return try claudeStructuredOutputBytes(transcript)
+            case .codex:
+                let terminal = try terminalValue(Result { () throws(ProviderFailure) -> ProviderTerminal.Codex in
+                    try ProviderTerminal.codex(transcript, still: false)
+                })
+                guard let text = terminal.finalText else {
+                    throw .invalidOutput(at: "stdout", rule: "missing final reply text")
+                }
+                let data = Data(text.utf8)
+                try requireSingleJSONObject(data)
+                guard (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] != nil else {
+                    throw .invalidOutput(at: "$", rule: "malformed JSON object")
+                }
+                return data
+            case .opencode:
+                throw .unsupported
+            }
+        }
+        guard case .success(let data) = extracted, data.count <= 131_072 else { return nil }
+        return data
     }
 
     private static func claudeStructuredOutputBytes(_ transcript: ProviderTranscript) throws(ProviderFailure) -> Data {
@@ -431,6 +478,7 @@ public struct SceneBatchDescriptor: Sendable {
                  callCap: Int = 3, validFor: Duration = .seconds(900)) {
         guard (1...3).contains(callCap), validFor > .zero,
               draftOperation.purpose == .sceneDraft,
+              draftOperation.followUpBinding == nil,
               draftOperation.route.capability == .scene,
               draftOperation.attachmentDigests.isEmpty,
               (1...65_536).contains(draftOperation.prompt.utf8.count) else { return nil }
@@ -454,6 +502,10 @@ public final class ProviderBatchConsent: Sendable {
         var launched: Set<UUID> = []
         var draftAdmitted = false
         var closed = false
+        var settledReplies: [UUID: ProviderSceneReply] = [:]
+        var lastOperationID: UUID?
+        var lastReplyDigest: String?
+        var lastAnswerFailed = false
     }
 
     public let descriptor: SceneBatchDescriptor
@@ -473,6 +525,21 @@ public final class ProviderBatchConsent: Sendable {
         }
     }
     public var isClosed: Bool { owner.withLock { $0.closed || ContinuousClock.now >= $0.expires } }
+
+    /// Exact bounded terminal reply recorded for one settled operation, including answer-level rejections.
+    package func settledReply(for operationID: UUID) -> ProviderSceneReply? {
+        owner.withLock { $0.settledReplies[operationID] }
+    }
+
+    /// Binding a follow-up must present: it references the exact prior reply and the frozen draft approval.
+    package var expectedFollowUpBinding: SceneFollowUpBinding? {
+        owner.withLock { state in
+            guard !state.closed, ContinuousClock.now < state.expires,
+                  let operationID = state.lastOperationID, let digest = state.lastReplyDigest else { return nil }
+            return SceneFollowUpBinding(priorOperationID: operationID, priorReplyDigest: digest,
+                                        draftOperationID: descriptor.draftOperation.id)
+        }
+    }
 
     public func cancel() {
         owner.withLock { $0.closed = true }
@@ -507,8 +574,17 @@ public final class ProviderBatchConsent: Sendable {
                     return .failure(.denied)
                 }
             case .sceneRepair, .sceneRevise:
-                guard operation.purpose == purpose, state.draftAdmitted,
+                guard let priorID = state.lastOperationID, let priorDigest = state.lastReplyDigest,
+                      operation.followUpBinding == SceneFollowUpBinding(priorOperationID: priorID,
+                                                                        priorReplyDigest: priorDigest,
+                                                                        draftOperationID: descriptor.draftOperation.id),
+                      operation.purpose == purpose, state.draftAdmitted,
                       !state.launched.contains(operation.id), operation.id != descriptor.draftOperation.id else {
+                    state.closed = true
+                    return .failure(.denied)
+                }
+                guard !state.lastAnswerFailed || purpose == .sceneRepair else {
+                    state.closed = true
                     return .failure(.denied)
                 }
             default:
@@ -547,13 +623,30 @@ public final class ProviderBatchConsent: Sendable {
         }
     }
 
-    fileprivate func settle(_ operationID: UUID, result: Result<SceneV1, ProviderFailure>) {
+    fileprivate func settle(_ operationID: UUID, result: Result<SceneV1, ProviderFailure>,
+                            reply: Data?, answerLevel: Bool) {
         owner.withLock { state in
             if state.pending == operationID { state.pending = nil }
             if state.active == operationID { state.active = nil }
-            guard case .failure(let failure) = result else { return }
-            if case .invalidOutput = failure { return }
-            state.closed = true
+            let payload: Data
+            let failed: Bool
+            switch result {
+            case .success:
+                guard answerLevel, let reply, reply.count <= 131_072 else { state.closed = true; return }
+                payload = reply
+                failed = false
+            case .failure(let failure):
+                guard case .invalidOutput = failure, answerLevel, let reply, reply.count <= 131_072 else {
+                    state.closed = true
+                    return
+                }
+                payload = reply
+                failed = true
+            }
+            state.settledReplies[operationID] = ProviderSceneReply(operationID: operationID, payload: payload)
+            state.lastOperationID = operationID
+            state.lastReplyDigest = Asset.sha256(of: payload)
+            state.lastAnswerFailed = failed
         }
     }
 }
