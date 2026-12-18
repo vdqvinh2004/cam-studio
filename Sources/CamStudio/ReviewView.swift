@@ -20,6 +20,8 @@ struct ReviewView: View {
     @State private var confirmingRights = false
     @State private var issue: ReviewWorkspace.Issue?
     @State private var sceneEntry = SceneShotEntry()
+    @FocusState private var sceneReturnFocus: Bool
+    @AccessibilityFocusState(for: .voiceOver) private var sceneReturnVoiceOverFocus: Bool
 
     private var cut: Episode? { document.activeEpisode }
     private var cutCharacters: [String: CharacterDefinition] {
@@ -85,11 +87,16 @@ struct ReviewView: View {
             SceneShotView(model: model, language: workspace.language,
                           characters: cutCharacters,
                           acceptedHead: { document.head?.id },
+                          allowsAcceptance: !document.isAcceptingScene,
                           onAccept: { scene in
                               _ = sceneEntry.acceptScene(scene, in: document, undo: undoManager, session: session)
                           },
                           onFollowUp: {
                               _ = sceneEntry.followUpScene(in: document, settings: settings)
+                          },
+                          onRestoreFocus: {
+                              sceneReturnFocus = true
+                              sceneReturnVoiceOverFocus = true
                           })
         }
         if let issue = sceneEntry.issue {
@@ -106,7 +113,7 @@ struct ReviewView: View {
             } label: {
                 Label(studioText("Add Scene Shot"), systemImage: "sparkles.rectangle.stack")
             }
-            .disabled(!hasCut)
+            .disabled(!SceneShotEntry.canAddShot(in: document))
             .accessibilityLabel(studioText("Add Scene Shot"))
             .accessibilityIdentifier("camstudio.sceneShot.add")
             .help(studioText("Generate a scene for the first shot in the open cut."))
@@ -127,7 +134,8 @@ struct ReviewView: View {
                            onApprove: { batch in
                                _ = sceneEntry.approveSceneApproval(batch, in: document, settings: settings)
                            },
-                           onDecline: { sceneEntry.declineSceneApproval() })
+                           onDecline: { sceneEntry.declineSceneApproval() },
+                           allowsApproval: !document.isAcceptingScene)
     }
 
     private func handlePhotoImport(_ result: Result<[URL], Error>) {
@@ -211,7 +219,7 @@ struct ReviewView: View {
     }
 
     private func addSceneShot() {
-        guard hasCut else { return }
+        guard SceneShotEntry.canAddShot(in: document) else { return }
         sceneEntry.addSceneShot(in: document, workspace: workspace, settings: settings)
     }
 
@@ -222,6 +230,9 @@ struct ReviewView: View {
                 Text(verbatim: "English").tag(EditionLanguage.en)
                 Text(verbatim: "Tiếng Việt").tag(EditionLanguage.vi)
             }
+            // Accept and Cancel are gone after settlement; return to the adjacent cut controls.
+            .focused($sceneReturnFocus)
+            .accessibilityFocused($sceneReturnVoiceOverFocus)
             Picker(studioText("Preview voice"), selection: $workspace.previewVoice) {
                 Text(studioText("Cleared narration")).tag(ReviewWorkspace.PreviewVoice.cleared)
                 Text(studioText("System Voice — private preview only")).tag(ReviewWorkspace.PreviewVoice.privateSystemVoice)

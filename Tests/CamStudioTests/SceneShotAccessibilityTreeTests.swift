@@ -8,8 +8,11 @@ import Testing
 @testable import StudioProviders
 
 @MainActor struct SceneShotAccessibilityTreeTests {
-    @Test(.serialized, arguments: [true, false])
-    func postApprovePaneExposesNativeAccessibilityTree(validReply: Bool) async throws {
+    enum PaneState: CaseIterable, Sendable { case candidate, refused, accepting }
+
+    @Test(.serialized, arguments: PaneState.allCases)
+    func postApprovePaneExposesNativeAccessibilityTree(state: PaneState) async throws {
+        let validReply = state != .refused
         let scene = SceneV1(style: .review, palette: ["#101010", "#F0F0F0"],
                             background: .init(top: "p0", bottom: "p0"), nodes: [
             .init(id: "bg", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "p0"),
@@ -41,7 +44,9 @@ import Testing
             let wasEnabled = app.isAccessibilityEnabled()
             app.setAccessibilityEnabled(true)
             defer { app.setAccessibilityEnabled(wasEnabled) }
-            let host = NSHostingView(rootView: Form { SceneShotView(model: model) }.formStyle(.grouped))
+            var focusRestorations = 0
+            let pane = SceneShotView(model: model, onRestoreFocus: { focusRestorations += 1 })
+            let host = NSHostingView(rootView: Form { pane }.formStyle(.grouped))
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 780),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
@@ -50,12 +55,28 @@ import Testing
             window.title = title
             defer { window.close() }
             window.orderBack(nil)
+            if state == .accepting { pane.acceptScene() }
+            // Settle NSHostingView layout on the main thread before an AX read takes its view hierarchy lock.
             host.layoutSubtreeIfNeeded()
             host.displayIfNeeded()
 
             // Use the client API off-main so AppKit can serve each label and value on the main thread.
             let spoken = try await Task.detached { try Self.spokenTree(windowTitle: title) }.value
-            if validReply {
+            if state == .accepting {
+                #expect(spoken[SceneShotView.acceptingIdentifier]?.contains("Accepting scene…") == true)
+                #expect(spoken[SceneShotView.cancelIdentifier]?.contains("Cancel Scene Acceptance") == true)
+                #expect(spoken[SceneShotView.acceptIdentifier] == nil)
+                #expect(spoken[SceneShotView.discardIdentifier] == nil)
+                pane.cancelSceneRequest()
+                host.layoutSubtreeIfNeeded()
+                host.displayIfNeeded()
+                let cancelled = try await Task.detached { try Self.spokenTree(windowTitle: title) }.value
+                #expect(cancelled[SceneShotView.acceptingIdentifier] == nil)
+                #expect(cancelled[SceneShotView.cancelIdentifier] == nil)
+                #expect(cancelled[SceneShotView.acceptIdentifier] == nil)
+                #expect(cancelled[SceneShotView.failureIdentifier]?.contains("The shot is unchanged.") == true)
+                #expect(focusRestorations == 1)
+            } else if validReply {
                 let description = SceneDescription.describe(scene)[.en]
                 #expect(spoken["camstudio.sceneShot.preview"]?.contains(description) == true)
                 #expect(spoken["camstudio.sceneShot.description"]?.contains(description) == true)

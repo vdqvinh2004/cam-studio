@@ -221,6 +221,7 @@ struct SceneApprovalSheet: View {
     let request: SceneApprovalRequest
     let onApprove: (SceneApprovalBatch) -> Void
     let onDecline: () -> Void
+    var allowsApproval = true
     @State private var decided = false
 
     var body: some View {
@@ -257,7 +258,7 @@ struct SceneApprovalSheet: View {
                 Button(String(format: studioText("Approve Up to %d Calls"), request.callCap)) { approve() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(decided)
+                    .disabled(decided || !allowsApproval)
                     .accessibilityLabel(String(format: studioText("Approve Up to %d Calls"), request.callCap))
                     .accessibilityIdentifier("camstudio.sceneApproval.approve")
             }
@@ -286,7 +287,7 @@ struct SceneApprovalSheet: View {
     }
 
     private func approve() {
-        guard !decided else { return }
+        guard !decided, allowsApproval else { return }
         decided = true
         onApprove(SceneApprovalBatch(approving: request))
     }

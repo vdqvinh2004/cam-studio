@@ -314,12 +314,15 @@ private actor CallCounter {
         let scene = CriticFlowFixture.scene(titleY: 0.5)
         _ = try liveModel.present(.init(scene: scene, findings: [CriticFlowFixture.lintFinding], validation: .init()))
         var accepted: [SceneV1] = []
+        var focusRestorations = 0
         let staleHead = UUID()
         let staleView = SceneShotView(model: liveModel, language: .en,
                                       acceptedHead: { staleHead },
-                                      onAccept: { accepted.append($0) })
+                                      onAccept: { accepted.append($0) },
+                                      onRestoreFocus: { focusRestorations += 1 })
         staleView.acceptScene()
         #expect(accepted.isEmpty)
+        #expect(focusRestorations == 1)
         #expect(liveModel.candidate == nil)
         #expect(liveModel.acceptedScene == nil)
         #expect(liveModel.failure == .staleHead)

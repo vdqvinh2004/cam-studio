@@ -28,6 +28,7 @@ import os
 
     @MainActor private(set) var package: ProjectPackage
     @MainActor private(set) var editEpoch = UUID()
+    @MainActor private(set) var isAcceptingScene = false
     @MainActor private var selectedEpisodeID: UUID?
     @MainActor private var openedToken: UUID?
     @MainActor @ObservationIgnored private var writtenTokens = WrittenTokens()
@@ -57,6 +58,14 @@ import os
         guard let episode = activeEpisode else { return [:] }
         return package.sceneShotIssues(for: episode)
     }
+
+    @MainActor func beginSceneAcceptance() -> Bool {
+        guard !isAcceptingScene else { return false }
+        isAcceptingScene = true
+        return true
+    }
+
+    @MainActor func endSceneAcceptance() { isAcceptingScene = false }
 
     @MainActor func selectEpisode(_ id: UUID) {
         guard activeEpisode?.id != id, package.graph.project.episodeIDs.contains(id) else { return }
