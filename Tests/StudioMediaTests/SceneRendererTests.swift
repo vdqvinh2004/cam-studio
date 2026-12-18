@@ -189,18 +189,17 @@ struct SceneRendererTests {
         _ = try verifyTenDraws { try SceneRenderer.render(scene, input: input, language: .en, time: 0.5) }
     }
 
-    @Test("full reference scenes match owner-approved PNG hashes",
-          .disabled("pending-owner-review; full PNG hashes are not pinned yet"),
-          arguments: SceneReferenceFixtures.styles)
-    func fullReferenceGolden(style: String) throws {
-        let scene = try SceneReferenceFixtures.scene(style)
-        let text = try SceneReferenceFixtures.slotTextInput()
-        let input = SceneText.Input(productName: text.productName, lines: text.lines, facts: text.facts)
-        let png = try verifyTenDraws { try SceneRenderer.render(scene, input: input, language: .en, time: 0.5) }
-        let file = SceneReferenceFixtures.mediaFixtureDirectory.appending(path: "approved-png-sha256.json")
-        let goldens = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: file))
-        let approvedHash = try #require(goldens[style])
-        #expect(SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined() == approvedHash)
+    @Test("owner-approved final reference PNGs match pinned SHA-256 hashes")
+    func fullReferenceGolden() throws {
+        let approved = try SceneFinalFrames.approvedHashes()
+        let frames = try SceneFinalFrames.render()
+        #expect(Set(frames.map(\.name)) == Set(approved.keys))
+        for frame in frames {
+            let expected = try #require(approved[frame.name], "missing approved hash for \(frame.name).png")
+            let actual = SceneFinalFrames.sha256Hex(frame.png)
+            #expect(actual == expected,
+                    "Reference \(frame.name).png: rendered SHA-256 \(actual) does not match owner-approved \(expected)")
+        }
     }
 
     // T026: wire to the production line-layout result (the complete shaped line and positioned
