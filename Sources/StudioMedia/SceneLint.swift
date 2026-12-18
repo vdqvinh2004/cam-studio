@@ -13,16 +13,48 @@ public enum SceneLint {
         static let canvas = CGRect(x: 0, y: 0, width: 1080, height: 1920)
     }
 
+    /// Oriented photo dimensions and, when the source has any transparent pixels, a small
+    /// top-to-bottom alpha mask used to measure visible image coverage without decoding per lint.
+    public struct ImageInfo: Codable, Equatable, Sendable {
+        public struct AlphaMask: Codable, Equatable, Sendable {
+            public let width: Int
+            public let height: Int
+            public let values: [UInt8]
+
+            public init(width: Int, height: Int, values: [UInt8]) {
+                self.width = width
+                self.height = height
+                self.values = values
+            }
+        }
+
+        public let pixelWidth: Int
+        public let pixelHeight: Int
+        public let alphaMask: AlphaMask?
+
+        public init(pixelWidth: Int, pixelHeight: Int, alphaMask: AlphaMask? = nil) {
+            self.pixelWidth = pixelWidth
+            self.pixelHeight = pixelHeight
+            self.alphaMask = alphaMask
+        }
+
+        public init(width: Int, height: Int, alphaMask: AlphaMask? = nil) {
+            self.init(pixelWidth: width, pixelHeight: height, alphaMask: alphaMask)
+        }
+    }
+
     public struct Input: Codable, Equatable, Sendable {
         let productName: LocalizedText
         let lines: [String: LocalizedText]
         let facts: [String: LocalizedText]
+        let images: [String: ImageInfo]
 
         public init(productName: LocalizedText, lines: [String: LocalizedText] = [:],
-                    facts: [String: LocalizedText] = [:]) {
+                    facts: [String: LocalizedText] = [:], images: [String: ImageInfo] = [:]) {
             self.productName = productName
             self.lines = lines
             self.facts = facts
+            self.images = images
         }
 
         func resolve(_ slot: SceneTextSlot, language: EditionLanguage) -> String? {
@@ -54,6 +86,51 @@ public enum SceneLint {
             }
             return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
         }
+    }
+
+    /// Builds lint image metadata from admitted package assets and their bytes; invalid or
+    /// absent image records are skipped rather than guessed.
+    public static func imageInfos(assets: [Asset], media: [String: Data]) -> [String: ImageInfo] {
+        var result: [String: ImageInfo] = [:]
+        for asset in assets where asset.kind == .photo {
+            guard let bytes = media[asset.digest], let info = imageInfo(for: asset, bytes: bytes) else { continue }
+            result[asset.digest] = info
+        }
+        return result
+    }
+
+    public static func imageInfo(for asset: Asset, bytes: Data) -> ImageInfo? {
+        guard asset.kind == .photo,
+              let dimensions = try? MediaAdmission.photoDimensions(bytes),
+              dimensions.width > 0, dimensions.height > 0 else { return nil }
+        guard asset.format == .png else {
+            return ImageInfo(pixelWidth: dimensions.width, pixelHeight: dimensions.height)
+        }
+        guard let image = try? MediaAdmission.preparedPhoto(bytes, maxPixelSize: 64) else { return nil }
+        return ImageInfo(pixelWidth: dimensions.width, pixelHeight: dimensions.height,
+                         alphaMask: alphaMask(of: image))
+    }
+
+    private static func alphaMask(of image: CGImage) -> ImageInfo.AlphaMask? {
+        let width = image.width, height = image.height
+        guard width > 0, height > 0 else { return nil }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: &pixels, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var values = [UInt8](repeating: 0, count: width * height)
+        var visible = 0
+        for index in 0..<(width * height) {
+            let alpha = pixels[index * 4 + 3]
+            if alpha > 0 {
+                values[index] = 1
+                visible += 1
+            }
+        }
+        return visible == width * height ? nil : ImageInfo.AlphaMask(width: width, height: height, values: values)
     }
 
     public static func findings(in scene: SceneV1, input: Input) -> [Finding] {
@@ -123,7 +200,7 @@ public enum SceneLint {
                 let total = CoverageCanvas.samples * CoverageCanvas.samples
                 for other in scene.nodes.dropFirst(index + 1) where other.kind != .text && other.kind != .particles {
                     mask.clear()
-                    mask.draw(other)
+                    mask.draw(other, images: input.images)
                     let covered = mask.mask.reduce(0) { $0 + ($1 ? 1 : 0) }
                     if CGFloat(covered) / CGFloat(total) > Policy.maxTextOverlapFraction {
                         result.append(finding(.overlap, nodeID: node.id,
@@ -187,7 +264,7 @@ public enum SceneLint {
             return result
         }
 
-        func draw(_ node: SceneNode) {
+        func draw(_ node: SceneNode, images: [String: ImageInfo]) {
             guard !isAlwaysTransparent(node) else { return }
             context.saveGState()
             defer { context.restoreGState() }
@@ -257,8 +334,7 @@ public enum SceneLint {
                     }
                 }
             case .image:
-                // Lint has no pixel alpha for cleared image assets, so images are not counted as cover.
-                return
+                drawImage(node, images: images)
             case .character:
                 guard let x = node.x, let y = node.y, let size = node.size else { return }
                 let boxWidth = CGFloat(size) * canvas.width
@@ -267,6 +343,70 @@ public enum SceneLint {
                 context.setFillColor(white(alpha: 1))
                 context.fill(box)
             }
+        }
+
+        private func drawImage(_ node: SceneNode, images: [String: ImageInfo]) {
+            guard let x = node.x, let y = node.y, let w = node.w, let h = node.h else { return }
+            let box = CGRect(x: x * canvas.width, y: y * canvas.height,
+                             width: w * canvas.width, height: h * canvas.height)
+            guard box.width > 0, box.height > 0 else { return }
+            let info = node.assetDigest.flatMap { images[$0] }
+            let contain = (node.fit ?? .cover) == .contain
+            let aspect: CGFloat
+            if let info, info.pixelWidth > 0, info.pixelHeight > 0 {
+                aspect = CGFloat(info.pixelWidth) / CGFloat(info.pixelHeight)
+            } else if contain {
+                // shortcut: unknown contain metadata assumes 16:9; production supplies dimensions.
+                aspect = 16.0 / 9.0
+            } else {
+                aspect = box.width / box.height
+            }
+            let boxAspect = box.width / box.height
+            let target: CGRect
+            if contain {
+                if aspect > boxAspect {
+                    let width = box.width, height = width / aspect
+                    target = CGRect(x: box.minX, y: box.midY - height / 2, width: width, height: height)
+                } else {
+                    let height = box.height, width = height * aspect
+                    target = CGRect(x: box.midX - width / 2, y: box.minY, width: width, height: height)
+                }
+            } else if aspect > boxAspect {
+                let height = box.height, width = height * aspect
+                target = CGRect(x: box.midX - width / 2, y: box.minY, width: width, height: height)
+            } else {
+                let width = box.width, height = width / aspect
+                target = CGRect(x: box.minX, y: box.midY - height / 2, width: width, height: height)
+            }
+            context.saveGState()
+            defer { context.restoreGState() }
+            context.clip(to: box)
+            if let mask = info?.alphaMask {
+                guard let maskImage = Self.maskImage(mask) else { return }
+                context.interpolationQuality = .none
+                context.draw(maskImage, in: target)
+            } else {
+                context.setFillColor(white(alpha: 1))
+                context.fill(target)
+            }
+        }
+
+        private static func maskImage(_ mask: ImageInfo.AlphaMask) -> CGImage? {
+            let width = mask.width, height = mask.height
+            guard width > 0, height > 0, mask.values.count == width * height else { return nil }
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            for index in 0..<(width * height) where mask.values[index] != 0 {
+                pixels[index * 4] = 255
+                pixels[index * 4 + 1] = 255
+                pixels[index * 4 + 2] = 255
+                pixels[index * 4 + 3] = 255
+            }
+            let data = Data(pixels)
+            guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+            return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                           bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                           bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                           provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         }
 
         private func paint(_ path: CGPath, _ node: SceneNode) {
@@ -293,6 +433,14 @@ public enum SceneLint {
         }
     }
 
+    private static func isFaintShape(_ node: SceneNode, palette: [String]) -> Bool {
+        guard node.kind != .character, node.kind != .image else { return false }
+        var alpha: CGFloat = 0
+        if let fill = node.fill, let color = parseColor(fill, palette: palette) { alpha = max(alpha, color.a) }
+        if let stroke = node.stroke, let color = parseColor(stroke, palette: palette) { alpha = max(alpha, color.a) }
+        return alpha < 0.5
+    }
+
     private static func isAlwaysTransparent(_ node: SceneNode) -> Bool {
         guard let track = node.anim.first(where: { $0.prop == "opacity" }) else { return false }
         var sawNumber = false
@@ -314,9 +462,8 @@ public enum SceneLint {
             let members: [Int]
             let memberSet: Set<Int>
             let lastIndex: Int
-            let fullRect: Bool
             let minVisibleArea: CGFloat
-            let characterSubjectOnly: Bool
+            let figureGroup: Bool
         }
         let shapeKinds: Set<SceneNode.Kind> = [.rect, .ellipse, .poly, .path, .pixelGrid, .gradient]
         var targets: [Target] = []
@@ -328,7 +475,7 @@ public enum SceneLint {
                                             : ("the character \(node.id)", "nhân vật \(node.id)")
             targets.append(Target(en: kind.0, vi: kind.1, bounds: bounds,
                                   members: [index], memberSet: [index], lastIndex: index,
-                                  fullRect: true, minVisibleArea: 0, characterSubjectOnly: false))
+                                  minVisibleArea: 0, figureGroup: false))
         }
         if scene.style == .review,
            let firstText = scene.nodes.firstIndex(where: { $0.kind == .text }) {
@@ -344,7 +491,7 @@ public enum SceneLint {
             if let box = unionBox(boxes), let last = members.max(), box.width > 0, box.height > 0 {
                 targets.append(Target(en: "the hero product", vi: "sản phẩm chính", bounds: box,
                                       members: members, memberSet: Set(members), lastIndex: last,
-                                      fullRect: false, minVisibleArea: 0, characterSubjectOnly: false))
+                                      minVisibleArea: 0, figureGroup: false))
             }
         }
         // Large contiguous figures (for example the flat chef) are drawn as many shapes between
@@ -363,7 +510,7 @@ public enum SceneLint {
                   box.width * box.height >= canvas.width * canvas.height * 0.05 else { return }
             targets.append(Target(en: "the figure group", vi: "nhóm hình nhân vật", bounds: box,
                                   members: runMembers, memberSet: Set(runMembers), lastIndex: runLast,
-                                  fullRect: false, minVisibleArea: 0.05, characterSubjectOnly: true))
+                                  minVisibleArea: 0.05, figureGroup: true))
         }
         for (index, node) in scene.nodes.enumerated() {
             guard shapeKinds.contains(node.kind),
@@ -389,14 +536,9 @@ public enum SceneLint {
             let region = target.bounds.intersection(canvas)
             guard region.width > 0, region.height > 0,
                   let raster = CoverageCanvas(region: region, canvas: canvas, palette: palette) else { continue }
-            let targetMask: [Bool]
-            if target.fullRect {
-                targetMask = [Bool](repeating: true, count: CoverageCanvas.samples * CoverageCanvas.samples)
-            } else {
-                raster.clear()
-                for member in target.members { raster.draw(scene.nodes[member]) }
-                targetMask = raster.mask
-            }
+            raster.clear()
+            for member in target.members { raster.draw(scene.nodes[member], images: input.images) }
+            let targetMask = raster.mask
             let targetCount = targetMask.reduce(0) { $0 + ($1 ? 1 : 0) }
             guard targetCount > 0 else { continue }
             if target.minVisibleArea > 0 {
@@ -405,10 +547,12 @@ public enum SceneLint {
             }
             for (index, node) in scene.nodes.enumerated() where index > target.lastIndex {
                 guard node.kind != .text, node.kind != .particles,
-                      !(target.characterSubjectOnly && node.kind != .character),
                       !target.memberSet.contains(index), !reported.contains(index) else { continue }
+                if let bounds = nodeBounds(node, input: input, palette: palette, canvas: canvas),
+                   bounds.width >= canvas.width * 0.9 || bounds.height >= canvas.height * 0.9 { continue }
+                if target.figureGroup, isFaintShape(node, palette: palette) { continue }
                 raster.clear()
-                raster.draw(node)
+                raster.draw(node, images: input.images)
                 let subjectMask = raster.mask
                 var covered = 0
                 for sample in targetMask.indices where targetMask[sample] && subjectMask[sample] { covered += 1 }

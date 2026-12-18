@@ -482,8 +482,9 @@ struct ReviewProviderClient: Sendable {
                                            baseRevisionID: base.id, style: style, inputs: inputs, context: context)
         let productName = episode.brief.productName
         let slots = episode.sceneTextSlots(approvedFacts: canon?.productFacts ?? [])
+        let images = SceneLint.imageInfos(assets: assets, media: document.package.media)
         let lintInput = SceneLint.Input(productName: LocalizedText(en: productName, vi: productName),
-                                        lines: slots.lines, facts: slots.facts)
+                                        lines: slots.lines, facts: slots.facts, images: images)
         return SceneApprovalPreparation(request: request, lintInput: lintInput)
     }
 

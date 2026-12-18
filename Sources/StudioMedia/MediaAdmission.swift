@@ -201,10 +201,16 @@ public enum MediaAdmission {
         return (info.format, try fullPhoto(info))
     }
 
+    /// Oriented pixel dimensions of an admitted photo from its headers only.
+    static func photoDimensions(_ bytes: Data) throws -> (width: Int, height: Int) {
+        let info = try photoSource(bytes)
+        return info.orientation > 4 ? (info.height, info.width) : (info.width, info.height)
+    }
+
     /// Pixel aspect of an admitted photo without publishing a full image beyond the requested bound.
     static func photoAspectRatio(_ bytes: Data) throws -> Double {
         let info = try photoSource(bytes)
-        return Double(info.width) / Double(info.height)
+        return info.orientation > 4 ? Double(info.height) / Double(info.width) : Double(info.width) / Double(info.height)
     }
 
     /// Decode once per distinct asset for a frame, bounded to the largest pixels nodes can sample.

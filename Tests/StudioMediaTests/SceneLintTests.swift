@@ -100,8 +100,18 @@ struct SceneLintFixtureTests {
 
 private func makeInput(productName: LocalizedText = LintFixtures.shortText,
                        lines: [String: LocalizedText] = [:],
-                       facts: [String: LocalizedText] = [:]) -> SceneLint.Input {
-    SceneLint.Input(productName: productName, lines: lines, facts: facts)
+                       facts: [String: LocalizedText] = [:],
+                       images: [String: SceneLint.ImageInfo] = [:]) -> SceneLint.Input {
+    SceneLint.Input(productName: productName, lines: lines, facts: facts, images: images)
+}
+
+private func admittedLintImage(_ bytes: Data) throws -> (asset: Asset, info: SceneLint.ImageInfo) {
+    let asset = Asset(digest: Asset.sha256(of: bytes), kind: .photo, format: .png,
+                      provenance: .init(origin: .userImport, source: "Synthetic fixture", rights: "Test-owned"),
+                      exportUse: .cleared)
+    let admitted = try MediaAdmission.admit(asset, bytes: bytes)
+    let info = try #require(SceneLint.imageInfo(for: admitted.asset, bytes: admitted.bytes))
+    return (admitted.asset, info)
 }
 
 private func findings(_ scene: SceneV1, _ input: SceneLint.Input) -> [Finding] {
@@ -232,12 +242,13 @@ struct SceneLintBehaviourTests {
         expectBilingualLintFindings(productFindings)
         #expect(productFindings.contains { $0.kind == .overlap && $0.nodeID == "hero" })
 
+        let admitted = try admittedLintImage(try fixturePhoto(.png))
         let image = SceneNode(id: "photo", kind: .image, x: 0.2, y: 0.2, w: 0.4, h: 0.4,
-                              assetDigest: "sha256:" + String(repeating: "0", count: 64))
+                              assetDigest: admitted.asset.digest)
         let occluder = SceneNode(id: "panel", kind: .rect, x: 0.25, y: 0.25, w: 0.3, h: 0.3,
                                  fill: "#000000")
         let imageScene = SceneV1(style: .flat, nodes: [image, occluder])
-        let imageFindings = findings(imageScene, makeInput())
+        let imageFindings = findings(imageScene, makeInput(images: [admitted.asset.digest: admitted.info]))
         expectBilingualLintFindings(imageFindings)
         #expect(imageFindings.contains { $0.kind == .overlap && $0.nodeID == "panel" })
     }
@@ -279,6 +290,72 @@ struct SceneLintBehaviourTests {
         let result = findings(SceneV1(style: .flat, nodes: [character, panel]), makeInput())
         expectBilingualLintFindings(result)
         #expect(result.contains { $0.kind == .overlap && $0.nodeID == "panel" })
+    }
+
+    @Test("an opaque image occludes text and a character like visible pixels")
+    func opaqueImageOverTextAndCharacter() throws {
+        let admitted = try admittedLintImage(try fixturePhoto(.png))
+        let input = makeInput(images: [admitted.asset.digest: admitted.info])
+        let image = SceneNode(id: "photo", kind: .image, x: 0.2, y: 0.2, w: 0.6, h: 0.6,
+                              assetDigest: admitted.asset.digest)
+        let title = LintFixtures.text("title")
+        let titleScene = SceneV1(style: .review, nodes: [title, image])
+        let titleFindings = findings(titleScene, input)
+        expectBilingualLintFindings(titleFindings)
+        #expect(titleFindings.contains { $0.kind == .overlap && $0.nodeID == "title" })
+
+        let back = SceneNode(id: "juno", kind: .character, x: 0.2, y: 0.2, size: 0.3,
+                             ref: "mira", pose: "idle", expression: "neutral")
+        let characterScene = SceneV1(style: .flat, nodes: [back, image])
+        let characterFindings = findings(characterScene, input)
+        expectBilingualLintFindings(characterFindings)
+        #expect(characterFindings.contains { $0.kind == .overlap && $0.nodeID == "photo" })
+    }
+
+    @Test("an opaque rect over the flat chef figure group reports object overlap")
+    func opaqueRectOverFigureGroup() throws {
+        let flat = try SceneReferenceFixtures.scene("flat")
+        let block = LintFixtures.rect("block", x: 0.1, y: 0.1, w: 0.6, h: 0.6, fill: "#000000")
+        let covered = SceneV1(style: flat.style, palette: flat.palette,
+                              background: flat.background, lowres: flat.lowres,
+                              nodes: flat.nodes + [block], camera: flat.camera, effects: flat.effects)
+        let result = findings(covered, makeInput())
+        expectBilingualLintFindings(result)
+        #expect(result.contains { $0.kind == .overlap && $0.nodeID == "block" })
+    }
+
+    @Test("a contain image target measures only its drawn letterboxed rect")
+    func containImageTargetMeasuresDrawnRect() throws {
+        let bytes = try fixturePhoto(.png, width: 160, height: 90)
+        let admitted = try admittedLintImage(bytes)
+        let infos = SceneLint.imageInfos(assets: [admitted.asset], media: [admitted.asset.digest: bytes])
+        let input = makeInput(images: infos)
+        let image = SceneNode(id: "photo", kind: .image, x: 0.4, y: 0.1, w: 0.2, h: 0.8,
+                              assetDigest: admitted.asset.digest, fit: .contain)
+        let above = LintFixtures.rect("above", x: 0.4, y: 0.1, w: 0.2, h: 0.3, fill: "#000000")
+        let aboveFindings = findings(SceneV1(style: .flat, nodes: [image, above]), input)
+        expectBilingualLintFindings(aboveFindings)
+        #expect(!aboveFindings.contains { $0.kind == .overlap })
+
+        let band = LintFixtures.rect("band", x: 0.4, y: 0.4, w: 0.2, h: 0.2, fill: "#000000")
+        let bandFindings = findings(SceneV1(style: .flat, nodes: [image, band]), input)
+        expectBilingualLintFindings(bandFindings)
+        #expect(bandFindings.contains { $0.kind == .overlap && $0.nodeID == "band" })
+    }
+
+    @Test("an empty transparent image does not count as cover or target")
+    func transparentImageCoverage() {
+        let digest = "sha256:" + String(repeating: "0", count: 64)
+        let clear = SceneLint.ImageInfo(pixelWidth: 20, pixelHeight: 12,
+                                        alphaMask: .init(width: 2, height: 2, values: [0, 0, 0, 0]))
+        let input = makeInput(images: [digest: clear])
+        let image = SceneNode(id: "photo", kind: .image, x: 0.2, y: 0.2, w: 0.4, h: 0.4,
+                              assetDigest: digest)
+        let rect = LintFixtures.rect("panel", x: 0.2, y: 0.2, w: 0.4, h: 0.4, fill: "#000000")
+        #expect(!findings(SceneV1(style: .flat, nodes: [image, rect]), input)
+            .contains { $0.kind == .overlap })
+        #expect(!findings(SceneV1(style: .review, nodes: [LintFixtures.text("title"), image]), input)
+            .contains { $0.kind == .overlap })
     }
 
     @Test("a host character over the flat chef figure group reports object overlap")
