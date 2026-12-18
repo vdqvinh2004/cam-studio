@@ -475,4 +475,119 @@ private final class HeldCommitCoordinator: NSFileCoordinator, @unchecked Sendabl
         #expect(ReviewExportController().readiness(in: document, workspace: ReviewWorkspace()) == .blocked(.invalidCut))
         #expect(ReviewWorkspace().exportRequest(in: document) == nil)
     }
+
+    /// Finding 3: an unknown stored report reason opens the package, marks only that shot, and is preserved on re-save.
+    @Test func unknownStoredValidationReasonOpensAndPreservesPayloadOnSave() throws {
+        let factID = UUID()
+        let (package, episode) = try Review4Fixture.scenePackage(scene: Review4Fixture.scene(factID: factID),
+                                                                sceneValidation: ValidationReport(), factID: factID)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "UnknownReason.camstudio", directoryHint: .isDirectory)
+        _ = try ProjectPackageIO.save(package, to: url, expecting: nil)
+        let ref = try #require(package.graph.revisions.first { $0.id == package.graph.project.headRevisionID }?.snapshot.episodes.first)
+        let episodeURL = url.appending(path: "episodes/\(ref.episodeID.uuidString.lowercased())/\(ref.revisionID.uuidString.lowercased()).json")
+        func shotsJSON() throws -> [[String: Any]] {
+            let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: episodeURL)) as? [String: Any])
+            return try #require(object["shots"] as? [[String: Any]])
+        }
+        let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: episodeURL)) as? [String: Any])
+        var shots = try #require(object["shots"] as? [[String: Any]])
+        shots[0]["sceneValidation"] = ["issues": [["path": "nodes", "reason": "obsoleteReason"]]]
+        var tampered = object
+        tampered["shots"] = shots
+        try JSONSerialization.data(withJSONObject: tampered, options: [.sortedKeys]).write(to: episodeURL, options: .atomic)
+
+        let reopened = try ProjectPackageIO.read(from: url)
+        let document = StudioDocument(package: reopened)
+        let invalidShot = try #require(episode.shots.first)
+        let reopenedShot = try #require(reopened.episodes.values.first { $0.id == episode.id }?.shots.first)
+        #expect(reopenedShot.sceneValidation == nil)
+        #expect(document.sceneShotIssues[invalidShot.id] == .storedValidationMismatch)
+        #expect(document.sceneShotIssues.count == 1)
+        for shot in episode.shots.dropFirst() { #expect(document.sceneShotIssues[shot.id] == nil) }
+        _ = try ProjectPackageIO.save(reopened, to: url, expecting: reopened.graph.project.saveToken)
+        let savedValidation = try #require(try shotsJSON().first?["sceneValidation"] as? [String: Any])
+        let savedIssues = try #require(savedValidation["issues"] as? [[String: Any]])
+        #expect(savedIssues.count == 1)
+        #expect(savedIssues.first?["reason"] as? String == "obsoleteReason")
+        #expect(savedIssues.first?["path"] as? String == "nodes")
+        let readAgain = try ProjectPackageIO.read(from: url)
+        #expect(StudioDocument(package: readAgain).sceneShotIssues[invalidShot.id] == .storedValidationMismatch)
+    }
+
+    /// Finding 4: repairing the active head clears the older revision's issue; undo restores it and redo clears it again.
+    @Test func repairedHeadIsNotBlockedByInvalidOlderRevision() async throws {
+        try await StyleRelease.$override.withValue([.review: true]) {
+            let base = try exportFixturePackage()
+            let ref = try #require(base.graph.revisions.first { $0.id == base.graph.project.headRevisionID }?.snapshot.episodes.first)
+            let episode = try #require(base.episodes[ref])
+            let originalShot = try #require(episode.shots.first)
+            let failingScene = Review4Fixture.scene(factID: UUID())
+            var shots = episode.shots
+            shots[0] = Shot(id: originalShot.id, range: originalShot.range,
+                            visual: .init(template: .scene, palette: originalShot.visual.palette,
+                                          layers: [.scene(failingScene)],
+                                          keyframes: failingScene.cameraKeyframes(frameCount: originalShot.range.end - originalShot.range.start)),
+                            sceneValidation: nil)
+            let failing = Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID,
+                                  shots: shots, editions: episode.editions)
+            let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let url = root.appending(path: "LegacyFail.camstudio", directoryHint: .isDirectory)
+            _ = try ProjectPackageIO.save(try packageWithEpisode(failing, extending: base), to: url, expecting: nil)
+            let reopened = try ProjectPackageIO.read(from: url)
+            let document = StudioDocument(package: reopened)
+            let shotID = originalShot.id
+            let workspace = ReviewWorkspace()
+            workspace.language = .en
+            let exporter = ReviewExportController()
+            #expect(document.sceneShotIssues[shotID] != nil)
+            #expect(exporter.readiness(in: document, workspace: workspace) == .blocked(.invalidCut))
+            #expect(workspace.exportRequest(in: document) == nil)
+
+            let session = ReviewSession()
+            let proposal = try Review4Fixture.prepare(session: session, document: document, shotID: shotID)
+            let replacement = SceneV1(style: .review, palette: ["#101010", "#F5F5F5"],
+                                      background: .init(top: "p0", bottom: "p0"),
+                                      nodes: [
+                                          .init(id: "bg", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "p0"),
+                                          .init(id: "name", kind: .text, x: 0.5, y: 0.5, slot: .productName,
+                                                size: 0.03, color: "p1", align: .center, weight: .regular),
+                                      ])
+            try await Review4Fixture.confirm(session: session, proposal: proposal, scene: replacement, in: document)
+            let candidate = try #require(session.sceneCandidate)
+            let undo = UndoManager()
+            undo.groupsByEvent = false
+            undo.beginUndoGrouping()
+            let accept = try #require(session.acceptSceneCandidate(candidate, in: document, undo: undo,
+                                                                   studioActivity: StudioActivity()))
+            await accept.value
+            undo.endUndoGrouping()
+            #expect(session.sceneStatus == .accepted)
+            #expect(document.activeEpisode?.shots.first?.id == shotID)
+            #expect(document.sceneShotIssues.isEmpty)
+            guard case .ready = exporter.readiness(in: document, workspace: workspace) else {
+                return #expect(Bool(false), "expected repaired head to be export ready")
+            }
+            #expect(workspace.exportRequest(in: document) != nil)
+            #expect(document.package.episodes[ref]?.shots.first?.sceneValidation == nil)
+
+            undo.undo()
+            #expect(document.head?.id == reopened.graph.project.headRevisionID)
+            #expect(document.sceneShotIssues[shotID] != nil)
+            #expect(exporter.readiness(in: document, workspace: workspace) == .blocked(.invalidCut))
+            #expect(workspace.exportRequest(in: document) == nil)
+
+            undo.redo()
+            #expect(document.head?.id != reopened.graph.project.headRevisionID)
+            #expect(document.sceneShotIssues.isEmpty)
+            guard case .ready = exporter.readiness(in: document, workspace: workspace) else {
+                return #expect(Bool(false), "expected redone repair to be export ready")
+            }
+            #expect(workspace.exportRequest(in: document) != nil)
+        }
+    }
 }

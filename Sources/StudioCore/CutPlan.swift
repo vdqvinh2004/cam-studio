@@ -101,12 +101,52 @@ public struct ShotVisual: Codable, Equatable, Sendable {
     }
 }
 
+/// Any JSON value preserved when a stored scene validation report cannot be decoded as ValidationReport.
+package enum StoredSceneValidationJSON: Codable, Equatable, Sendable {
+    case null
+    case bool(Bool)
+    case integer(Int)
+    case number(Double)
+    case string(String)
+    case array([Self])
+    case object([String: Self])
+
+    package init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() { self = .null }
+        else if let value = try? container.decode(Bool.self) { self = .bool(value) }
+        else if let value = try? container.decode(Int.self) { self = .integer(value) }
+        else if let value = try? container.decode(Double.self) { self = .number(value) }
+        else if let value = try? container.decode(String.self) { self = .string(value) }
+        else if let value = try? container.decode([Self].self) { self = .array(value) }
+        else { self = .object(try container.decode([String: Self].self)) }
+    }
+
+    package func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .null: try container.encodeNil()
+        case let .bool(value): try container.encode(value)
+        case let .integer(value): try container.encode(value)
+        case let .number(value): try container.encode(value)
+        case let .string(value): try container.encode(value)
+        case let .array(value): try container.encode(value)
+        case let .object(value): try container.encode(value)
+        }
+    }
+}
+
 public struct Shot: Codable, Equatable, Sendable {
     public let id: UUID
     public let range: FrameRange
     public let visual: ShotVisual
     public let renderAssetDigest: String?
     public let sceneValidation: ValidationReport?
+    package let unreadableSceneValidation: StoredSceneValidationJSON?
+
+    enum CodingKeys: String, CodingKey {
+        case id, range, visual, renderAssetDigest, sceneValidation
+    }
 
     public init(id: UUID, range: FrameRange, visual: ShotVisual, renderAssetDigest: String? = nil,
                 sceneValidation: ValidationReport? = nil) {
@@ -115,7 +155,42 @@ public struct Shot: Codable, Equatable, Sendable {
         self.visual = visual
         self.renderAssetDigest = renderAssetDigest
         self.sceneValidation = sceneValidation
+        unreadableSceneValidation = nil
     }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        range = try container.decode(FrameRange.self, forKey: .range)
+        visual = try container.decode(ShotVisual.self, forKey: .visual)
+        renderAssetDigest = try container.decodeIfPresent(String.self, forKey: .renderAssetDigest)
+        var report: ValidationReport?
+        var unreadable: StoredSceneValidationJSON?
+        if container.contains(.sceneValidation), try container.decodeNil(forKey: .sceneValidation) == false {
+            do {
+                report = try container.decode(ValidationReport.self, forKey: .sceneValidation)
+            } catch {
+                unreadable = try container.decode(StoredSceneValidationJSON.self, forKey: .sceneValidation)
+            }
+        }
+        sceneValidation = report
+        unreadableSceneValidation = unreadable
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(range, forKey: .range)
+        try container.encode(visual, forKey: .visual)
+        try container.encodeIfPresent(renderAssetDigest, forKey: .renderAssetDigest)
+        if let unreadableSceneValidation {
+            try container.encode(unreadableSceneValidation, forKey: .sceneValidation)
+        } else {
+            try container.encodeIfPresent(sceneValidation, forKey: .sceneValidation)
+        }
+    }
+
+    package var hasUnreadableSceneValidation: Bool { unreadableSceneValidation != nil }
 }
 
 public struct ScriptLine: Codable, Equatable, Sendable {

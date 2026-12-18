@@ -53,7 +53,10 @@ import os
         return package.episodes[ref]
     }
 
-    @MainActor var sceneShotIssues: [UUID: SceneShotIssue] { package.sceneShotIssues }
+    @MainActor var sceneShotIssues: [UUID: SceneShotIssue] {
+        guard let episode = activeEpisode else { return [:] }
+        return package.sceneShotIssues(for: episode)
+    }
 
     @MainActor func selectEpisode(_ id: UUID) {
         guard activeEpisode?.id != id, package.graph.project.episodeIDs.contains(id) else { return }

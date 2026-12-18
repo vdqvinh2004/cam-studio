@@ -33,7 +33,8 @@ struct ProjectPackage: Sendable {
             try episode.validateDraft(expectedBrief: episode.brief, approvedFacts: approved.productFacts, assets: graph.assets,
                                       characters: approved.characters, requirePairedScriptLines: episode.hasSceneShot,
                                       validateScenes: false)
-            for shot in episode.shots where shot.visual.template != .scene && shot.sceneValidation != nil {
+            for shot in episode.shots where shot.visual.template != .scene
+                && (shot.sceneValidation != nil || shot.hasUnreadableSceneValidation) {
                 throw ProjectPackageIO.Issue.invalidLayout
             }
         }
@@ -59,14 +60,6 @@ enum SceneShotIssue: Equatable, Sendable {
 extension ProjectPackage {
     /// Scene shots with a missing and failing validation or a stored report inconsistent with the scene.
     /// Missing passing reports are restored by `restoreMissingSceneValidation` on read.
-    var sceneShotIssues: [UUID: SceneShotIssue] {
-        var issues: [UUID: SceneShotIssue] = [:]
-        for episode in episodes.values {
-            issues.merge(sceneShotIssues(for: episode)) { _, new in new }
-        }
-        return issues
-    }
-
     func sceneShotIssues(for episode: Episode) -> [UUID: SceneShotIssue] {
         guard let canon = canon.first(where: { $0.id == episode.canonRevisionID }),
               let approved = try? canon.approved(assets: graph.assets) else { return [:] }
@@ -75,6 +68,10 @@ extension ProjectPackage {
         var issues: [UUID: SceneShotIssue] = [:]
         for shot in episode.shots {
             guard let scene = shot.sceneLayer else { continue }
+            if shot.hasUnreadableSceneValidation {
+                issues[shot.id] = .storedValidationMismatch
+                continue
+            }
             let computed = SceneValidator.validate(scene, context: context, mode: .draft)
             if let stored = shot.sceneValidation {
                 if stored != computed { issues[shot.id] = .storedValidationMismatch }
@@ -96,7 +93,8 @@ extension ProjectPackage {
                                                           characters: approved.characters)
             var shots = episode.shots
             var changed = false
-            for index in shots.indices where shots[index].sceneValidation == nil {
+            for index in shots.indices where shots[index].sceneValidation == nil
+                && !shots[index].hasUnreadableSceneValidation {
                 guard let scene = shots[index].sceneLayer else { continue }
                 let report = SceneValidator.validate(scene, context: context, mode: .draft)
                 guard report.isPass else { continue }
