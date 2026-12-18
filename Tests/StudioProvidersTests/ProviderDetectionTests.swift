@@ -139,6 +139,24 @@ private struct FakeInstallations {
     #expect(!injectedStore.contains(route: still, version: "2.1.351", executable: identity))
 }
 
+@Test func stillQualificationIsBuiltInOnlyAndPinsTheModel() throws {
+    let files = try FakeInstallations()
+    defer { files.folder.clean() }
+    let binary = try files.install(.codex, version: "0.178.0")
+    let executable = try #require(ExecutableIdentity.inspect(binary))
+    let route = try #require(ProviderRoute(provider: .codex, capability: .still))
+    let exact = try #require(RuntimeQualificationStore.record(for: route, version: "0.178.0", executable: executable))
+    #expect(exact.model == "gpt-6.2-sol")
+    #expect(RuntimeQualificationStore.builtIn.contains(.init(vendor: "codex", capability: "still", version: "0.178.0",
+        binarySHA256: "0c74a23811249746933bfb63fa345d14486cd88f199701b600ea503466e27532", policyRevision: 1, model: exact.model)))
+    let store = RuntimeQualificationStore(storage: files.folder.root, builtIns: [])
+    #expect(!store.record(RuntimeInstallation(executable: executable, version: "0.178.0", native: .codex), for: route))
+    var wrong = exact
+    wrong.model = "gpt-5.5"
+    #expect(!RuntimeQualificationStore(storage: files.folder.root, builtIns: [wrong]).contains(route: route, version: "0.178.0", executable: executable))
+    #expect(RuntimeQualificationStore(storage: files.folder.root, builtIns: [exact]).contains(route: route, version: "0.178.0", executable: executable))
+}
+
 @Test func staleOrCorruptStoredQualificationNeverEnablesRoute() async throws {
     let files = try FakeInstallations()
     defer { files.folder.clean() }

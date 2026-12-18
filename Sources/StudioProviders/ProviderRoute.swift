@@ -48,17 +48,20 @@ public enum ProviderPurpose: Sendable {
 /// Current Settings choices. Rebuild from the current preferences for every operation.
 /// `paidFallbackDisabled` is the user's explicit confirmation of no vendor paid rollover,
 /// not a statement inferred from CLI presence or the absence of an API key.
-public struct ProviderAuthorization: Sendable {
+public struct ProviderAuthorization: Equatable, Sendable {
     public let route: ProviderRoute
     public let termsRead: Bool
     public let enabled: Bool
     public let paidFallbackDisabled: Bool
+    public let cliIdentity: ProviderCLIIdentity?
 
-    public init(route: ProviderRoute, termsRead: Bool, enabled: Bool, paidFallbackDisabled: Bool) {
+    public init(route: ProviderRoute, termsRead: Bool, enabled: Bool, paidFallbackDisabled: Bool,
+                cliIdentity: ProviderCLIIdentity? = nil) {
         self.route = route
         self.termsRead = termsRead
         self.enabled = enabled
         self.paidFallbackDisabled = paidFallbackDisabled
+        self.cliIdentity = cliIdentity
     }
 
     func failure(for route: ProviderRoute) -> ProviderFailure? {

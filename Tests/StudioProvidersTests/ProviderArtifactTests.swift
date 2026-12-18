@@ -181,7 +181,13 @@ private let planContext = ProviderPlanContext(episodeID: episodeID, canonRevisio
     let service = ProviderQualificationService(process: process, testExecutable: executable, version: "0.179.0")
     let probe = try await service.prepare(operation.route, authorization: authorization).get()
     _ = try await service.qualify(probe, authorization: authorization, consent: ProviderConsent(approving: probe.operation)).get()
-    #expect(try await fixture.plan(operation, consent: approval, context: planContext, authorization: authorization).get().shots.count == 3)
+    let wrongVersion = ProviderCLIIdentity(executable: executable, version: "0.179.1")
+    let stale = ProviderAuthorization(route: operation.route, termsRead: true, enabled: true,
+                                      paidFallbackDisabled: true, cliIdentity: wrongVersion)
+    #expect(await fixture.plan(operation, consent: approval, context: planContext, authorization: stale).failure == .notCleared)
+    let attested = ProviderAuthorization(route: operation.route, termsRead: true, enabled: true,
+                                        paidFallbackDisabled: true, cliIdentity: probe.identity)
+    #expect(try await fixture.plan(operation, consent: approval, context: planContext, authorization: attested).get().shots.count == 3)
 }
 
 private func syntheticPNG() throws -> Data {
@@ -212,18 +218,35 @@ private func syntheticPNG() throws -> Data {
     let authorization = ProviderAuthorization(route: operation.route, termsRead: true, enabled: true, paidFallbackDisabled: true)
     #expect(await CodexStills(storage: files.root).generate(operation, consent: ProviderConsent(approving: operation),
                                                           references: [], authorization: authorization).failure == .notCleared)
-    let output = "output/result.png"
-    let copy = "/bin/cp '\(input.path)' '\(output)'"
+    let generated = ".codex/generated_images"
+    let thread = "\(generated)/fake-still-thread"
+    let output = "\(thread)/image-call.png"
+    let mkdir = "/bin/mkdir -p '\(thread)' && "
+    let copy = mkdir + "/bin/cp '\(input.path)' '\(output)'"
+    let turn = try record(["type": "turn.started"])
+    func withExtra(_ item: [String: String]) throws -> String {
+        stream.replacingOccurrences(of: turn, with: turn + (try record(["type": "item.completed", "item": item])))
+    }
+    let withExec = try withExtra(["type": "tool_call", "id": "other", "tool": "exec"])
+    let withShell = try withExtra(["type": "command_execution", "id": "other"])
+    let withWeb = try withExtra(["type": "web_search", "id": "other"])
+    let withRepeat = try withExtra(["type": "tool_call", "id": "repeat", "tool": "image_generation"])
+    #expect(withExec != stream)
     let rights = StillOutputRights(model: "fixture-image-model", record: "fixture rights; not live evidence")
     let variants: [(String, String, StillOutputRights?, ProviderFailure?)] = [
         (copy, stream, rights, nil), (copy, stream, nil, .notCleared),
+        (copy, withExec, rights, .invalidOutput), (copy, withShell, rights, .invalidOutput),
+        (copy, withWeb, rights, .invalidOutput), (copy, withRepeat, rights, .invalidOutput),
         (copy, try envelope(.codex, payload: planPayload()), rights, .invalidOutput),
         ("true", stream, rights, .invalidOutput),
-        ("/bin/ln -s '\(input.path)' '\(output)'", stream, rights, .invalidOutput),
-        (copy + "; /bin/cp '\(output)' output/extra.png", stream, rights, .invalidOutput),
+        (mkdir + "/bin/ln -s '\(input.path)' '\(output)'", stream, rights, .invalidOutput),
+        (mkdir + "/bin/ln '\(input.path)' '\(output)'", stream, rights, .invalidOutput),
+        (copy + "; /bin/cp '\(output)' '\(thread)/extra.png'", stream, rights, .invalidOutput),
         (copy + "; printf trailing >> '\(output)'", stream, rights, .invalidOutput),
-        ("/bin/rmdir output; /bin/ln -s '\(files.root.path)' output", stream, rights, .invalidOutput),
-        ("printf 'not a png' > '\(output)'", stream, rights, .invalidOutput),
+        (copy + "; /bin/mv '\(thread)' '\(generated)/other-thread'", stream, rights, .invalidOutput),
+        (copy + "; /bin/mkdir '\(generated)/other-thread'", stream, rights, .invalidOutput),
+        ("/bin/mkdir -p .codex; /bin/ln -s '\(files.root.path)' '\(generated)'", stream, rights, .invalidOutput),
+        (mkdir + "printf 'not a png' > '\(output)'", stream, rights, .invalidOutput),
     ]
     for (command, events, allowed, failure) in variants {
         let executable = try files.script("\(command) || exit 1\nprintf '%s' '\(events)'")

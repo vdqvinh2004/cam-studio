@@ -104,14 +104,13 @@ enum ReviewFixture {
         let route = try #require(ProviderRoute(provider: .claude, capability: .text))
         let session = ReviewSession()
         let proposal = try session.preparePlan(via: route, visuals: .photosAndGraphics, selectedPhotos: [], in: document)
-        let client = ReviewProviderClient(plan: { _, _, context, _ in
+        let client = ReviewProviderClient(plan: { _, _, context, _, _ in
             .success(plan(for: context.brief, episodeID: context.episodeID,
                           canonRevisionID: context.canonRevisionID))
-        }, still: { _, _, _ in .failure(.denied) })
-        let allowed: @MainActor (ProviderRoute) -> Bool = { $0 == route }
+        }, still: { _, _, _, _ in .failure(.denied) })
         let activity = ProviderActivity()
         let started = session.confirm(proposal, in: document, undo: undo, client: client,
-                                      activity: activity, allowed: allowed)
+                                      activity: activity, authorize: { $0 == route ? fixtureProviderAuthorization($0) : nil })
         let task = try #require(started)
         await task.value
         guard session.status == .accepted, let planned = document.activeEpisode else {

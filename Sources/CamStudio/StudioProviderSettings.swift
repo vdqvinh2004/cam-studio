@@ -7,6 +7,7 @@ import StudioProviders
     private let defaults: UserDefaults
     private let discover: @Sendable () async -> [ProviderRouteStatus]
     private var enabled: Set<String>
+    private var billingAttestations: Set<ProviderVendor>
     private(set) var routes: [ProviderRouteStatus] = []
     private(set) var isChecking = false
     private var qualifications: [ProviderRoute: (identity: ProviderCLIIdentity, phase: Qualification)] = [:]
@@ -32,6 +33,7 @@ import StudioProviders
             await service.qualify($0, authorization: $1, consent: $2).map { _ in }
         })
         enabled = Set(defaults.stringArray(forKey: "studio.enabledProviderRoutes") ?? [])
+        billingAttestations = Set(ProviderVendor.allCases.filter { defaults.bool(forKey: Self.billingAttestationKey($0)) })
         client = .installed(storage: storage)
     }
 
@@ -89,7 +91,7 @@ import StudioProviders
         guard !Task.isCancelled, billingAttested, canConfirm(request, termsRead: termsRead) else { return }
         pendingQualificationID = nil
         let route = request.operation.route
-        defaults.set(true, forKey: billingAttestationKey(route.provider))
+        setBillingAttestation(true, for: route.provider)
         guard ReviewProviderClient.prepareStorage(storage) else {
             qualifications[route] = (request.identity, .failed(.ownershipUncertain))
             return
@@ -105,9 +107,14 @@ import StudioProviders
         }
     }
 
-    func hasBillingAttestation(for vendor: ProviderVendor) -> Bool { defaults.bool(forKey: billingAttestationKey(vendor)) }
+    func hasBillingAttestation(for vendor: ProviderVendor) -> Bool { billingAttestations.contains(vendor) }
 
-    private func billingAttestationKey(_ vendor: ProviderVendor) -> String { "studio.providerBillingAttested.\(vendor.rawValue)" }
+    func setBillingAttestation(_ confirmed: Bool, for vendor: ProviderVendor) {
+        if confirmed { billingAttestations.insert(vendor) } else { billingAttestations.remove(vendor) }
+        defaults.set(confirmed, forKey: Self.billingAttestationKey(vendor))
+    }
+
+    private static func billingAttestationKey(_ vendor: ProviderVendor) -> String { "studio.providerBillingAttested.\(vendor.rawValue)" }
 
     func isEnabled(_ route: ProviderRoute) -> Bool { enabled.contains(route.preferenceID) }
 
@@ -116,8 +123,17 @@ import StudioProviders
         defaults.set(enabled.sorted(), forKey: "studio.enabledProviderRoutes")
     }
 
+    func authorization(for route: ProviderRoute, termsRead: Bool) -> ProviderAuthorization? {
+        let enabled = isEnabled(route)
+        let billingAttested = hasBillingAttestation(for: route.provider)
+        guard termsRead, enabled, billingAttested,
+              let identity = routes.first(where: { $0.route == route && $0.availability == .ready })?.cliIdentity else { return nil }
+        return ProviderAuthorization(route: route, termsRead: termsRead, enabled: enabled, paidFallbackDisabled: billingAttested,
+                                     cliIdentity: identity)
+    }
+
     func canUse(_ route: ProviderRoute, termsRead: Bool) -> Bool {
-        termsRead && isEnabled(route) && routes.contains { $0.route == route && $0.availability == .ready }
+        authorization(for: route, termsRead: termsRead) != nil
     }
 }
 

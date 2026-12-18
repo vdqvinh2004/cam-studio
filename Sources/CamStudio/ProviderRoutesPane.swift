@@ -27,6 +27,15 @@ struct ProviderRoutesPane: View {
                 }, set: { providers.setEnabled($0, for: status.route) }))
                 .disabled(settings.showsTermsNotice)
                 .accessibilityHint(studioText("Enabling a route does not qualify it or send a request."))
+                if providers.routes.first(where: { $0.route.provider == status.route.provider && $0.availability == .ready }) == status {
+                    Link(studioText("Review vendor billing"), destination: status.route.provider.billingURL)
+                    Toggle(studioText("My plan cannot spend paid credits or incur extra usage charges."), isOn: Binding(get: {
+                        providers.hasBillingAttestation(for: status.route.provider)
+                    }, set: { providers.setBillingAttestation($0, for: status.route.provider) }))
+                    .toggleStyle(.checkbox)
+                    .disabled(settings.showsTermsNotice)
+                    .accessibilityHint(studioText("Turn off extra usage and automatic credit purchases. Do not continue if the CLI can still spend existing paid credits."))
+                }
                 if providers.canQualify(status, termsRead: !settings.showsTermsNotice) {
                     Button(studioText("Check this version…")) { selecting = status }
                         .disabled(selecting != nil)

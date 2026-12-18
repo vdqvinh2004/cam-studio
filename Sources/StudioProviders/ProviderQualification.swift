@@ -121,8 +121,13 @@ public struct ProviderQualificationService: Sendable {
         -> Result<RuntimeInstallation, ProviderFailure> {
         guard let authorization else { return .failure(.denied) }
         if let failure = authorization.failure(for: route) { return .failure(failure) }
-        let result = await installation(route, explicitChoice: explicitChoice)
+        guard authorization.cliIdentity != nil || testInstallation != nil else { return .failure(.notCleared) }
+        let result = await installation(route, explicitChoice: explicitChoice ?? authorization.cliIdentity?.executableURL)
         guard case .success(let installed) = result else { return result }
+        if let expected = authorization.cliIdentity,
+           expected != ProviderCLIIdentity(executable: installed.executable, version: installed.version) {
+            return .failure(.notCleared)
+        }
         guard store.contains(installed, for: route) else { return .failure(.notCleared) }
         return result
     }
@@ -190,7 +195,8 @@ struct RuntimeInstallation: Equatable, Sendable {
         case let .found(executable, label):
             guard executable.architecture == .arm64, executable.isSigned(by: vendor) else { return .failure(.notCleared) }
             guard let label, label.compare(vendor.reviewedVersion, options: .numeric) != .orderedAscending else { return .failure(.unsupported) }
-            guard let profile = NativeCLIProfile.forRoute(route) else { return .failure(.notCleared) }
+            // Still qualification is built-in only; use the same OS boundary, not the text command.
+            guard let profile = route.capability == .still ? .codex : NativeCLIProfile.forRoute(route) else { return .failure(.notCleared) }
             return .success(Self(executable: executable, version: label, native: profile))
         }
     }
@@ -225,6 +231,7 @@ struct RuntimeQualificationStore: Sendable {
         let version: String
         let binarySHA256: String
         let policyRevision: Int
+        var model: String? = nil
     }
 
     /// Only insert records from verified live runs on this Mac's signed vendor binaries, never from
@@ -236,6 +243,9 @@ struct RuntimeQualificationStore: Sendable {
         Record(vendor: "codex", capability: "text", version: "0.178.0",
                binarySHA256: "0c74a23811249746933bfb63fa345d14486cd88f199701b600ea503466e27532",
                policyRevision: 1),
+        Record(vendor: "codex", capability: "still", version: "0.178.0",
+               binarySHA256: "0c74a23811249746933bfb63fa345d14486cd88f199701b600ea503466e27532",
+               policyRevision: 1, model: "gpt-6.2-sol"),
     ]
 
     init(storage: URL, builtIns: [Record]? = nil) {
@@ -250,7 +260,8 @@ struct RuntimeQualificationStore: Sendable {
     static func record(for route: ProviderRoute, version: String, executable: ExecutableIdentity) -> Record? {
         guard ProviderVendor.validVersion(version) else { return nil }
         return Record(vendor: route.provider.rawValue, capability: route.capability.rawValue, version: version,
-                      binarySHA256: digest(executable), policyRevision: policyRevision)
+                      binarySHA256: digest(executable), policyRevision: policyRevision,
+                      model: route.capability == .still ? CodexStills.model : nil)
     }
 
     private func filename(_ record: Record) -> String { "\(record.vendor)-\(record.capability)-\(record.version).json" }
@@ -286,7 +297,7 @@ struct RuntimeQualificationStore: Sendable {
 
     func contains(route: ProviderRoute, version: String, executable: ExecutableIdentity) -> Bool {
         guard let exact = Self.record(for: route, version: version, executable: executable) else { return false }
-        return builtIns.contains(exact) || stored(exact)
+        return builtIns.contains(exact) || (route.capability == .text && stored(exact))
     }
 
     func contains(_ runtime: RuntimeInstallation, for route: ProviderRoute) -> Bool {
@@ -294,7 +305,8 @@ struct RuntimeQualificationStore: Sendable {
     }
 
     func record(_ runtime: RuntimeInstallation, for route: ProviderRoute) -> Bool {
-        guard let exact = Self.record(for: route, version: runtime.version, executable: runtime.executable),
+        guard route.capability == .text,
+              let exact = Self.record(for: route, version: runtime.version, executable: runtime.executable),
               let data = try? JSONEncoder().encode(exact), let dir = openDirectory(create: true) else { return false }
         defer { close(dir) }
         let temporary = ".\(UUID().uuidString)"

@@ -69,27 +69,11 @@ import Testing
     let authorization = ProviderAuthorization(route: operation.route, termsRead: true, enabled: true, paidFallbackDisabled: true)
     try #require(authorization.failure(for: operation.route) == nil)
     let consent = ProviderConsent(approving: operation)
-    var argv = TextCLICommand.codexRestrictedArgs + ["--enable", "image_generation"]
-    for feature in ["plugins", "remote_plugin", "browser_use", "computer_use", "goals", "model_catalog_lookup",
-                    "tool_suggest", "skill_mcp_dependency_install", "system_proxy_fallback"] {
-        argv += ["--disable", feature]
-    }
-    argv += ["-"]
+    let argv = CodexStills.arguments()
     let command = ProcessCommand(executable: installed.executable, arguments: argv, native: .codex)
     let started = ContinuousClock.now
-    let result = await ProviderProcess(storage: root).run(operation, consent: consent, command: command, timeout: .seconds(110),
-        progress: { _ in }, prepare: { scratch in
-            do {
-                for name in [".codex", "output"] {
-                    try FileManager.default.createDirectory(at: scratch.appending(path: name), withIntermediateDirectories: false,
-                                                            attributes: [.posixPermissions: 0o700])
-                }
-                let home = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath()
-                try FileManager.default.createSymbolicLink(at: scratch.appending(path: ".codex/auth.json"),
-                                                           withDestinationURL: home.appending(path: ".codex/auth.json"))
-                return nil
-            } catch { return .providerUnavailable }
-        }, finish: { transcript, scratch in
+    let result = await ProviderProcess(storage: root).run(operation, consent: consent, command: command, timeout: .seconds(170),
+        progress: { _ in }, prepare: CodexStills.prepareNativeState, finish: { transcript, scratch in
             .success(StillProbeTrace(transcript, scratch: scratch))
         })
     let elapsed = (ContinuousClock.now - started).components
@@ -103,8 +87,9 @@ import Testing
         report["exitStatus"] = trace.exitStatus
         report["stdoutBytes"] = trace.stdoutBytes
         report["imageOnlyTerminal"] = trace.imageOnlyTerminal
-        report["handoffDimensions"] = trace.handoffDimensions as Any? ?? NSNull()
         report["nativePNGDimensions"] = trace.nativePNGDimensions as Any? ?? NSNull()
+        report["vendorErrorClass"] = trace.vendorErrorClass as Any? ?? NSNull()
+        report["modelReported"] = trace.modelReported as Any? ?? NSNull()
     }
     try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: URL(filePath: output))
 }
@@ -114,31 +99,48 @@ private struct StillProbeTrace: Sendable {
     let exitStatus: Int32
     let stdoutBytes: Int
     let imageOnlyTerminal: Bool
-    let handoffDimensions: [Int]?
     let nativePNGDimensions: [Int]?
+    let vendorErrorClass: String?
+    let modelReported: String?
 
     init(_ transcript: ProviderTranscript, scratch: URL) {
         exitStatus = transcript.exitStatus
         stdoutBytes = transcript.stdout.count
         imageOnlyTerminal = (try? ProviderTerminal.codex(transcript, still: true))?.imageCalls == 1
-        events = ((try? ProviderTerminal.records(transcript)) ?? []).map { record in
+        let records = (try? ProviderTerminal.records(transcript)) ?? []
+        events = records.map { record in
             let type = record["type"] as? String ?? "?"
             guard let item = record["item"] as? [String: Any], let kind = item["type"] as? String else { return type }
             return kind == "tool_call" ? "\(type):\(kind):\(item["tool"] as? String ?? "?")" : "\(type):\(kind)"
         }
-        handoffDimensions = StillPNG.readOutput(in: scratch).flatMap { StillPNG.dimensions($0) }.map { [$0, $1] }
-        // Diagnostic only. Never use the vendor directory as the production handoff or expose its paths.
-        let files = FileManager.default.enumerator(at: scratch.appending(path: ".codex/generated_images"),
-                                                  includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles])
-        var native: [[Int]] = []
-        for _ in 0..<16 {
-            guard let file = files?.nextObject() as? URL else { break }
-            guard file.pathExtension == "png", let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                  info.isRegularFile == true, let size = info.fileSize, (1...StillPNG.byteLimit).contains(size),
-                  let bytes = try? Data(contentsOf: file), let (width, height) = StillPNG.dimensions(bytes) else { continue }
-            native.append([width, height])
+        nativePNGDimensions = (try? StillPNG.readOutput(in: scratch, after: transcript))
+            .flatMap { StillPNG.dimensions($0) }.map { [$0, $1] }
+        // Classify fixed categories only; do not save the raw error, account metadata, or model response.
+        vendorErrorClass = records.reversed().compactMap { record -> String? in
+            let type = record["type"] as? String
+            guard type == "error" || type == "turn.failed" else { return nil }
+            let error = type == "error" ? record : record["error"] as? [String: Any] ?? [:]
+            return Self.classify(error["message"] as? String ?? "") ?? "unclassified"
+        }.first
+        modelReported = records.reversed().compactMap { record -> String? in
+            guard record["type"] as? String == "item.completed", let item = record["item"] as? [String: Any],
+                  item["type"] as? String == "agent_message", let text = item["text"] as? String else { return nil }
+            return Self.classify(text)
+        }.first
+    }
+
+    private static func classify(_ raw: String) -> String? {
+        let text = raw.lowercased()
+        if text.contains("403") || text.contains("forbidden") { return "forbidden" }
+        if text.contains("model") && (text.contains("not supported") || text.contains("does not exist")) {
+            return "model-not-supported"
         }
-        nativePNGDimensions = native.count == 1 ? native.first : nil
+        if text.contains("not supported") || text.contains("not available") || text.contains("unavailable") {
+            return "unavailable"
+        }
+        if text.contains("limit") || text.contains("quota") { return "quota-or-limit" }
+        if text.contains("401") || text.contains("authentication") { return "authentication" }
+        return nil
     }
 }
 

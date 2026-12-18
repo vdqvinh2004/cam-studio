@@ -94,7 +94,7 @@ struct ReviewProviderControls: View {
                     Button(studioText("Send This Request")) {
                         guard let undoManager else { return }
                         session.confirm(request, in: document, undo: undoManager, client: settings.providers.client,
-                                        activity: settings.providers.activity, allowed: canUse)
+                                        activity: settings.providers.activity, authorize: authorization)
                         proposal = nil
                     }
                     .buttonStyle(.borderedProminent)
@@ -109,7 +109,11 @@ struct ReviewProviderControls: View {
     private var blocked: Bool { undoManager == nil || settings.providers.activity.busy }
 
     private func canUse(_ route: ProviderRoute) -> Bool {
-        settings.providers.canUse(route, termsRead: !settings.showsTermsNotice)
+        authorization(route) != nil
+    }
+
+    private func authorization(_ route: ProviderRoute) -> ProviderAuthorization? {
+        settings.providers.authorization(for: route, termsRead: !settings.showsTermsNotice)
     }
 
     private func stage(_ prepare: () throws -> ReviewSession.Proposal) {

@@ -4,18 +4,18 @@ import StudioMedia
 import StudioProviders
 
 struct ReviewProviderClient: Sendable {
-    let plan: @Sendable (ProviderOperation, ProviderConsent, ProviderPlanContext, @escaping @Sendable (ProviderProgress) -> Void) async -> Result<Episode, ProviderFailure>
-    let still: @Sendable (ProviderOperation, ProviderConsent, @escaping @Sendable (ProviderProgress) -> Void) async -> Result<CodexStillCandidate, ProviderFailure>
+    let plan: @Sendable (ProviderOperation, ProviderConsent, ProviderPlanContext, ProviderAuthorization, @escaping @Sendable (ProviderProgress) -> Void) async -> Result<Episode, ProviderFailure>
+    let still: @Sendable (ProviderOperation, ProviderConsent, ProviderAuthorization, @escaping @Sendable (ProviderProgress) -> Void) async -> Result<CodexStillCandidate, ProviderFailure>
 
     static func installed(storage: URL) -> Self {
         let planning = TextPlanning(storage: storage)
         let stills = CodexStills(storage: storage)
-        return Self(plan: {
+        return Self(plan: { operation, consent, context, authorization, progress in
             guard prepareStorage(storage) else { return .failure(.ownershipUncertain) }
-            return await planning.plan($0, consent: $1, context: $2, progress: $3)
-        }, still: {
+            return await planning.plan(operation, consent: consent, context: context, authorization: authorization, progress: progress)
+        }, still: { operation, consent, authorization, progress in
             guard prepareStorage(storage) else { return .failure(.ownershipUncertain) }
-            return await stills.generate($0, consent: $1, references: [], progress: $2)
+            return await stills.generate(operation, consent: consent, references: [], authorization: authorization, progress: progress)
         })
     }
 
@@ -133,14 +133,18 @@ struct ReviewProviderClient: Sendable {
     /// Only the affirmative consent button enters this method. Check route policy again before beginning work.
     @discardableResult
     func confirm(_ request: Proposal, in document: StudioDocument, undo: UndoManager, client: ReviewProviderClient,
-                 activity: ProviderActivity, allowed: @escaping @MainActor (ProviderRoute) -> Bool) -> Task<Void, Never>? {
+                 activity: ProviderActivity,
+                 authorize: @escaping @MainActor (ProviderRoute) -> ProviderAuthorization?) -> Task<Void, Never>? {
         guard !isRunning, !isEditing, consentProposalID == request.id else { return nil }
         consentProposalID = nil
         guard document.editEpoch == request.epoch, document.head?.id == request.operation.baseRevisionID else {
             status = .stale
             return nil
         }
-        guard allowed(request.operation.route) else { status = .failure(.notCleared); return nil }
+        guard let authorization = authorize(request.operation.route), authorization.route == request.operation.route else {
+            status = .failure(.notCleared)
+            return nil
+        }
         guard activity.claim(request.id) else { status = .failure(.busy); return nil }
         status = .checkingBase
         let consent = ProviderConsent(approving: request.operation)
@@ -149,7 +153,7 @@ struct ReviewProviderClient: Sendable {
             do {
                 let witness = try await document.captureDiskBase()
                 try checkCurrent(request, in: document)
-                guard allowed(request.operation.route) else { throw ProviderFailure.notCleared }
+                guard authorize(request.operation.route) == authorization else { throw ProviderFailure.notCleared }
                 status = .running
                 let progress: @Sendable (ProviderProgress) -> Void = { [weak self] event in
                     Task { @MainActor in
@@ -161,12 +165,12 @@ struct ReviewProviderClient: Sendable {
                 let next: Episode
                 var still: MediaAdmission.Admitted?
                 if let context = request.context {
-                    next = try await client.plan(request.operation, consent, context, progress).get()
+                    next = try await client.plan(request.operation, consent, context, authorization, progress).get()
                     try next.validateCandidate(expectedEpisodeID: context.episodeID, expectedCanonRevisionID: context.canonRevisionID,
                                                expectedBrief: context.brief, approvedFacts: context.approvedFacts, assets: context.selectedAssets)
                     try checkCanon(request.canon, in: next)
                 } else {
-                    let result = try await client.still(request.operation, consent, progress).get()
+                    let result = try await client.still(request.operation, consent, authorization, progress).get()
                     let admitted = try await Self.admitStill(result)
                     next = try addingIllustration(admitted.asset, to: request.episode)
                     still = admitted
@@ -174,7 +178,7 @@ struct ReviewProviderClient: Sendable {
                 let acceptedStill = still
                 try await document.commit(checking: witness) {
                     try self.checkCurrent(request, in: document)
-                    guard allowed(request.operation.route) else { throw ProviderFailure.notCleared }
+                    guard authorize(request.operation.route) == authorization else { throw ProviderFailure.notCleared }
                     try self.commit(next, adding: acceptedStill.map { [$0] } ?? [], in: document, undo: undo)
                     self.status = .accepted
                 }
