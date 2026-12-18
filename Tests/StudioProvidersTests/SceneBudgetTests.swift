@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import StudioCore
 import Testing
@@ -363,4 +364,24 @@ private struct SceneAuthoringBudgetFixture {
         #expect(lostBatch.callsUsed == 0 && lostBatch.isClosed && fixture.sceneCallCount() == 4)
         #expect(fixture.sceneCallCount() == firstBatch.callsUsed + newBatch.callsUsed + lostBatch.callsUsed)
     }
+    /// Review-3 finding 4: a busy admission never starts a child and must not consume a batch call.
+    @Test func busyAdmissionDoesNotConsumeBatchCallOrSpawn() async throws {
+        let fixture = try await SceneAuthoringBudgetFixture.make()
+        defer { fixture.files.clean() }
+        let stateFile = fixture.files.root.appending(path: "ProviderAdmission/state")
+        let fd = open(stateFile.path, O_RDWR)
+        #expect(fd >= 0)
+        defer {
+            flock(fd, LOCK_UN)
+            close(fd)
+        }
+        #expect(flock(fd, LOCK_EX | LOCK_NB) == 0)
+        let draft = fixture.operation(.sceneDraft, marker: "busy draft")
+        let batch = try fixture.batch(for: draft)
+        let result = await fixture.authoring.sceneDraft(draft, batch: batch, authorization: fixture.authorization)
+        #expect(result.providerFailure == .busy)
+        #expect(batch.callsUsed == 0)
+        #expect(fixture.sceneCallCount() == 0)
+    }
+
 }

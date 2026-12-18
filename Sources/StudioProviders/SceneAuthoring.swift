@@ -451,7 +451,7 @@ public final class ProviderBatchConsent: Sendable {
         var callsUsed = 0
         var pending: UUID?
         var active: UUID?
-        var seen: Set<UUID> = []
+        var launched: Set<UUID> = []
         var draftAdmitted = false
         var closed = false
     }
@@ -503,15 +503,14 @@ public final class ProviderBatchConsent: Sendable {
             switch purpose {
             case .sceneDraft:
                 guard operation.purpose == .sceneDraft, state.callsUsed == 0,
-                      operation == descriptor.draftOperation, state.seen.insert(operation.id).inserted else {
+                      operation == descriptor.draftOperation, !state.launched.contains(operation.id) else {
                     return .failure(.denied)
                 }
             case .sceneRepair, .sceneRevise:
                 guard operation.purpose == purpose, state.draftAdmitted,
-                      !state.seen.contains(operation.id), operation.id != descriptor.draftOperation.id else {
+                      !state.launched.contains(operation.id), operation.id != descriptor.draftOperation.id else {
                     return .failure(.denied)
                 }
-                state.seen.insert(operation.id)
             default:
                 return .failure(.denied)
             }
@@ -520,17 +519,30 @@ public final class ProviderBatchConsent: Sendable {
             let cap = descriptor.callCap
             let identity = descriptor.identity
             state.pending = id
-            let consent = ProviderConsent(approvingScene: operation, identity: identity) { [owner] in
-                owner.withLock { state in
-                    guard !state.closed, ContinuousClock.now < state.expires,
-                          state.pending == id, state.active == nil, state.callsUsed < cap else { return false }
-                    state.pending = nil
-                    state.active = id
-                    state.callsUsed += 1
-                    if isDraft { state.draftAdmitted = true }
-                    return true
-                }
-            }
+            let consent = ProviderConsent(
+                approvingScene: operation, identity: identity,
+                start: { [owner] in
+                    owner.withLock { state in
+                        guard !state.closed, ContinuousClock.now < state.expires,
+                              state.pending == id, state.active == nil, state.callsUsed < cap else { return false }
+                        state.pending = nil
+                        state.active = id
+                        return true
+                    }
+                },
+                spawned: { [owner] in
+                    owner.withLock { state in
+                        guard state.active == id, state.launched.insert(id).inserted else { return }
+                        state.callsUsed += 1
+                        if isDraft { state.draftAdmitted = true }
+                    }
+                },
+                notStarted: { [owner] in
+                    owner.withLock { state in
+                        guard state.active == id, !state.launched.contains(id) else { return }
+                        state.active = nil
+                    }
+                })
             return .success(consent)
         }
     }
