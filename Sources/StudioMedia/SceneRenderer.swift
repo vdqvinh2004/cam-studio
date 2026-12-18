@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import StudioCore
 
 /// T025 raster stage: static SceneV1 shapes in array order, sRGB, y down. The surface is in
@@ -13,6 +14,10 @@ import StudioCore
 enum SceneRenderer {
     static let width = 1080
     static let height = 1920
+
+    // Overlapping Quartz paints changed antialiased edge pixels on macOS 27.0.1. Serialize one
+    // paint at a time, not entire frames; keep deadline callbacks outside the lock.
+    private static let paintLock = NSLock()
 
     enum Issue: Error, Equatable {
         case graphicsUnavailable
@@ -35,7 +40,7 @@ enum SceneRenderer {
             }
             guard node.anim.isEmpty else { throw Issue.motionUnavailable }
             // Enforce the R-03 width cap even for typed scenes: Core's current check allows maxSize.
-            if let strokeWidth = node.strokeW, strokeWidth > SceneLimits.maxStrokeWidth {
+            if let strokeWidth = node.strokeW, strokeWidth.isFinite, strokeWidth > SceneLimits.maxStrokeWidth {
                 throw SceneDecodeError(reason: .outOfRange, path: "nodes[\(index)].strokeW")
             }
         }
@@ -56,11 +61,17 @@ enum SceneRenderer {
         }
 
         let raster = Raster(context: context, space: space, width: CGFloat(w), height: CGFloat(h), palette: scene.palette)
-        try raster.gradient(in: raster.bounds, top: scene.background.top, bottom: scene.background.bottom)
+        try paintLock.withLock {
+            try Task.checkCancellation()
+            try raster.gradient(in: raster.bounds, top: scene.background.top, bottom: scene.background.bottom)
+        }
         for (index, node) in scene.nodes.enumerated() {
             try Task.checkCancellation()
             try beforeNode(node.id)
-            try raster.draw(node, at: "nodes[\(index)]")
+            try paintLock.withLock {
+                try Task.checkCancellation()
+                try raster.draw(node, at: "nodes[\(index)]")
+            }
         }
         try Task.checkCancellation()
         guard var frame = context.makeImage() else { throw Issue.graphicsUnavailable }

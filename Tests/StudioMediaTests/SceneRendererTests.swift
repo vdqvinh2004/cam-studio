@@ -113,6 +113,25 @@ struct SceneRendererTests {
         }
     }
 
+    @Test("concurrent reference paints retain the serial pixels, including antialiased edges")
+    func concurrentReferencesMatch() async throws {
+        let scenes = try SceneReferenceFixtures.styles.map { basePass(of: try SceneReferenceFixtures.scene($0)) }
+        let serial = try scenes.map { SHA256.hash(data: try Pixels(SceneRenderer.render($0)).data) }
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for index in scenes.indices {
+                let scene = scenes[index]
+                let expected = serial[index]
+                group.addTask {
+                    for _ in 0..<40 {
+                        let rendered = try SceneRenderer.render(scene)
+                        #expect(SHA256.hash(data: try Pixels(rendered).data) == expected, "\(scene.style)")
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+    }
+
     // T029: wire renderReferenceFixture to the full-scene entry point and remove the compilation
     // gate. Never project the fixture here. Remove the disabled trait after approval of full PNGs.
     @Test("full reference scenes match owner-approved PNG hashes and repeat ten times",
