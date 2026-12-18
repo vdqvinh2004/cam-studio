@@ -259,6 +259,39 @@ import Testing
         }
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CAMSTUDIO_MEASURE_PACKAGE_SAVE"] == "1"))
+    func measurePackageResave() throws {
+        try withPackageDirectory { directory in
+            let url = directory.appending(path: "TwoEpisodes.camstudio")
+            let series = try reviewFixture(in: reviewFixture(in: .empty()))
+            var media = series.media
+            var assets = series.graph.assets
+            for index in 0..<46 {
+                let bytes = fixtureToneWAV(frequency: Double(500 + index), frames: 48_000)
+                let digest = Asset.sha256(of: bytes)
+                media[digest] = bytes
+                assets.append(Asset(digest: digest, kind: .music, format: .wav,
+                                    provenance: .init(origin: .userImport, source: "Test", rights: "Original"),
+                                    exportUse: .cleared))
+            }
+            let graph = series.graph
+            try #require(assets.count == 50 && media.count == 50 && graph.project.episodeIDs.count == 2)
+            let fixture = ProjectPackage(graph: .init(project: graph.project, revisions: graph.revisions,
+                                                       episodes: graph.episodes, canonRevisionIDs: graph.canonRevisionIDs,
+                                                       assets: assets), media: media, episodes: series.episodes, canon: series.canon)
+            var saved = try saveAndReopen(fixture, to: url)
+            var samples: [Double] = []
+            for index in 0...10 {
+                let start = ContinuousClock.now
+                saved = try ProjectPackageIO.save(saved, to: url, expecting: saved.graph.project.saveToken)
+                let components = start.duration(to: .now).components
+                if index > 0 { samples.append(Double(components.seconds) * 1e3 + Double(components.attoseconds) / 1e15) }
+                try expectReopened(saved, at: url)
+            }
+            print("package-resave total_media_bytes=\(media.values.reduce(0) { $0 + $1.count }) save_ms=\(samples)")
+        }
+    }
+
     @Test func assetFailureMidSaveLeavesOldPackageIntact() throws {
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Review.camstudio")
