@@ -1,6 +1,7 @@
 #!/bin/sh
 # Stage and verify a release candidate; publish only with --publish TAG.
-# Outputs in build/release: the app ZIP, the pinned voice helper and the pinned subset music pack,
+# Outputs in build/release: the app ZIP (in-app updates), the same app as a drag-to-install DMG (the first download,
+# built by CamKit's make-dmg.sh, needs uv), the pinned voice helper and the pinned subset music pack,
 # each with a .sha256 file. The helper and packs are separate assets for the app's consented
 # download; they never go into the app ZIP or git (build/ is ignored).
 #
@@ -132,6 +133,9 @@ if [ -n "$tag" ]; then verify_publish_app "$extracted"; fi
 verify_style_catalog "$extracted"
 notice="$extracted/Contents/Resources/COPYING.libebur128"
 [ -f "$notice" ] && [ ! -L "$notice" ] && cmp -s "$license" "$notice" || fail "extracted app is missing the exact libebur128 MIT notice"
+dmg_name="CamStudio-$version-macos-arm64.dmg"
+sh "$kit/scripts/make-dmg.sh" "$app" "$candidate/$dmg_name" >/dev/null || fail "disk image failed"
+(cd "$candidate" && shasum -a 256 "$dmg_name" > "$dmg_name.sha256")
 if find "$extracted" \( -iname '*.sf2' -o -iname '*voice-runtime*' -o -iname 'camstudio-fluidr3*' \) | grep -q .; then
     fail "the app ZIP must not contain the voice helper or music pack"
 fi
@@ -157,7 +161,7 @@ subset_bank_sha=$(awk -F '"' '/static let subsetSHA256 = / { print $2 }' Sources
 
 if [ -n "$tag" ]; then
     command -v gh >/dev/null 2>&1 || fail "gh is required to publish"
-    (cd "$candidate" && gh release upload --repo vdqvinh2004/cam-studio "$tag" "$zip_name" "$zip_name.sha256" \
+    (cd "$candidate" && gh release upload --repo vdqvinh2004/cam-studio "$tag" "$zip_name" "$zip_name.sha256" "$dmg_name" "$dmg_name.sha256" \
         "$voice_name" "$voice_name.sha256" "$subset_name" "$subset_name.sha256")
     note "published to $tag"
 fi

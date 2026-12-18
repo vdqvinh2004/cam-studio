@@ -6,7 +6,7 @@ let package = Package(
     defaultLocalization: "en",
     platforms: [.macOS("27.0")],
     products: [.executable(name: "CamStudio", targets: ["CamStudio"])],
-    dependencies: [.package(url: "https://github.com/vdqvinh2004/cam-kit.git", exact: "0.9.0")],
+    dependencies: [.package(url: "https://github.com/vdqvinh2004/cam-kit.git", exact: "0.10.0")],
     targets: [
         .target(name: "StudioCore"),
         .target(name: "StudioProviders", dependencies: ["StudioCore"]),
