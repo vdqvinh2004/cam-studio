@@ -6,8 +6,9 @@ public enum CanonValue: Codable, Equatable, Sendable {
     case visualReference(assetDigest: String)
     case palette(Palette)
     case narrator(language: EditionLanguage, voice: VoiceBinding)
+    case character(CharacterDefinition)
 
-    fileprivate enum Slot: Hashable { case identity, claim(String), visualReference, palette, narrator(EditionLanguage) }
+    fileprivate enum Slot: Hashable { case identity, claim(String), visualReference, palette, narrator(EditionLanguage), character(String) }
 
     fileprivate var slot: Slot {
         switch self {
@@ -16,6 +17,7 @@ public enum CanonValue: Codable, Equatable, Sendable {
         case .visualReference: .visualReference
         case .palette: .palette
         case let .narrator(language, _): .narrator(language)
+        case let .character(definition): .character(definition.name)
         }
     }
 
@@ -32,6 +34,7 @@ public enum CanonValue: Codable, Equatable, Sendable {
         case let .narrator(_, voice):
             guard (try? voice.validate(asset: assets[voice.assetDigest])) != nil else { throw CanonError.invalidReference }
         case .palette: break
+        case let .character(definition): try definition.validate()
         }
     }
 }
@@ -82,6 +85,7 @@ public struct ApprovedCanon: Equatable, Sendable {
     public fileprivate(set) var visualReferences: [String] = []
     public fileprivate(set) var palette: Palette?
     public fileprivate(set) var narrators: [EditionLanguage: VoiceBinding] = [:]
+    public fileprivate(set) var characters: [String: CharacterDefinition] = [:]
 }
 
 public enum CanonError: Error, Equatable, Sendable {
@@ -116,6 +120,7 @@ public struct CanonRevision: Codable, Equatable, Sendable {
             case let .visualReference(digest): approved.visualReferences.append(digest)
             case let .palette(palette): approved.palette = palette
             case let .narrator(language, voice): approved.narrators[language] = voice
+            case let .character(definition): approved.characters[definition.name] = definition
             }
         }
         return approved

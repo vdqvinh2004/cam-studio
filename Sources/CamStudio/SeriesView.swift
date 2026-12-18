@@ -125,6 +125,7 @@ struct SeriesView: View {
             String(format: studioText("%@ recording: %@"), language == .en ? "English" : "Tiếng Việt", String(digest.prefix(12)))
         case .narrator(let language, .preset(let voice, _)):
             String(format: studioText("%@ preset voice: %@"), language == .en ? "English" : "Tiếng Việt", voice.preset)
+        case .character(let definition): definition.name
         }
     }
 }
