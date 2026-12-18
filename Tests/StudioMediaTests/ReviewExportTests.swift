@@ -262,6 +262,26 @@ import Testing
     #expect(try Data(contentsOf: result.movie) == old)
 }
 
+@Test func exportRefusesScenePhotoWithoutExportRights() async throws {
+    let fixture = try unclearedSceneFixture()
+    let root = try temporaryMediaFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    await #expect(throws: SceneDecodeError(reason: .badReference, path: "nodes[0].assetDigest")) {
+        try await ReviewExport.export(fixture.episode, language: .en, assets: fixture.assets,
+                                      to: root, folderName: "Uncleared", mode: .photoAndNative)
+    }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+}
+
+@Test func shotRenderRefusesScenePhotoWithoutExportRights() async throws {
+    let fixture = try unclearedSceneFixture()
+    let shot = Shot(id: fixture.shot.id, range: .init(start: 0, end: 2), visual: fixture.shot.visual)
+    await #expect(throws: SceneDecodeError(reason: .badReference, path: "nodes[0].assetDigest")) {
+        _ = try await ReviewExport.renderShot(shot, productName: fixture.episode.brief.productName,
+                                               assets: fixture.assets, mode: .photoAndNative)
+    }
+}
+
 @Test func exportCancellationAndMissingVoiceNeverPublish() async throws {
     let fixture = try exportFixture()
     let root = try temporaryMediaFolder()
@@ -278,6 +298,48 @@ import Testing
     }
     await #expect(throws: CancellationError.self) { try await cancelled.value }
     #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+}
+
+private func unclearedSceneFixture() throws -> (episode: Episode, assets: [MediaAdmission.Admitted], shot: Shot) {
+    let productName = "Bình Sao"
+    let productLineID = UUID()
+    let factLineID = UUID()
+    let fact = ProductFact(id: UUID(), text: .init(en: "Warm light.", vi: "Ánh đèn ấm."))
+    let narration = try fixtureAudio(kind: .narration, frames: 144_000)
+    let voice = VoiceBinding.recording(assetDigest: narration.asset.digest)
+    func edition(_ language: EditionLanguage) throws -> CutEdition {
+        let script = [
+            ScriptLine(id: productLineID, text: productName),
+            ScriptLine(id: factLineID, text: fact.text[language], factID: fact.id),
+        ]
+        let cues = zip(script, [(0, 72_000), (72_000, 144_000)]).map { line, range in
+            CaptionCue(lineID: line.id, text: line.text, range: .init(start: range.0, end: range.1))
+        }
+        return CutEdition(language: language, script: script, voice: voice, captions: cues)
+    }
+    let mix = try ReviewAudio.mix(edition: try edition(.en), narration: narration, music: nil)
+    var editions: [CutEdition] = []
+    for language in [EditionLanguage.en, .vi] {
+        let draft = try edition(language)
+        editions.append(CutEdition(language: language, script: draft.script, voice: voice, captions: draft.captions,
+                                   mixAssetDigest: mix.asset.asset.digest))
+    }
+    let photo = try withMediaFixture(try fixturePhoto(.png), name: "photo.png") {
+        try MediaAdmission.importFile($0, kind: .photo, provenance: fixtureRights, exportUse: .unknown)
+    }
+    let scene = SceneV1(style: .review, palette: ["#101010"],
+                        background: .init(top: "#101010", bottom: "#101010"),
+                        nodes: [.init(id: "photo", kind: .image, x: 0.25, y: 0.25, w: 0.5, h: 0.5,
+                                      assetDigest: photo.asset.digest, fit: .contain)])
+    let ranges = [FrameRange(start: 0, end: 450), .init(start: 450, end: 896), .init(start: 896, end: 900)]
+    let sceneShot = Shot(id: UUID(), range: ranges[0],
+                         visual: .init(template: .scene, palette: .neutral, layers: [.scene(scene)]))
+    let shots = [sceneShot] + zip([Palette.cool, .warm], ranges.dropFirst()).map { palette, range in
+        Shot(id: UUID(), range: range, visual: .init(template: .productCard, palette: palette, layers: [.accent, .productName]))
+    }
+    let episode = Episode(id: UUID(), brief: .init(text: "Original fictional product review", productName: productName, facts: [fact]),
+                          canonRevisionID: UUID(), shots: shots, editions: editions)
+    return (episode, [narration, mix.asset, photo], sceneShot)
 }
 
 func exportFixture(language: EditionLanguage = .vi) throws -> (episode: Episode, assets: [MediaAdmission.Admitted]) {

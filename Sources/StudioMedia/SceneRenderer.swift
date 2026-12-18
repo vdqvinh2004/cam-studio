@@ -136,7 +136,7 @@ enum SceneRenderer {
             productName: input?.productName[language],
             lineTexts: input?.lines,
             factTexts: input?.facts)
-        if let issue = SceneValidator.validate(scene, context: validation).issues.first {
+        if let issue = SceneValidator.validate(scene, context: validation, mode: .export).issues.first {
             throw SceneDecodeError(reason: issue.reason, path: issue.path)
         }
     }
