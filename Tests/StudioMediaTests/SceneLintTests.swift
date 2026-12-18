@@ -1,0 +1,262 @@
+import Foundation
+import StudioCore
+import Testing
+@testable import StudioMedia
+
+// T046 (002-scene-dsl): fixed lint tests for FR-012, SC-007: text fit in EN and VI, contrast below
+// 4.5:1, safe margins under 6% of canvas, off-canvas items, heavy overlap of a text box above 25%
+// of its area, and empty shot. Checks run without a model.
+//
+// `SceneLint` and its EN/VI finding text arrive in T049/T050 (`Sources/StudioMedia/SceneLint.swift`).
+// Until then the behaviour tests are compiled out with `SCENE_LINT` and carry the disabled trait;
+// T050 removes the flag and the disabled traits. The fixture sanity tests below run now.
+
+private enum LintFixtures {
+    static let shortText = LocalizedText(en: "Hi", vi: "Chào")
+    static let longEnglish = String(repeating: "Wide ", count: 24)
+    static let longVietnamese = String(repeating: "Rộng ", count: 24)
+
+    static let productInput = LocalizedText(en: "Bình Sao brass filter", vi: "Phin lọc đồng Bình Sao")
+
+    static func text(_ id: String, slot: SceneTextSlot = .productName, color: String = "#FFFFFF",
+                     size: Double = 0.06, x: Double = 0.5, y: Double = 0.5,
+                     align: SceneTextAlign = .center, weight: SceneTextWeight = .bold) -> SceneNode {
+        SceneNode(id: id, kind: .text, x: x, y: y, slot: slot, size: size, color: color,
+                  align: align, weight: weight)
+    }
+
+    static func rect(_ id: String, x: Double, y: Double, w: Double, h: Double,
+                     fill: String = "#334455") -> SceneNode {
+        SceneNode(id: id, kind: .rect, x: x, y: y, w: w, h: h, fill: fill)
+    }
+
+    static func ellipse(_ id: String, cx: Double, cy: Double, rx: Double, ry: Double) -> SceneNode {
+        SceneNode(id: id, kind: .ellipse, cx: cx, cy: cy, rx: rx, ry: ry, fill: "#334455")
+    }
+
+    static func scene(background: SceneBackground = .black, nodes: [SceneNode]) -> SceneV1 {
+        SceneV1(style: .flat, background: background, nodes: nodes)
+    }
+
+    static let clean = scene(nodes: [
+        rect("card", x: 0.2, y: 0.1, w: 0.3, h: 0.15, fill: "#111111"),
+        text("title"),
+    ])
+
+    static let overflowEnglish = scene(nodes: [text("title", size: 0.1)])
+    static let overflowVietnamese = scene(nodes: [text("title", slot: .line("l1"), size: 0.1)])
+    static let lowContrast = scene(background: SceneBackground(top: "#FFFFFF", bottom: "#FFFFFF"),
+                                   nodes: [text("title", color: "#F0F0F0")])
+    static let tightMargin = scene(nodes: [text("title", x: 0.02, align: .left)])
+    static let offCanvas = scene(nodes: [
+        rect("ghost", x: 1.5, y: 0.5, w: 0.2, h: 0.2, fill: "#FFFFFF"),
+        ellipse("ghost-oval", cx: -0.5, cy: 0.5, rx: 0.1, ry: 0.1),
+    ])
+    static let heavyOverlap = scene(nodes: [
+        text("title"),
+        rect("plate", x: 0.3, y: 0.35, w: 0.4, h: 0.3, fill: "#334455"),
+    ])
+    static let empty = scene(nodes: [])
+}
+
+@Suite("Scene lint fixtures (T046)")
+struct SceneLintFixtureTests {
+    @Test("stored slot text provides distinct EN and VI copy within the 140-character limit")
+    func slotTextFixtures() throws {
+        let input = try SceneReferenceFixtures.slotTextInput()
+        for text in [input.productName, input.lines["l1"], input.lines["l2"],
+                     input.facts["f1"], input.facts["f2"], input.facts["f3"],
+                     input.facts["f4"], input.facts["f5"]].compactMap({ $0 }) {
+            #expect(!text.en.isEmpty)
+            #expect(!text.vi.isEmpty)
+            #expect(text.en.count <= SceneLimits.maxTextCharacters)
+            #expect(text.vi.count <= SceneLimits.maxTextCharacters)
+            #expect(text.vi.unicodeScalars.contains { $0.value > 127 })
+        }
+        #expect(LintFixtures.longEnglish.count <= SceneLimits.maxTextCharacters)
+        #expect(LintFixtures.longVietnamese.count <= SceneLimits.maxTextCharacters)
+        #expect(LintFixtures.longEnglish != LintFixtures.longVietnamese)
+        #expect(LintFixtures.shortText.en != LintFixtures.shortText.vi)
+    }
+
+    @Test("lint fixture scenes encode and decode as valid SceneV1 values with the intended slots")
+    func fixtureScenesRoundTrip() throws {
+        let scenes: [SceneV1] = [LintFixtures.clean, LintFixtures.overflowEnglish,
+                                 LintFixtures.overflowVietnamese, LintFixtures.lowContrast,
+                                 LintFixtures.tightMargin, LintFixtures.offCanvas,
+                                 LintFixtures.heavyOverlap, LintFixtures.empty]
+        for scene in scenes {
+            let decoded = try SceneV1.decode(JSONEncoder().encode(scene))
+            #expect(decoded == scene)
+        }
+        let title = try #require(LintFixtures.clean.nodes.first { $0.id == "title" })
+        #expect(title.kind == .text)
+        #expect(title.slot == .productName)
+        let line = try #require(LintFixtures.overflowVietnamese.nodes.first)
+        #expect(line.slot == .line("l1"))
+        #expect(LintFixtures.empty.nodes.isEmpty)
+        #expect(LintFixtures.offCanvas.nodes.count == 2)
+    }
+}
+
+#if SCENE_LINT
+// Enabled with T050: `SceneLint` exists. Expected seam:
+// - `SceneLint.Policy.minContrastRatio == 4.5`, `.safeMarginFraction == 0.06`,
+//   `.maxTextOverlapFraction == 0.25`.
+// - `SceneLint.Input` holds `productName: LocalizedText`, `lines: [String: LocalizedText]`,
+//   `facts: [String: LocalizedText]`, is `Decodable` with those keys and has an init with those labels.
+// - `SceneLint.findings(in: SceneV1, input: SceneLint.Input) -> [Finding]` is pure and deterministic;
+//   every finding has `source == .lint`, plain non-empty EN and VI text, and the target node ID
+//   (`nil` only for `.empty`). Text findings target the text node ID.
+// Adjust the spelling if T049/T050 land a different name; the behaviour below is fixed.
+
+private func makeInput(productName: LocalizedText = LintFixtures.shortText,
+                       lines: [String: LocalizedText] = [:],
+                       facts: [String: LocalizedText] = [:]) -> SceneLint.Input {
+    SceneLint.Input(productName: productName, lines: lines, facts: facts)
+}
+
+private func findings(_ scene: SceneV1, _ input: SceneLint.Input) -> [Finding] {
+    SceneLint.findings(in: scene, input: input)
+}
+
+private func expectBilingualLintFindings(_ result: [Finding], sourceLocation: SourceLocation = #_sourceLocation) {
+    for finding in result {
+        #expect(finding.source == .lint, sourceLocation: sourceLocation)
+        #expect(!finding.text.en.isEmpty, sourceLocation: sourceLocation)
+        #expect(!finding.text.vi.isEmpty, sourceLocation: sourceLocation)
+        #expect(finding.text.en != finding.text.vi, "finding text must be EN and VI", sourceLocation: sourceLocation)
+    }
+}
+
+@Suite("Scene lint behaviour (T046)")
+struct SceneLintBehaviourTests {
+    @Test("fixed thresholds are 4.5:1 contrast, 6% margins and 25% text overlap",
+          .disabled("T049/T050 pending: SceneLint not implemented"))
+    func policyThresholds() {
+        #expect(SceneLint.Policy.minContrastRatio == 4.5)
+        #expect(SceneLint.Policy.safeMarginFraction == 0.06)
+        #expect(SceneLint.Policy.maxTextOverlapFraction == 0.25)
+    }
+
+    @Test("a safe, high-contrast scene with readable short text has no findings",
+          .disabled("T049/T050 pending: SceneLint not implemented"))
+    func cleanSceneHasNoFindings() {
+        let input = makeInput(productName: LintFixtures.productInput,
+                              lines: ["l1": LintFixtures.shortText],
+                              facts: ["f1": LintFixtures.shortText])
+        let result = findings(LintFixtures.clean, input)
+        expectBilingualLintFindings(result)
+        #expect(result.isEmpty, "clean scene findings: \(result)")
+    }
+
+    @Test("long English text overflows even when the Vietnamese edition is short",
+          .disabled("T049/T050 pending: SceneLint not implemented"))
+    func englishTextOverflow() {
+        let input = makeInput(productName: LocalizedText(en: LintFixtures.longEnglish,
+                                                         vi: LintFixtures.shortText.vi))
+        let result = findings(LintFixtures.overflowEnglish, input)
+        expectBilingualLintFindings(result)
+        #expect(result.contains { $0.kind == .textOverflow && $0.nodeID == "title" })
+    }
+
+    @Test("long Vietnamese text overflows even when the English edition is short",
+          .disabled("T049/T050 pending: SceneLint not implemented"))
+    func vietnameseTextOverflow() {
+        let input = makeInput(lines: ["l1": LocalizedText(en: LintFixtures.shortText.en,
+                                                         vi: LintFixtures.longVietnamese)])
+        let result = findings(LintFixtures.overflowVietnamese, input)
+        expectBilingualLintFindings(result)
+        #expect(result.contains { $0.kind == .textOverflow && $0.nodeID == "title" })
+    }
+
+    @Test("text that fits both editions does not report overflow",
+          .disabled("T049/T050 pending: SceneLint not implemented"))
+    func shortTextFits() {
+        let result = findings(LintFixtures.clean, makeInput(productName: LintFixtures.shortText))
+        #expect(!result.contains { $0.kind == .textOverflow })
+    }
+
+    @Test("light text on a white backdrop reports contrast below 4.5:1",
+          .disabled("T049/T050 pending: SceneLint not implemented"))
+    func lowContrastFails() {
+        let result = findings(LintFixtures.lowContrast, makeInput())
+        expectBilingualLintFindings(result)
+        #expect(result.contains { $0.kind == .contrast && $0.nodeID == "title" })
+    }
+
+    @Test("white on black passes and the contrast cut sits at 4.5:1",
+          .disabled("T049/T050 pending: SceneLint not implemented"))
+    func contrastThreshold() {
+        let white = SceneBackground(top: "#FFFFFF", bottom: "#FFFFFF")
+        let passing = LintFixtures.scene(background: white, nodes: [LintFixtures.text("title", color: "#767676")])
+        let failing = LintFixtures.scene(background: white, nodes: [LintFixtures.text("title", color: "#777777")])
+        let high = LintFixtures.scene(nodes: [LintFixtures.text("title", color: "#FFFFFF")])
+        #expect(!findings(passing, makeInput()).contains { $0.kind == .contrast })
+        #expect(findings(failing, makeInput()).contains { $0.kind == .contrast && $0.nodeID == "title" })
+        #expect(!findings(high, makeInput()).contains { $0.kind == .contrast })
+    }
+
+    @Test("text closer than 6% of the canvas to an edge reports a margin finding",
+          .disabled("T049/T050 pending: SceneLint not implemented"))
+    func safeMargins() {
+        let left = findings(LintFixtures.tightMargin, makeInput())
+        expectBilingualLintFindings(left)
+        #expect(left.contains { $0.kind == .margin && $0.nodeID == "title" })
+
+        let rightScene = LintFixtures.scene(nodes: [LintFixtures.text("title", x: 0.98, align: .right)])
+        let right = findings(rightScene, makeInput())
+        #expect(right.contains { $0.kind == .margin && $0.nodeID == "title" })
+
+        let safe = findings(LintFixtures.clean, makeInput())
+        #expect(!safe.contains { $0.kind == .margin })
+    }
+
+    @Test("wholly off-canvas nodes report offCanvas with their node ID while partial overlap does not",
+          .disabled("T049/T050 pending: SceneLint not implemented"))
+    func offCanvasNodes() {
+        let result = findings(LintFixtures.offCanvas, makeInput())
+        expectBilingualLintFindings(result)
+        let ids = Set(result.filter { $0.kind == .offCanvas }.compactMap(\.nodeID))
+        #expect(ids == ["ghost", "ghost-oval"])
+
+        let partial = LintFixtures.scene(nodes: [LintFixtures.rect("edge", x: -0.1, y: 0.5, w: 0.5, h: 0.2)])
+        #expect(!findings(partial, makeInput()).contains { $0.kind == .offCanvas && $0.nodeID == "edge" })
+    }
+
+    @Test("a non-background node covering more than 25% of a text box reports heavy overlap",
+          .disabled("T049/T050 pending: SceneLint not implemented"))
+    func heavyOverlap() {
+        let result = findings(LintFixtures.heavyOverlap, makeInput())
+        expectBilingualLintFindings(result)
+        #expect(result.contains { $0.kind == .overlap && $0.nodeID == "title" })
+
+        let clear = LintFixtures.scene(nodes: [
+            LintFixtures.text("title"),
+            LintFixtures.rect("corner", x: 0.05, y: 0.05, w: 0.1, h: 0.1),
+        ])
+        #expect(!findings(clear, makeInput()).contains { $0.kind == .overlap })
+    }
+
+    @Test("an empty shot reports empty with no node ID and a scene with visible nodes does not",
+          .disabled("T049/T050 pending: SceneLint not implemented"))
+    func emptyShot() {
+        let result = findings(LintFixtures.empty, makeInput())
+        expectBilingualLintFindings(result)
+        #expect(result.contains { $0.kind == .empty && $0.nodeID == nil })
+        #expect(!findings(LintFixtures.clean, makeInput()).contains { $0.kind == .empty })
+    }
+
+    @Test("lint findings are deterministic and carry plain EN and VI text without a model call",
+          .disabled("T049/T050 pending: SceneLint not implemented"))
+    func deterministicBilingualFindings() {
+        let input = makeInput(productName: LocalizedText(en: LintFixtures.longEnglish,
+                                                         vi: LintFixtures.longVietnamese))
+        let first = findings(LintFixtures.heavyOverlap, input)
+        let second = findings(LintFixtures.heavyOverlap, input)
+        #expect(!first.isEmpty)
+        #expect(first == second)
+        expectBilingualLintFindings(first)
+    }
+}
+#endif

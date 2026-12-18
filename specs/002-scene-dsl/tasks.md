@@ -105,7 +105,7 @@ Freeze Core values and the validator first; other lanes build against them with 
 
 **Goal**: Fixed lint findings plus at most two follow-up calls improve a scene; the user accepts or discards. **Independent Test**: A stored faulty scene yields lint findings without a model call; a stored revision becomes a candidate; accept replaces, discard keeps; at most 3 calls per request.
 
-- [ ] T046 [P] [US3] (Media) After T020: add lint tests for text overflow in EN and VI, contrast below 4.5:1, margins under 6%, off-canvas, heavy overlap and empty shot in `Tests/StudioMediaTests/SceneLintTests.swift` (FR-012).
+- [x] T046 [P] [US3] (Media) After T020: add lint tests for text overflow in EN and VI, contrast below 4.5:1, margins under 6%, off-canvas, heavy overlap and empty shot in `Tests/StudioMediaTests/SceneLintTests.swift` (FR-012).
 - [ ] T047 [P] [US3] (Providers) After T023: add `sceneRepair` and `sceneRevise` tests: shared cap of 2 follow-ups, no call after cancel, no call beyond the shown batch cap without a new approval, uncertain outcome, route change or qualification loss, call count matches calls made, in `Tests/StudioProvidersTests/SceneBudgetTests.swift` (FR-011, FR-013, SC-010).
 - [ ] T048 [P] [US3] (App) After T018: add tests for the findings list, candidate accept and discard, stale-head discard, cancel during a follow-up, and the shown call count versus actual calls in `Tests/CamStudioTests/SceneCriticFlowTests.swift` (FR-013, FR-014, SC-007, SC-010).
 - [ ] T049 [US3] (Media) After T046, T026: implement text-fit, contrast and safe-margin lint in `Sources/StudioMedia/SceneLint.swift` (FR-012).
