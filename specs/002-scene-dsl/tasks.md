@@ -138,7 +138,7 @@ Freeze Core values and the validator first; other lanes build against them with 
 **Goal**: Scoped edits and package compatibility for scene shots. **Independent Test**: Regenerate one scene shot in a four-shot mixed cut; every other accepted media file is byte-identical; a package without scenes opens as before; a scene package is refused unmodified by the pre-002 reader.
 
 - [x] T064 [P] [US5] (Core) After T017: add scene-shot scoped-edit tests (only the target shot invalidated, stale base refused) in `Tests/StudioCoreTests/SceneScopedEditTests.swift` (FR-018).
-- [ ] T065 [P] [US5] (Media) After T029: add selective-render tests that only the changed scene shot's media is rewritten and others stay byte-identical in `Tests/StudioMediaTests/SceneSelectiveRenderTests.swift` (FR-018, SC-009).
+- [x] T065 [P] [US5] (Media) After T029: add selective-render tests that only the changed scene shot's media is rewritten and others stay byte-identical in `Tests/StudioMediaTests/SceneSelectiveRenderTests.swift` (FR-018, SC-009).
 - [x] T066 [P] [US5] (App) After T006: add package tests: pre-002 package opens and exports unchanged, scene package round-trips offline after a move, pre-002 reader fixture refuses it unmodified (using the R-08 outcome) in `Tests/CamStudioTests/ScenePackageCompatTests.swift` (FR-019, FR-020).
 - [x] T067 [US5] (Core) After T064: extend the scoped-edit model for scene shots in `Sources/StudioCore/ScopedEdit.swift` (FR-018).
 - [ ] T068 [US5] (Media) After T065, T067: extend selective rendering for scene shots in `Sources/StudioMedia/SelectiveRender.swift` (FR-018).
