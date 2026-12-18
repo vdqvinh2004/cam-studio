@@ -342,3 +342,42 @@ Reproduce on each revision (copy the benchmark test to the baseline) with
 
 [coordinate-write]: https://developer.apple.com/documentation/foundation/nsfilecoordinator/coordinate(writingitemat:options:error:byaccessor:)
 [replace-item]: https://developer.apple.com/documentation/foundation/filemanager/replaceitemat(_:withitemat:backupitemname:options:)
+
+## Motion reference profile and byte-identical scene caches (task_acd6e0d681bb)
+
+Measured on Apple M5, macOS 27.0.1, SDK 27.2 in release. Base is `d197573`; after the
+rebased candidate is on `5b3f24b`, and the intervening main commits leave `Sources/StudioMedia`
+renderer code and the motion fixture unchanged. Host load was shared and noisy, so the paired run below is the comparison; a
+later warm repeat gave 92.90 ms/frame and 11.79 s export at lower load, and a heavily loaded run
+scaled every phase while keeping the background drop. No live provider calls were used.
+
+The motion fixture has 182 nodes (88 rect, 55 ellipse, 26 path, 11 poly, one gradient, one
+particles), a camera scale/pan track, opacity animation on `n005` only, and vignette then grain.
+Phase timings from `scripts/scene-perf-audit.sh motion` (150 frames, 5 s at 30 fps), before → after:
+
+| Motion phase | Before ms/frame | After ms/frame |
+|---|---:|---:|
+| setup + background gradient | 18.63 | 2.47 |
+| node loop + frame image | 24.20 | 22.96 |
+| vignette | 21.60 | 20.33 |
+| grain | 54.60 | 53.08 |
+| **Total serial draw** | **119.03** | **98.84** |
+| **5 s export** | **15.16 s** | **11.96 s** |
+
+- The full-frame background gradient is static: it ignores the camera and node tracks. Each
+  `SceneRenderer.Prepared` now caches its premultiplied RGBA background bytes once, then copies them
+  into the fresh frame context. This cuts the background phase about 7.5× and is the main gain.
+- Static nodes now reuse prebuilt `CGPath`s by node index (paths are camera-local), and static text
+  nodes reuse their fitted `CTLine` layout. Gradient objects are still created fresh per paint:
+  sharing `CGGradient` from the earlier audit item 4 changed bytes. The motion fixture has no text,
+  so this part of the candidate is covered by the EN/VI reference hashes and golden pins.
+- Caching static nodes as a moving layer is not byte-identical under the motion camera track: every
+  node is rasterized under a changing scale/pan CTM, so a resampled layer would change antialiased
+  pixels. The gradient node `n000` and animated node `n005` also stay in the per-frame paint path.
+  Only the camera-free background layer and camera-local paths are cached.
+- Byte identity: all 1,200 raw reference frame hashes (150 frames × four styles × EN/VI) match
+  the previous main manifest `d5b528defa469c274ae6662466d57567731e791d0418550e0777b83d9526201c`;
+  the 150 decoded motion movie frame hashes match
+  `3081cf570c7cd0eae7f6522283fb03eff2732541c3a38726ea8bee9505aaedf0`. The six owner-approved
+  T021 final golden PNGs, R-06 repeat/GPU-versus-software tests, and foreground `swift build` plus
+  full `swift test` all pass on the rebased tree.

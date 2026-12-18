@@ -62,6 +62,49 @@ struct ScenePerfAuditTests {
         try Self.save(movies, as: "movies")
     }
 
+    @Test("release motion phase timings for every frame", .enabled(if: Self.enabled))
+    func motion() async throws {
+        let root = try temporaryMediaFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let text = try SceneReferenceFixtures.slotTextInput()
+        let scene = try SceneReferenceFixtures.scene("motion")
+        let renderer = try SceneRenderer.Prepared(scene, input: .init(productName: text.productName,
+            lines: text.lines, facts: text.facts), language: .en, assets: [], characters: [:])
+        let phases = ["setup_background", "nodes"] + scene.effects.map { $0.kind.rawValue }
+        var rows = [["frame"] + phases].map { $0.joined(separator: ",") }
+        let warm = try autoreleasepool { try renderer.render(at: 0) }
+        #expect(warm.width == SceneRenderer.width)
+        var total = 0.0
+        for frame in 0..<Self.frames {
+            var marks = [ContinuousClock.now]
+            try autoreleasepool {
+                _ = try renderer.render(at: Double(frame) / Double(Self.frames - 1), beforeNode: { _ in
+                    if marks.count == 1 { marks.append(.now) }
+                }, beforeEffect: { _ in marks.append(.now) })
+                marks.append(.now)
+            }
+            try #require(marks.count == phases.count + 1)
+            let intervals = zip(marks, marks.dropFirst()).map { Self.seconds(since: $0, until: $1) }
+            total += intervals.reduce(0, +)
+            rows.append(([String(frame)] + intervals.map { String(format: "%.4f", $0 * 1000) }).joined(separator: ","))
+        }
+        let source = try PortraitMovie.FrameSource([Self.shot("motion")], productName: text.productName.en,
+            assets: [], mode: .photoAndNative, in: root, lines: text.lines, facts: text.facts)
+        let movie = root.appending(path: "motion.mp4")
+        let start = ContinuousClock.now
+        try await PortraitMovie.write(to: movie, frameCount: Self.frames, audio: nil, source: source)
+        let encode = Self.seconds(since: start)
+        var usage = rusage()
+        try #require(getrusage(RUSAGE_SELF, &usage) == 0)
+        print(String(format: "scene-perf motion %.2f ms/frame serial, %.2f s export, %.0f MiB peak RSS",
+                     total * 1_000 / Double(Self.frames), encode, Double(usage.ru_maxrss) / 1_048_576))
+        try await PortraitMovie.check(movie, frameCount: Self.frames, hasAudio: false)
+        try await Self.save(Self.movieHashes(movie), as: "motion-movie")
+        let output = try #require(Self.output)
+        try Data((rows.joined(separator: "\n") + "\n").utf8)
+            .write(to: URL(fileURLWithPath: output).appending(path: "motion-ms.csv"), options: .atomic)
+    }
+
     @Test("release SHA-256 of full-resolution reference pixels, EN and VI", .enabled(if: Self.enabled))
     func hashes() async throws {
         var hashes: [String] = []

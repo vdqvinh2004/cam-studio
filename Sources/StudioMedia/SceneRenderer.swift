@@ -50,6 +50,7 @@ enum SceneRenderer {
         private let language: EditionLanguage
         private let assets: [MediaAdmission.Admitted]
         private let characters: [String: CharacterDefinition]
+        private let cache = RenderCache()
 
         init(_ scene: SceneV1, input: SceneText.Input?, language: EditionLanguage,
              assets: [MediaAdmission.Admitted], characters: [String: CharacterDefinition]) throws {
@@ -65,7 +66,46 @@ enum SceneRenderer {
         func render(at time: Double, beforeNode: (String) throws -> Void = { _ in },
                     beforeEffect: (String) throws -> Void = { _ in }) throws -> CGImage {
             try SceneRenderer.draw(scene, input: input, language: language, at: time, assets: assets,
-                                   characters: characters, beforeNode: beforeNode, beforeEffect: beforeEffect)
+                                   characters: characters, cache: cache,
+                                   beforeNode: beforeNode, beforeEffect: beforeEffect)
+        }
+    }
+
+    /// Scene-local immutable render products: background pixels, static node paths and static
+    /// text layouts. CGPaths and CTLines are immutable once built; the lock only guards first fill.
+    private final class RenderCache: @unchecked Sendable {
+        struct Background {
+            let data: Data
+            let bytesPerRow: Int
+        }
+
+        private let lock = NSLock()
+        private var background: Background?
+        private var paths: [Int: CGPath] = [:]
+        private var layouts: [Int: SceneText.Layout] = [:]
+
+        func cachedBackground() -> Background? {
+            lock.withLock { background }
+        }
+
+        func storeBackground(_ value: Background) {
+            lock.withLock { if background == nil { background = value } }
+        }
+
+        func path(_ index: Int) -> CGPath? {
+            lock.withLock { paths[index] }
+        }
+
+        func storePath(_ value: CGPath, at index: Int) {
+            lock.withLock { if paths[index] == nil { paths[index] = value } }
+        }
+
+        func layout(_ index: Int) -> SceneText.Layout? {
+            lock.withLock { layouts[index] }
+        }
+
+        func storeLayout(_ value: SceneText.Layout, at index: Int) {
+            lock.withLock { if layouts[index] == nil { layouts[index] = value } }
         }
     }
 
@@ -103,6 +143,7 @@ enum SceneRenderer {
 
     private static func draw(_ scene: SceneV1, input: SceneText.Input?, language: EditionLanguage, at time: Double,
                              assets: [MediaAdmission.Admitted], characters: [String: CharacterDefinition],
+                             cache: RenderCache,
                              beforeNode: (String) throws -> Void, beforeEffect: (String) throws -> Void) throws -> CGImage {
         try Task.checkCancellation()
         let preparedPhotos = try preparePhotos(for: scene, at: time, assets: assets)
@@ -120,17 +161,36 @@ enum SceneRenderer {
 
         let raster = Raster(context: context, space: space, width: CGFloat(w), height: CGFloat(h),
                             palette: scene.palette, input: input, language: language, photos: preparedPhotos,
-                            characters: characters, scene: scene, time: time)
-        try paintLock.withLock {
-            try Task.checkCancellation()
-            try raster.gradient(in: raster.bounds, top: scene.background.top, bottom: scene.background.bottom)
+                            characters: characters, scene: scene, time: time, cache: cache)
+        let backgroundBytes = context.bytesPerRow * h
+        if let background = cache.cachedBackground(), background.bytesPerRow == context.bytesPerRow,
+           let destination = context.data {
+            _ = background.data.withUnsafeBytes { bytes in
+                memcpy(destination, bytes.baseAddress!, backgroundBytes)
+            }
+        } else {
+            try paintLock.withLock {
+                try Task.checkCancellation()
+                if let background = cache.cachedBackground(), background.bytesPerRow == context.bytesPerRow,
+                   let destination = context.data {
+                    _ = background.data.withUnsafeBytes { bytes in
+                        memcpy(destination, bytes.baseAddress!, backgroundBytes)
+                    }
+                } else {
+                    try raster.gradient(in: raster.bounds, top: scene.background.top, bottom: scene.background.bottom)
+                    if let source = context.data {
+                        cache.storeBackground(.init(data: Data(bytes: source, count: backgroundBytes),
+                                                    bytesPerRow: context.bytesPerRow))
+                    }
+                }
+            }
         }
         for (index, node) in scene.nodes.enumerated() {
             try Task.checkCancellation()
             try beforeNode(node.id)
             try paintLock.withLock {
                 try Task.checkCancellation()
-                try raster.draw(node, at: "nodes[\(index)]")
+                try raster.draw(node, at: "nodes[\(index)]", index: index)
             }
         }
         try Task.checkCancellation()
@@ -251,13 +311,15 @@ enum SceneRenderer {
         let characters: [String: CharacterDefinition]
         let scene: SceneV1
         let time: Double
+        let cache: RenderCache
         var bounds: CGRect { CGRect(x: 0, y: 0, width: width, height: height) }
 
-        func draw(_ original: SceneNode, at field: String) throws {
+        func draw(_ original: SceneNode, at field: String, index: Int) throws {
             context.saveGState()
             defer { context.restoreGState() }
-            let values = SceneMotion.values(for: original, at: time, palette: palette)
-            let node = SceneMotion.resolved(original, values: values)
+            let isStatic = original.anim.isEmpty
+            let values = isStatic ? [:] : SceneMotion.values(for: original, at: time, palette: palette)
+            let node = isStatic ? original : SceneMotion.resolved(original, values: values)
             let camera = SceneMotion.camera(in: scene, at: time, depth: original.depth)
             if camera.scale != 1 || camera.x != 0 || camera.y != 0 {
                 context.translateBy(x: width / 2 + CGFloat(camera.x) * width,
@@ -279,38 +341,17 @@ enum SceneRenderer {
             }
             let path: CGPath
             switch node.kind {
-            case .rect:
-                let box = try rect(node, at: field)
-                let radius = min(CGFloat(node.radius ?? 0) * width, min(box.width, box.height) / 2)
-                path = CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            case .rect, .ellipse, .poly, .path:
+                if isStatic, let cached = cache.path(index) {
+                    path = cached
+                } else {
+                    path = try shapePath(node, at: field)
+                    if isStatic { cache.storePath(path, at: index) }
+                }
             case .gradient:
                 guard let top = node.top, let bottom = node.bottom else { throw missingGeometry(field) }
                 try gradient(in: rect(node, at: field), top: top, bottom: bottom)
                 return
-            case .ellipse:
-                guard let cx = node.cx, let cy = node.cy, let rx = node.rx, let ry = node.ry else {
-                    throw missingGeometry(field)
-                }
-                let box = CGRect(x: (cx - rx) * width, y: (cy - ry) * height,
-                                 width: 2 * rx * width, height: 2 * ry * height)
-                path = CGPath(ellipseIn: box, transform: nil)
-            case .poly:
-                let polygon = CGMutablePath()
-                polygon.addLines(between: (node.pts ?? []).map(point))
-                polygon.closeSubpath()
-                path = polygon
-            case .path:
-                let curve = CGMutablePath()
-                for command in node.d ?? [] {
-                    switch command {
-                    case let .move(p): curve.move(to: point(p))
-                    case let .line(p): curve.addLine(to: point(p))
-                    case let .quad(c, p): curve.addQuadCurve(to: point(p), control: point(c))
-                    case let .curve(c1, c2, p): curve.addCurve(to: point(p), control1: point(c1), control2: point(c2))
-                    case .close: curve.closeSubpath()
-                    }
-                }
-                path = curve
             case .text:
                 guard let input, let slot = node.slot,
                       let text = input.resolve(slot, language: language) else {
@@ -318,7 +359,13 @@ enum SceneRenderer {
                 }
                 guard let token = node.color else { throw missingGeometry("\(field).color") }
                 let color = try color(token, at: "\(field).color")
-                let layout = try SceneText.layout(text, for: node, canvas: bounds, color: color)
+                let layout: SceneText.Layout
+                if isStatic, let cached = cache.layout(index) {
+                    layout = cached
+                } else {
+                    layout = try SceneText.layout(text, for: node, canvas: bounds, color: color)
+                    if isStatic { cache.storeLayout(layout, at: index) }
+                }
                 context.saveGState()
                 context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
                 context.textPosition = layout.origin
@@ -357,6 +404,41 @@ enum SceneRenderer {
                 context.setLineJoin(.round)
             }
             context.drawPath(using: fill == nil ? .stroke : (stroke == nil ? .fill : .fillStroke))
+        }
+
+        private func shapePath(_ node: SceneNode, at field: String) throws -> CGPath {
+            switch node.kind {
+            case .rect:
+                let box = try rect(node, at: field)
+                let radius = min(CGFloat(node.radius ?? 0) * width, min(box.width, box.height) / 2)
+                return CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            case .ellipse:
+                guard let cx = node.cx, let cy = node.cy, let rx = node.rx, let ry = node.ry else {
+                    throw missingGeometry(field)
+                }
+                let box = CGRect(x: (cx - rx) * width, y: (cy - ry) * height,
+                                 width: 2 * rx * width, height: 2 * ry * height)
+                return CGPath(ellipseIn: box, transform: nil)
+            case .poly:
+                let polygon = CGMutablePath()
+                polygon.addLines(between: (node.pts ?? []).map(point))
+                polygon.closeSubpath()
+                return polygon
+            case .path:
+                let curve = CGMutablePath()
+                for command in node.d ?? [] {
+                    switch command {
+                    case let .move(p): curve.move(to: point(p))
+                    case let .line(p): curve.addLine(to: point(p))
+                    case let .quad(c, p): curve.addQuadCurve(to: point(p), control: point(c))
+                    case let .curve(c1, c2, p): curve.addCurve(to: point(p), control1: point(c1), control2: point(c2))
+                    case .close: curve.closeSubpath()
+                    }
+                }
+                return curve
+            default:
+                throw missingGeometry(field)
+            }
         }
 
         /// Top-left placement in canvas fractions; `size` is the rig box width as a fraction of canvas
