@@ -22,6 +22,10 @@ struct ReviewView: View {
     @State private var sceneEntry = SceneShotEntry()
 
     private var cut: Episode? { document.activeEpisode }
+    private var cutCharacters: [String: CharacterDefinition] {
+        guard let cut else { return [:] }
+        return (try? SeriesStore.pinnedCanon(in: document, for: cut))?.characters ?? [:]
+    }
     private var hasCut: Bool { cut?.shots.isEmpty == false }
 
     var body: some View { documentWindow }
@@ -79,6 +83,7 @@ struct ReviewView: View {
     @ViewBuilder private var scenePaneSection: some View {
         if let model = sceneEntry.model {
             SceneShotView(model: model, language: workspace.language,
+                          characters: cutCharacters,
                           acceptedHead: { document.head?.id },
                           onAccept: { scene in
                               _ = sceneEntry.acceptScene(scene, in: document, undo: undoManager, session: session)

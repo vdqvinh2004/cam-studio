@@ -188,7 +188,7 @@ public struct CanonRevision: Codable, Equatable, Sendable {
               canon.palette.map({ palette in episode.shots.allSatisfy { $0.visual.palette == palette } }) != false
         else { throw CanonError.continuityMismatch }
         try episode.validateDraft(expectedBrief: episode.brief, approvedFacts: canon.productFacts, assets: graph.assets,
-                                  requirePairedScriptLines: episode.hasSceneShot)
+                                  characters: canon.characters, requirePairedScriptLines: episode.hasSceneShot)
         let record = episode.record(revisionID: revisionID)
         let photos = Set(episode.shots.flatMap { shot in
             shot.visual.layers.compactMap { layer -> String? in
