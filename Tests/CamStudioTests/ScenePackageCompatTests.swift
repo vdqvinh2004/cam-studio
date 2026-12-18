@@ -123,6 +123,20 @@ import Testing
         #expect(reopenedShot.visual == visual)
         #expect(reopenedShot.visual.layers == [.scene(scene)])
         #expect(try packageFiles(at: movedURL) == before)
+
+        let path = try #require(before.keys.first { $0.hasPrefix("episodes/") })
+        let original = String(decoding: try #require(before[path]), as: UTF8.self)
+        #expect(original.contains(#""scene":{"_0":{"#))
+        for (mutation, reason) in [(#""version":1,"\u0076ersion":1"#, SceneRefusalReason.unknownKey),
+                                   (#""version":01"#, .badNumber)] {
+            let changed = original.replacingOccurrences(of: #""version":1"#, with: mutation)
+            #expect(changed != original)
+            let file = movedURL.appending(path: path)
+            try Data(changed.utf8).write(to: file)
+            let failure = #expect(throws: SceneDecodeError.self) { try ProjectPackageIO.read(from: movedURL) }
+            #expect(failure?.reason == reason && failure?.path.hasSuffix(".scene._0.version") == true)
+            #expect(try Data(contentsOf: file) == Data(changed.utf8))
+        }
     }
 
     private func sceneData(factID: UUID) throws -> Data {
