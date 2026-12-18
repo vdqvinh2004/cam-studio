@@ -32,6 +32,26 @@ private enum SceneReplyFixture {
             + record(["type": "turn.completed", "usage": ["input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 1]])
     }
 
+    static func compactSceneJSON() throws -> String {
+        let object = try JSONSerialization.jsonObject(with: Data(contentsOf: scenes.appending(path: "reference/review.json")))
+        return String(decoding: try JSONSerialization.data(withJSONObject: object,
+                                                           options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
+    }
+
+    static func claudeEnvelope(structuredOutput: String) throws -> String {
+        let assistant = "{\"message\":{\"content\":[{\"input\":\(structuredOutput),\"name\":\"StructuredOutput\",\"type\":\"tool_use\"}]},\"type\":\"assistant\"}\n"
+        let result = "{\"is_error\":false,\"stop_reason\":\"tool_use\",\"structured_output\":\(structuredOutput),\"subtype\":\"success\",\"type\":\"result\"}\n"
+        return try record(["type": "system", "subtype": "ui_invalidate"])
+            + record(["type": "system", "subtype": "init", "tools": ["StructuredOutput"], "mcp_servers": [],
+                      "apiKeySource": "none", "permissionMode": "dontAsk"])
+            + record(["type": "system", "subtype": "status", "status": "requesting"])
+            + record(["type": "stream_event", "event": ["type": "content_block_start",
+                                                        "content_block": ["type": "tool_use", "name": "StructuredOutput"]]])
+            + assistant
+            + record(["type": "user", "message": ["content": [["type": "tool_result"]]]])
+            + result
+    }
+
     static func scenePrompt(_ name: String) -> String {
         SceneSchema.specText + "\n\nStyle: review\nShot brief: Review the Cam Flask.\nApproved facts: It holds 500 mL.\nApproved characters: mika (poses: idle; expressions: happy)\nLabels: price, pros, cons, rating\nReply-shape case: \(name)"
     }
@@ -124,4 +144,50 @@ struct SceneReplyTests {
         #expect(Set(diagnostics.values.map(\.description)).count == cases.count)
         #expect(Set(diagnostics.values.map(\.rule)).count == cases.count)
     }
+    @Test("Claude structured_output is decoded from its original bytes, not a re-encoding")
+    func claudeStructuredOutputPreservesOriginalNumberForm() async throws {
+        let files = try FakeProcessDirectory()
+        defer { files.clean() }
+        let probe = files.root.appending(path: "probe.jsonl")
+        let reply = files.root.appending(path: "reply.jsonl")
+        try Data(try SceneReplyFixture.claudeEnvelope(structuredOutput: ProviderQualificationService.probeSceneJSON).utf8)
+            .write(to: probe)
+        let executable = try files.script("""
+            prompt=$(/bin/cat)
+            case "$prompt" in
+              You\\ write\\ ONE\\ SceneV1*) /bin/cat '\(reply.path)' ;;
+              *) /bin/cat '\(probe.path)' ;;
+            esac
+            """)
+        let process = ProviderProcess(storage: files.root)
+        let route = try #require(ProviderRoute(provider: .claude, capability: .scene))
+        let service = ProviderQualificationService(process: process, testExecutable: executable, version: SceneReplyFixture.version)
+        let base = ProviderAuthorization(route: route, termsRead: true, enabled: true, paidFallbackDisabled: true)
+        let request = try await service.prepare(route, authorization: base).get()
+        _ = try await service.qualify(request, authorization: base,
+                                       consent: ProviderConsent(approving: request.operation)).get()
+        let authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
+                                                  paidFallbackDisabled: true, cliIdentity: request.identity)
+        let authoring = SceneAuthoring(process: process, testExecutable: executable, version: SceneReplyFixture.version)
+        let scene = try SceneReplyFixture.compactSceneJSON()
+        let operation = SceneReplyFixture.operation(route, prompt: SceneReplyFixture.scenePrompt("claude original bytes"))
+
+        func draft(_ raw: String) async throws -> Result<SceneV1, ProviderFailure> {
+            try Data(try SceneReplyFixture.claudeEnvelope(structuredOutput: raw).utf8).write(to: reply)
+            let consent = ProviderConsent(approvingScene: operation, identity: authorization.cliIdentity!) { true }
+            return await authoring.sceneDraft(operation, consent: consent, authorization: authorization)
+        }
+
+        let expected = try SceneV1.decode(Data(scene.utf8))
+        #expect(try await draft(scene).get() == expected)
+
+        let highPrecision = scene.replacingOccurrences(of: "\"version\":1", with: "\"version\":1.0000000000000001")
+        #expect(highPrecision != scene)
+        #expect(try await draft(highPrecision).failure == .invalidOutput(at: "$.version", rule: "unsupportedVersion"))
+
+        let duplicate = scene.replacingOccurrences(of: "\"version\":1", with: "\"version\":1,\"ver\\u0073ion\":1")
+        #expect(duplicate != scene)
+        #expect(try await draft(duplicate).failure == .invalidOutput(at: "stdout[4]", rule: "duplicate JSON property"))
+    }
+
 }

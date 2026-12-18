@@ -131,11 +131,7 @@ public struct SceneAuthoring: Sendable {
                     try ProviderTerminal.claude(transcript)
                 })
                 object = payload
-                guard let encoded = try? JSONSerialization.data(withJSONObject: object,
-                                                                options: [.sortedKeys, .withoutEscapingSlashes]) else {
-                    throw .invalidOutput(at: "$", rule: "malformed JSON object")
-                }
-                data = encoded
+                data = try claudeStructuredOutputBytes(transcript)
             case .codex:
                 let terminal = try terminalValue(Result { () throws(ProviderFailure) -> ProviderTerminal.Codex in
                     try ProviderTerminal.codex(transcript, still: false)
@@ -168,6 +164,88 @@ public struct SceneAuthoring: Sendable {
                 throw .invalidOutput(at: "$", rule: "strict scene decode failed")
             }
         }
+    }
+
+    private static func claudeStructuredOutputBytes(_ transcript: ProviderTranscript) throws(ProviderFailure) -> Data {
+        let lines = transcript.stdout.split(separator: 10, omittingEmptySubsequences: false).dropLast()
+        for line in lines {
+            guard let parsed = try? JSONSerialization.jsonObject(with: Data(line)),
+                  let record = parsed as? [String: Any], record["type"] as? String == "result" else { continue }
+            return try rawTopLevelValue(named: "structured_output", in: Array(line))
+        }
+        throw .invalidOutput(at: "stdout", rule: "missing structured output")
+    }
+
+    private static func rawTopLevelValue(named name: String, in bytes: [UInt8]) throws(ProviderFailure) -> Data {
+        var index = 0
+        func skipWhitespace() {
+            while index < bytes.count, [0x20, 0x09, 0x0A, 0x0D].contains(bytes[index]) { index += 1 }
+        }
+        skipWhitespace()
+        guard index < bytes.count, bytes[index] == 0x7B else {
+            throw .invalidOutput(at: "stdout", rule: "malformed structured output")
+        }
+        index += 1
+        while true {
+            skipWhitespace()
+            guard index < bytes.count else { throw .invalidOutput(at: "stdout", rule: "malformed structured output") }
+            if bytes[index] == 0x7D { break }
+            guard let keyEnd = rawStringEnd(bytes, from: index) else {
+                throw .invalidOutput(at: "stdout", rule: "malformed structured output")
+            }
+            let keyData = Data(bytes[index..<keyEnd])
+            guard let decoded = try? JSONSerialization.jsonObject(with: keyData, options: [.fragmentsAllowed]),
+                  let key = decoded as? String else {
+                throw .invalidOutput(at: "stdout", rule: "malformed structured output")
+            }
+            index = keyEnd
+            skipWhitespace()
+            guard index < bytes.count, bytes[index] == 0x3A else {
+                throw .invalidOutput(at: "stdout", rule: "malformed structured output")
+            }
+            index += 1
+            skipWhitespace()
+            guard let valueEnd = rawValueEnd(bytes, from: index) else {
+                throw .invalidOutput(at: "stdout", rule: "malformed structured output")
+            }
+            let range = index..<valueEnd
+            if key == name { return Data(bytes[range]) }
+            index = valueEnd
+            skipWhitespace()
+            guard index < bytes.count else { throw .invalidOutput(at: "stdout", rule: "malformed structured output") }
+            if bytes[index] == 0x2C { index += 1; continue }
+            if bytes[index] == 0x7D { break }
+            throw .invalidOutput(at: "stdout", rule: "malformed structured output")
+        }
+        throw .invalidOutput(at: "stdout", rule: "missing structured output")
+    }
+
+    private static func rawStringEnd(_ bytes: [UInt8], from start: Int) -> Int? {
+        guard start < bytes.count, bytes[start] == 0x22 else { return nil }
+        var index = start + 1
+        while index < bytes.count {
+            let byte = bytes[index]
+            index += 1
+            if byte == 0x5C {
+                guard index < bytes.count else { return nil }
+                index += 1
+            } else if byte == 0x22 {
+                return index
+            } else if byte < 0x20 {
+                return nil
+            }
+        }
+        return nil
+    }
+
+    private static func rawValueEnd(_ bytes: [UInt8], from start: Int) -> Int? {
+        guard start < bytes.count else { return nil }
+        let first = bytes[start]
+        if first == 0x7B || first == 0x5B { return valueEnd(bytes, from: start) }
+        if first == 0x22 { return rawStringEnd(bytes, from: start) }
+        var index = start
+        while index < bytes.count, ![0x20, 0x09, 0x0A, 0x0D, 0x2C, 0x7D, 0x5D].contains(bytes[index]) { index += 1 }
+        return index > start ? index : nil
     }
 
     private static func terminalValue<Value>(_ result: Result<Value, ProviderFailure>) throws(ProviderFailure) -> Value {
