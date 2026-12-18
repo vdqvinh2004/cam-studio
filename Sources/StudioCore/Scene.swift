@@ -314,12 +314,26 @@ public struct SceneV1: Equatable, Sendable {
         return output
     }
 
+    /// Projects normalized camera times onto distinct shot-local frames. Collisions are pushed
+    /// forward, or pulled back before the last frame, so every derived key has a strictly increasing
+    /// frame. The source `camera` track stays unchanged for time-based sampling.
     public func cameraKeyframes(frameCount: Int) -> [CameraKeyframe] {
-        guard frameCount > 0 else { return [] }
+        guard frameCount > 0, !camera.isEmpty, camera.count <= frameCount else { return [] }
         let last = frameCount - 1
-        return camera.map { keyframe in
-            let frame = min(last, max(0, Int((keyframe.t * Double(last)).rounded())))
-            return CameraKeyframe(frame: frame, scale: keyframe.scale, x: keyframe.x, y: keyframe.y)
+        var frames = camera.map { keyframe in
+            min(last, max(0, Int((keyframe.t * Double(last)).rounded())))
+        }
+        for index in 1..<frames.count {
+            frames[index] = max(frames[index], frames[index - 1] + 1)
+        }
+        if frames[frames.count - 1] > last {
+            frames[frames.count - 1] = last
+            for index in stride(from: frames.count - 2, through: 0, by: -1) {
+                frames[index] = min(frames[index], frames[index + 1] - 1)
+            }
+        }
+        return zip(camera, frames).map { keyframe, frame in
+            CameraKeyframe(frame: frame, scale: keyframe.scale, x: keyframe.x, y: keyframe.y)
         }
     }
 

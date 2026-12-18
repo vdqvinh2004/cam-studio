@@ -258,4 +258,44 @@ struct SceneScopedEditTests {
                               editions: fixture.episode.editions)
         #expect(episode.record(revisionID: UUID()).assetDigests.contains(photoDigest))
     }
+
+    @Test("short-spaced camera keys project to distinct frames and the replacement validates")
+    func shortSpacedCameraKeysProjectToStrictlyIncreasingFrames() throws {
+        let scene = SceneV1(style: .review, palette: ["#0B0D14"], nodes: [
+            SceneNode(id: "card", kind: .rect, x: 0, y: 0, w: 1, h: 1, fill: "p0"),
+        ], camera: [
+            .init(t: 0, scale: 1),
+            .init(t: 0.001, scale: 1.1),
+            .init(t: 1, scale: 1.2),
+        ])
+        let brief = ProductBrief(text: "Review the Cam Flask.", productName: "Cam Flask")
+        let product = ShotVisual(template: .productCard, palette: .neutral, layers: [.productName])
+        let ranges = [FrameRange(start: 0, end: 150), .init(start: 150, end: 300),
+                      .init(start: 300, end: 600), .init(start: 600, end: 900)]
+        let shots = ranges.map { Shot(id: UUID(), range: $0, visual: product) }
+        let canonID = UUID()
+        let editions = [EditionLanguage.en, .vi].map { language in
+            CutEdition(language: language, script: [ScriptLine(id: UUID(), text: brief.productName)])
+        }
+        let episode = Episode(id: UUID(), brief: brief, canonRevisionID: canonID, shots: shots, editions: editions)
+        let target = shots[0].id
+        let intent = EditIntent(baseRevisionID: canonID, episodeID: episode.id,
+                                operation: .replaceScene(shotID: target, scene: scene))
+        let scope = try intent.scope(in: episode, acceptedHead: canonID, assets: [])
+        #expect(scope.targetIDs == [.shotRender(shotID: target)])
+
+        let keyframes = scene.cameraKeyframes(frameCount: 150)
+        #expect(keyframes.map(\.frame) == [0, 1, 149])
+        #expect(scene.camera.map(\.t) == [0, 0.001, 1])
+
+        var candidateShots = shots
+        let visual = ShotVisual(template: .scene, palette: .neutral, layers: [.scene(scene)],
+                                keyframes: keyframes, grade: .neutral)
+        candidateShots[0] = Shot(id: target, range: shots[0].range, visual: visual)
+        let candidate = Episode(id: episode.id, brief: brief, canonRevisionID: canonID,
+                                shots: candidateShots, editions: editions)
+        try intent.validateResult(candidate, against: episode, acceptedHead: canonID, assets: [])
+        try candidate.validatePlan(expectedBrief: brief, assets: [])
+        #expect(visual.layers == [.scene(scene)])
+    }
 }
