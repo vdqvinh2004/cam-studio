@@ -45,7 +45,7 @@ write only their own evidence file (and fixtures where named); no `Sources/` cha
   (or amendments) with date in `specs/004-audio-production/evidence/owner-decisions.md`; if any choice differs,
   update the affected spec/contracts/plan before dependent work starts (FR-002, FR-003, FR-006, FR-007, FR-008,
   FR-012).
-- [ ] T002 [P] (Core + App) Compatibility gate spike: build/use an archived pre-004 package reader fixture and
+- [x] T002 [P] (Core + App) Compatibility gate spike: build/use an archived pre-004 package reader fixture and
   prove whether a package with `Episode.audio`/score/music/effect references could be opened and saved with its
   audio data stripped. Choose and document the minimal guard (format-version guard or equivalent refusal) that
   protects new packages unmodified while legacy packages still open/export; record exact steps, reader behavior
