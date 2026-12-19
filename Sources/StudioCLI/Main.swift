@@ -1,4 +1,5 @@
 import Foundation
+import StudioCore
 import StudioProject
 
 @main
@@ -18,6 +19,7 @@ package enum CLIDispatch {
 
     package static func run(arguments: [String],
                             handlers: [String: Handler]? = nil,
+                            releasedStyles: Set<SceneStyle> = [],
                             stdout: (Data) -> Void = { FileHandle.standardOutput.write($0) },
                             stderr: (String) -> Void = { FileHandle.standardError.write(Data($0.utf8)) }) -> Int32 {
         guard let route = route(arguments: arguments) else {
@@ -35,7 +37,7 @@ package enum CLIDispatch {
             }
         } else {
             do {
-                envelope = try dispatch(route)
+                envelope = try dispatch(route, releasedStyles: releasedStyles)
             } catch {
                 envelope = .failure(.internalFailure)
             }
@@ -45,16 +47,18 @@ package enum CLIDispatch {
     }
 
     /// Wires implemented v1 commands; unwired routes return an honest internal failure until joined.
-    private static func dispatch(_ route: Route) throws -> Envelope {
+    private static func dispatch(_ route: Route, releasedStyles: Set<SceneStyle>) throws -> Envelope {
         switch route.key {
         case "context":
-            return ContextCommand.context(route.arguments)
+            return ContextCommand.context(route.arguments, releasedStyles: releasedStyles)
         case "scene schema":
             return ContextCommand.schema(route.arguments)
         case "scene validate":
-            return SceneCommands.validate(route.arguments)
+            return SceneCommands.validate(route.arguments, releasedStyles: releasedStyles)
         case "scene lint":
-            return SceneCommands.lint(route.arguments)
+            return SceneCommands.lint(route.arguments, releasedStyles: releasedStyles)
+        case "render preview":
+            return PreviewCommand.run(arguments: route.arguments, releasedStyles: releasedStyles)
         default:
             return .failure(.internalFailure)
         }
