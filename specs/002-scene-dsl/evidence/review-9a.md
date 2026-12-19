@@ -46,6 +46,12 @@ was added.
    to `.providerUnavailable` (after quota/sign-in checks), and do not let an error
    transcript become a `.blocked` ownership claim.
 
+   Fixed in d2b6ca3: `PiProfile.reply` now classifies terminal assistant errors
+   before the exit-status check, returning `.providerUnavailable` for generic errors
+   and keeping `.quotaBlocked`/`.signInNeeded` on non-zero 429/auth replies;
+   non-error non-zero exits still return `.unknownCompletion`, and Pi regressions
+   cover connection errors and non-zero 429/401 transcripts.
+
 2. **Medium — `SceneShotModel` maps every `.unknownCompletion` to an ownership block,
    including parser failures after admission was released.** `6a3bd54` —
    `Sources/CamStudio/ProviderAdmissionText.swift:10–13`,
@@ -71,6 +77,12 @@ was added.
    blocked until ownership is resolved" and its recovery says to check the old
    process, while `ProviderAdmission.check(storage:)` reports `.clear`.
 
+   Fixed in d2b6ca3: cleanup/admission failures in `ProviderProcess` now return
+   `.ownershipUncertain`, `ProviderFailure.isOwnershipBlocked` accepts only that
+   failure, and `SceneShotModel` maps generic `.unknownCompletion` to `.failed`
+   without the stuck-request UI; regressions cover cleanup uncertainty and generic
+   unknown completion.
+
 3. **Low — Settings keeps a stale `admissionRecovery` result across refreshes, so the
    result text can contradict the current admission state.** `6a3bd54` —
    `Sources/CamStudio/StudioProviderSettings.swift:43–51,54–66`,
@@ -93,6 +105,10 @@ was added.
    happens after a successful recovery: "Stuck request cleared..." remains displayed
    when a later request blocks. Clear `admissionRecovery` when refreshing/replacing the
    admission state, or render the result only for the check that produced it.
+
+   Fixed in d2b6ca3: `StudioProviderSettings.refresh()` clears `admissionRecovery`;
+   regressions cover a stale live-process result after refresh to `.staleRecord` or
+   `.legacyState` and a prior recovered result clearing when a later request blocks.
 
 ## Verification
 
