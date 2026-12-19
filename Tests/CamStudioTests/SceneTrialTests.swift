@@ -89,7 +89,6 @@ struct SceneTrialPromptFile: Equatable, Sendable {
 enum SceneTrialRefusal: Error, Equatable, CustomStringConvertible, Sendable {
     case rangeOutsidePromptSet(ClosedRange<Int>, promptCount: Int)
     case mismatchedEvidence(String)
-    case attemptedRange(ClosedRange<Int>)
 
     var description: String {
         switch self {
@@ -97,8 +96,6 @@ enum SceneTrialRefusal: Error, Equatable, CustomStringConvertible, Sendable {
             return "batch range \(range.lowerBound)-\(range.upperBound) is outside 1-\(promptCount)"
         case let .mismatchedEvidence(path):
             return "existing evidence style, route or prompt-set digest does not match: \(path)"
-        case let .attemptedRange(range):
-            return "batch range \(range.lowerBound)-\(range.upperBound) already has attempted entries; use --rerun to replace them"
         }
     }
 }
@@ -193,11 +190,13 @@ struct SceneTrialRunner: Sendable {
     }
 
     /// Cancel and quota failures (plus auth, uncertain and busy failures) end the whole trial.
+    /// A timeout ends only its prompt request: the authoring contract forbids retrying it automatically,
+    /// not continuing with a later independent prompt under the same approved call cap.
     static func stopReason(for failure: ProviderFailure) -> String? {
         switch failure {
         case .cancelled: "cancelled"
         case .quotaBlocked: "quotaBlocked"
-        case .timeout: "timeout"
+        case .timeout: nil
         case .unknownCompletion: "unknownCompletion"
         case .ownershipUncertain: "ownershipUncertain"
         case .busy: "busy"
@@ -269,7 +268,7 @@ struct SceneTrialRunner: Sendable {
                 operation = revise
             }
 
-            let started = ContinuousClock.now
+            let started = SuspendingClock.now
             let outcome: Result<SceneV1, ProviderFailure>
             switch purpose {
             case .sceneDraft:
@@ -281,7 +280,7 @@ struct SceneTrialRunner: Sendable {
             default:
                 outcome = .failure(.denied)
             }
-            let elapsed = started.duration(to: ContinuousClock.now)
+            let elapsed = started.duration(to: SuspendingClock.now)
             let duration = Self.milliseconds(elapsed)
             durations.append(duration)
 
@@ -321,6 +320,9 @@ struct SceneTrialRunner: Sendable {
                 if let stop = Self.stopReason(for: failure) {
                     stopReason = stop
                     return (result(stopped: stop), stop)
+                }
+                if case .timeout = failure {
+                    return (result(stopped: "timeout"), nil)
                 }
                 if batch.callsRemaining == 0 || callIndex >= 2 { return (result(stopped: nil), nil) }
                 if case let .invalidOutput(diagnostic) = failure {
@@ -367,16 +369,18 @@ struct SceneTrialRunner: Sendable {
                       existing.perPrompt.count == prompts.count else {
                     throw SceneTrialRefusal.mismatchedEvidence(output.path)
                 }
-                let inRange = existing.perPrompt.filter { range.contains($0.index) }
-                if !rerun && inRange.contains(where: \.attempted) {
-                    throw SceneTrialRefusal.attemptedRange(range)
-                }
-                for item in existing.perPrompt where !range.contains(item.index) {
+                for item in existing.perPrompt {
                     let slot = item.index - 1
                     guard slot >= 0, slot < prompts.count, item.prompt == prompts[slot] else {
                         throw SceneTrialRefusal.mismatchedEvidence(output.path)
                     }
-                    completed[slot] = item
+                    if !range.contains(item.index) || (!rerun && item.attempted) {
+                        completed[slot] = item
+                    }
+                }
+                if !rerun {
+                    let attempted = Set(existing.perPrompt.filter { range.contains($0.index) && $0.attempted }.map(\.index))
+                    indices = indices.filter { !attempted.contains($0) }
                 }
             }
         }
@@ -428,7 +432,8 @@ struct SceneTrialTests {
             return url
         }
 
-        func configure(route: ProviderRoute, child: URL, version: String = "0.179.0") throws
+        func configure(route: ProviderRoute, child: URL, version: String = "0.179.0",
+                       timeout: Duration? = nil) throws
             -> (authoring: SceneAuthoring, identity: ProviderCLIIdentity, authorization: ProviderAuthorization) {
             let inspected = try #require(ExecutableIdentity.inspect(child))
             let process = ProviderProcess(storage: root)
@@ -438,7 +443,8 @@ struct SceneTrialTests {
             let identity = ProviderCLIIdentity(executable: inspected, version: version)
             let authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
                                                       paidFallbackDisabled: true, cliIdentity: identity)
-            let authoring = SceneAuthoring(process: process, testExecutable: inspected, version: version)
+            let authoring = SceneAuthoring(process: process, testExecutable: inspected, version: version,
+                                           timeout: timeout)
             return (authoring, identity, authorization)
         }
     }
@@ -672,10 +678,47 @@ struct SceneTrialTests {
         #expect(try JSONDecoder().decode(SceneTrialEvidence.self, from: Data(contentsOf: output)) == evidence)
     }
 
+    @Test("a timeout is recorded on its prompt and the next prompt still runs")
+    func timeoutContinuesWithNextPrompt() async throws {
+        let sandbox = try Sandbox()
+        let count = sandbox.path("calls")
+        let route = try #require(ProviderRoute(provider: .codex, capability: .scene))
+        let reply = sandbox.path("clean.jsonl")
+        try Self.replyFile(reply, scene: SceneFixture.clean(style: .pixel))
+        let child = try sandbox.writeScript("fake-cli", """
+            #!/bin/sh
+            prompt=$(/bin/cat)
+            printf 'x\\n' >> '\(count.path)'
+            case "$prompt" in
+              *slow*) /bin/sleep 5 ;;
+              *) /bin/cat '\(reply.path)' ;;
+            esac
+            """)
+        let configured = try sandbox.configure(route: route, child: child, timeout: .milliseconds(500))
+        let output = sandbox.path("evidence.json")
+        let runner = SceneTrialRunner(style: .pixel, route: route, identity: configured.identity,
+                                      authorization: configured.authorization, authoring: configured.authoring,
+                                      prompts: ["slow prompt", "fast prompt"], promptSetDigest: "fixture-digest",
+                                      output: output)
+        let evidence = try await runner.run()
+        #expect(evidence.stopped == nil)
+        #expect(evidence.firstTryValid == 1 && evidence.withinCapValid == 1 && evidence.totalCalls == 2)
+        let slow = try #require(evidence.perPrompt.first)
+        #expect(slow.attempted && slow.callsUsed == 1 && slow.stopped == "timeout")
+        #expect(slow.refusalReasons == ["timeout"])
+        #expect(slow.attempts.map(\.purpose) == ["sceneDraft"])
+        #expect(try #require(slow.durationsMs.first) <= 1_500)
+        let fast = try #require(evidence.perPrompt.last)
+        #expect(fast.attempted && fast.firstTryValid && fast.withinCapValid && fast.callsUsed == 1)
+        #expect(try String(contentsOf: count, encoding: .utf8).split(separator: "\n").count == 2)
+        #expect(try JSONDecoder().decode(SceneTrialEvidence.self, from: Data(contentsOf: output)) == evidence)
+    }
+
     @Test("cancel and quota failures are trial-stopping while prompt refusals are not")
     func stopReasonClassification() {
         #expect(SceneTrialRunner.stopReason(for: .cancelled) == "cancelled")
         #expect(SceneTrialRunner.stopReason(for: .quotaBlocked) == "quotaBlocked")
+        #expect(SceneTrialRunner.stopReason(for: .timeout) == nil)
         #expect(SceneTrialRunner.stopReason(for: .refused) == nil)
         #expect(SceneTrialRunner.stopReason(for: .invalidOutput) == nil)
     }
@@ -749,6 +792,97 @@ struct SceneTrialTests {
         #expect(!FileManager.default.fileExists(atPath: sandbox.path("trial.json").path))
     }
 
+    @Test("scene-trial.sh --batch counts only unattempted prompts and --rerun counts the whole range")
+    func scriptBatchCountsUnattemptedPrompts() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let sandbox = try Sandbox()
+        let evidence = sandbox.path("trial.json")
+        let childCount = sandbox.path("calls")
+        let fake = try sandbox.writeScript("fake-cli", "#!/bin/sh\nprintf 'x\\n' >> '\(childCount.path)'\n")
+
+        func writeEvidence(attempted: (Int) -> Bool) throws {
+            let entries: [[String: Any]] = (1...20).map { index in
+                ["index": index, "prompt": "prompt \(index)", "attempted": attempted(index),
+                 "firstTryValid": false, "withinCapValid": false, "callsUsed": 0, "durationsMs": [],
+                 "refusalReasons": [], "attempts": []]
+            }
+            let payload: [String: Any] = ["style": "pixel", "route": "codex", "promptSetDigest": "digest",
+                                          "prompts": 20, "firstTryValid": 0, "withinCapValid": 0,
+                                          "totalCalls": 0, "perPrompt": entries]
+            try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]).write(to: evidence)
+        }
+
+        func run(_ extra: [String], input: String? = "no\n") throws -> (Int32, String) {
+            let process = Process()
+            process.executableURL = URL(filePath: "/bin/sh")
+            process.arguments = [root.appending(path: "scripts/scene-trial.sh").path, "pixel", "codex",
+                                 "--batch", "2"] + extra
+            var environment = ProcessInfo.processInfo.environment
+            environment["CAMSTUDIO_SCENE_TRIAL_FAKE_CHILD"] = fake.path
+            environment["CAMSTUDIO_SCENE_TRIAL_OUTPUT"] = evidence.path
+            process.environment = environment
+            let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
+            process.standardInput = stdin
+            process.standardOutput = stdout
+            process.standardError = stderr
+            try process.run()
+            if let input { try stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8)) }
+            try stdin.fileHandleForWriting.close()
+            process.waitUntilExit()
+            let text = String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                + String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            return (process.terminationStatus, text)
+        }
+
+        try writeEvidence { $0 <= 6 || $0 >= 10 }
+        let (declined, text) = try run([])
+        #expect(declined != 0)
+        #expect(text.contains("Batch 2: prompts 6-10"))
+        #expect(text.contains("Batch prompt count: 3"))
+        #expect(text.contains("Total call count: up to 9 calls"))
+        #expect(text.contains("Not approved. No provider calls were made."))
+        let (rerunDeclined, rerunText) = try run(["--rerun"])
+        #expect(rerunDeclined != 0)
+        #expect(rerunText.contains("Batch prompt count: 5"))
+        #expect(rerunText.contains("Total call count: up to 15 calls"))
+        #expect(!FileManager.default.fileExists(atPath: childCount.path))
+
+        try writeEvidence { _ in true }
+        let (nothing, nothingText) = try run([], input: nil)
+        #expect(nothing == 0, "\(nothingText)")
+        #expect(nothingText.contains("Batch prompt count: 0"))
+        #expect(nothingText.contains("Total call count: up to 0 calls"))
+        #expect(nothingText.contains("Nothing to run; no provider calls were made."))
+        #expect(!FileManager.default.fileExists(atPath: childCount.path))
+    }
+
+    @Test("a batch skips attempted prompts and runs only the unattempted ones in its range")
+    func batchRunsOnlyUnattemptedPrompts() async throws {
+        let sandbox = try Sandbox()
+        let count = sandbox.path("calls")
+        let route = try #require(ProviderRoute(provider: .codex, capability: .scene))
+        let child = try makeFakeChild(sandbox, name: "fake-cli", scene: SceneFixture.clean(style: .pixel), count: count)
+        let configured = try sandbox.configure(route: route, child: child)
+        let output = sandbox.path("evidence.json")
+        let prompts = (1...10).map { "prompt \($0)" }
+        let attempted = SceneTrialPromptResult(index: 1, prompt: "prompt 1", attempted: true, firstTryValid: true,
+                                               withinCapValid: true, callsUsed: 1, durationsMs: [1],
+                                               refusalReasons: [], attempts: [], stopped: nil)
+        let seed = SceneTrialEvidence.make(style: "pixel", route: "codex", promptSetDigest: "full-digest",
+                                           prompts: prompts, completed: [0: attempted], stopped: nil)
+        try seed.write(to: output)
+        let evidence = try await SceneTrialRunner(style: .pixel, route: route, identity: configured.identity,
+                                                  authorization: configured.authorization, authoring: configured.authoring,
+                                                  prompts: prompts, promptSetDigest: "full-digest", output: output,
+                                                  range: 1...5).run()
+        #expect(evidence.perPrompt[0] == attempted)
+        #expect(evidence.perPrompt.prefix(5).dropFirst().allSatisfy { $0.attempted && $0.firstTryValid })
+        #expect(evidence.perPrompt.suffix(5).allSatisfy { !$0.attempted })
+        #expect(evidence.totalCalls == 5 && evidence.firstTryValid == 5 && evidence.withinCapValid == 5)
+        #expect(try String(contentsOf: count, encoding: .utf8).split(separator: "\n").count == 4)
+    }
+
     @Test("a batch runs only its range and merges into the existing evidence")
     func batchRangeMergesEvidence() async throws {
         let sandbox = try Sandbox()
@@ -782,7 +916,7 @@ struct SceneTrialTests {
         #expect(try JSONDecoder().decode(SceneTrialEvidence.self, from: Data(contentsOf: output)) == second)
     }
 
-    @Test("batch merge refuses repeat and mismatched evidence unless rerun is given")
+    @Test("batch merge keeps attempted prompts and refuses mismatched evidence")
     func batchMergeRefusals() async throws {
         let sandbox = try Sandbox()
         let count = sandbox.path("calls")
@@ -805,12 +939,10 @@ struct SceneTrialTests {
         let callsAfterFirst = try String(contentsOf: count, encoding: .utf8).split(separator: "\n").count
         #expect(callsAfterFirst == 5)
 
-        do {
-            _ = try await runner(route: route, range: 1...5).run()
-            Issue.record("repeat batch should be refused without rerun")
-        } catch let refusal as SceneTrialRefusal {
-            #expect(refusal == .attemptedRange(1...5))
-        }
+        let repeated = try await runner(route: route, range: 1...5).run()
+        #expect(repeated.perPrompt.prefix(5).allSatisfy { $0.attempted })
+        #expect(repeated.totalCalls == 5)
+        #expect(try String(contentsOf: count, encoding: .utf8).split(separator: "\n").count == 5)
         do {
             _ = try await runner(route: route, digest: "other-digest", range: 6...10).run()
             Issue.record("digest mismatch should be refused")

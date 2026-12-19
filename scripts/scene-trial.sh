@@ -2,7 +2,8 @@
 # Run one style trial through the app's real scene provider path (T073).
 # Usage: sh scripts/scene-trial.sh <pixel|flat|motion|review> <claude|codex> [--batch N] [--rerun]
 # Shows the total call count first and requires explicit "yes" approval before any provider call.
-# --batch N covers prompts (N-1)*5+1 to N*5; --rerun replaces an already attempted batch.
+# --batch N covers prompts (N-1)*5+1 to N*5 and runs only unattempted prompts there by default;
+# --rerun re-runs the whole range, replacing already attempted prompts.
 # Test seam: set CAMSTUDIO_SCENE_TRIAL_FAKE_CHILD=/path/to/fake-cli to run the same path with a fake child.
 set -eu
 
@@ -45,9 +46,11 @@ prompts_file="$root/scripts/scene-trial/prompts/$style.txt"
 count=$(awk 'NF { n++ } END { print n + 0 }' "$prompts_file")
 [ "$count" -gt 0 ] || { printf >&2 'Prompt set is empty: %s\n' "$prompts_file"; exit 1; }
 
+output=${CAMSTUDIO_SCENE_TRIAL_OUTPUT:-"$root/specs/002-scene-dsl/evidence/$style-$route.json"}
 start=''
 end=''
 batch_count=''
+run_count=$count
 range=''
 if [ -n "$batch" ]; then
     case "$batch" in ''|*[!0-9]*) usage; exit 2 ;; esac
@@ -61,22 +64,45 @@ if [ -n "$batch" ]; then
         exit 2
     fi
     batch_count=$(( end - start + 1 ))
-    total=$(( batch_count * 3 ))
+    run_count=$batch_count
     range="$start-$end"
-else
-    total=$(( count * 3 ))
+    if [ "$rerun" -eq 0 ] && [ -f "$output" ]; then
+        run_count=$(python3 - "$output" "$start" "$end" <<'PY'
+import json
+import sys
+
+path, start, end = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+try:
+    data = json.load(open(path, encoding="utf-8"))
+except (OSError, ValueError) as error:
+    print(f"cannot read existing evidence {path}: {error}", file=sys.stderr)
+    raise SystemExit(1)
+records = data.get("perPrompt") if isinstance(data, dict) else None
+if not isinstance(records, list):
+    print(f"existing evidence has no perPrompt list: {path}", file=sys.stderr)
+    raise SystemExit(1)
+attempted = {item.get("index") for item in records
+             if isinstance(item, dict) and item.get("attempted") is True}
+print(sum(1 for index in range(start, end + 1) if index not in attempted))
+PY
+) || { printf >&2 'Cannot read existing evidence: %s\n' "$output"; exit 1; }
+    fi
 fi
-output=${CAMSTUDIO_SCENE_TRIAL_OUTPUT:-"$root/specs/002-scene-dsl/evidence/$style-$route.json"}
+total=$(( run_count * 3 ))
 
 printf 'Scene trial: style=%s route=%s\n' "$style" "$route"
 printf 'Prompts: %s (committed set: scripts/scene-trial/prompts/%s.txt)\n' "$count" "$style"
 if [ -n "$batch" ]; then
     printf 'Batch %s: prompts %s-%s\n' "$batch" "$start" "$end"
-    printf 'Batch prompt count: %s\n' "$batch_count"
+    printf 'Batch prompt count: %s\n' "$run_count"
 fi
 printf 'Call cap: 3 calls per prompt (one draft plus up to two repair/revise follow-ups)\n'
-printf 'Total call count: up to %s calls (%s prompts x up to 3 calls each)\n' "$total" "${batch_count:-$count}"
+printf 'Total call count: up to %s calls (%s prompts x up to 3 calls each)\n' "$total" "$run_count"
 printf 'Evidence output: %s\n' "$output"
+if [ "$run_count" -eq 0 ]; then
+    printf 'Nothing to run; no provider calls were made.\n'
+    exit 0
+fi
 
 printf 'Approve this total call count? Type yes to run, anything else declines: '
 answer=''

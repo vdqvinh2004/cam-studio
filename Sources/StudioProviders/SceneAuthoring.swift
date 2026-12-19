@@ -12,15 +12,18 @@ struct SceneCallOutcome: Sendable {
 public struct SceneAuthoring: Sendable {
     private let process: ProviderProcess
     private let qualification: ProviderQualificationService
+    private let timeout: Duration?
 
     public init(storage: URL) {
         process = ProviderProcess(storage: storage)
         qualification = ProviderQualificationService(storage: storage)
+        timeout = nil
     }
 
-    init(process: ProviderProcess, testExecutable: ExecutableIdentity, version: String) {
+    init(process: ProviderProcess, testExecutable: ExecutableIdentity, version: String, timeout: Duration? = nil) {
         self.process = process
         qualification = ProviderQualificationService(process: process, testExecutable: testExecutable, version: version)
+        self.timeout = timeout
     }
 
     public func sceneDraft(_ operation: ProviderOperation, consent: ProviderConsent,
@@ -118,7 +121,7 @@ public struct SceneAuthoring: Sendable {
         case .success(let installed):
             let provider = operation.route.provider
             let outcome = await TextCLICommand.run(process, installed: installed, operation: operation, consent: consent,
-                                                   schema: SceneSchema.jsonSchema, progress: progress) { transcript in
+                                                   schema: SceneSchema.jsonSchema, timeout: timeout, progress: progress) { transcript in
                 .success(Self.parseSceneOutcome(transcript, provider: provider))
             }
             switch outcome {
