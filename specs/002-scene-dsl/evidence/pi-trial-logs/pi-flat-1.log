@@ -1,0 +1,113 @@
+Scene trial: style=flat route=pi
+Model: opencode-go/deepseek-v4.1-flash (OpenCode Go)
+Prompts: 20 (committed set: scripts/scene-trial/prompts/flat.txt)
+Batch 1: prompts 1-5
+Batch prompt count: 5
+Call cap: 3 calls per prompt (one draft plus up to two repair/revise follow-ups)
+Total call count: up to 15 calls (5 prompts x up to 3 calls each)
+Evidence output: /Users/vinhvu/Workspace/CAM/cam-studio/specs/002-scene-dsl/evidence/flat-pi.json
+Approve this total call count? Type yes to run, anything else declines: Building for debugging...
+[Constructing description]
+[Planning deferred tasks]
+[9 / 72] CamStudioTests-product
+[19 / 47] StudioProvidersTests-product
+[30 / 71] StudioProvidersTests-product
+[31 / 71] StudioProvidersTests-product
+[36 / 70] StudioProvidersTests-product
+[38 / 70] CamStudio
+[41 / 70] CamStudio
+macro expansion #expect:1:22: [1;33mwarning: [1;39mno calls to throwing functions occur within 'try' expression[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker\UnnecessaryEffectMarker]8;;\]
+`- /Users/vinhvu/Workspace/CAM/cam-studio/Tests/StudioProvidersTests/ProviderDetectionTests.swift:131:105: [1;39mnote: [1;39mexpanded code originates here[0;0m
+[0;36m129 |[0;0m     let defaultDetection = ProviderDetection(home: files.home, installerPrefixes: [files.prefix], store: defaultStore)
+[0;36m130 |[0;0m     // The fixture binary has a different digest, so the Mac's built-in record must not match it.
+[0;36m131 |[0;0m     [4;39m#expect(try await defaultDetection.discover().first { $0.route == text }?.availability == .detected)[0;0m
+    [0;36m|[0;0m     `- [1;39mnote: [1;39min expansion of macro 'expect' here[0;0m
+[0;36m    +--- [0;0mmacro expansion #expect [0;36m---------------------------------------[0;0m
+[0;36m    |[0;0m[0;36m1 |[0;0m Testing.__checkValue(try await defaultDetection.discover().first { $0.route == text }?.availability == .detected,expression: .__fromSyntaxNode("try await defaultDetection.discover().first { $0.route == text }?.availability == .detected"),comments: [.__line("// The fixture binary has a different digest, so the Mac's built-in record must not match it.")],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+[0;36m    |[0;0m  [0;36m|[0;0m                      `- [1;33mwarning: [1;39mno calls to throwing functions occur within 'try' expression[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker\UnnecessaryEffectMarker]8;;\]
+[0;36m    +----------------------------[0;0m[0;36m---------------------------------------[0;0m
+[0;36m132 |[0;0m     let exact = try #require(RuntimeQualificationStore.record(for: text, version: "2.1.351", executable: identity))
+[0;36m133 |[0;0m     let injectedStore = RuntimeQualificationStore(storage: root, builtIns: [exact])
+
+macro expansion #expect:1:22: [1;33mwarning: [1;39mno calls to throwing functions occur within 'try' expression[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker\UnnecessaryEffectMarker]8;;\]
+`- /Users/vinhvu/Workspace/CAM/cam-studio/Tests/StudioProvidersTests/ProviderDetectionTests.swift:135:94: [1;39mnote: [1;39mexpanded code originates here[0;0m
+[0;36m133 |[0;0m     let injectedStore = RuntimeQualificationStore(storage: root, builtIns: [exact])
+[0;36m134 |[0;0m     let injected = ProviderDetection(home: files.home, installerPrefixes: [files.prefix], store: injectedStore)
+[0;36m135 |[0;0m     [4;39m#expect(try await injected.discover().first { $0.route == text }?.availability == .ready)[0;0m
+    [0;36m|[0;0m     `- [1;39mnote: [1;39min expansion of macro 'expect' here[0;0m
+[0;36m    +--- [0;0mmacro expansion #expect [0;36m---------------------------------------[0;0m
+[0;36m    |[0;0m[0;36m1 |[0;0m Testing.__checkValue(try await injected.discover().first { $0.route == text }?.availability == .ready,expression: .__fromSyntaxNode("try await injected.discover().first { $0.route == text }?.availability == .ready"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+[0;36m    |[0;0m  [0;36m|[0;0m                      `- [1;33mwarning: [1;39mno calls to throwing functions occur within 'try' expression[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker\UnnecessaryEffectMarker]8;;\]
+[0;36m    +----------------------------[0;0m[0;36m---------------------------------------[0;0m
+[0;36m136 |[0;0m     let still = try #require(ProviderRoute(provider: .codex, capability: .still))
+[0;36m137 |[0;0m     #expect(injectedStore.contains(route: text, version: "2.1.351", executable: identity))
+
+macro expansion #expect:1:22: [1;33mwarning: [1;39mno calls to throwing functions occur within 'try' expression[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker\UnnecessaryEffectMarker]8;;\]
+`- /Users/vinhvu/Workspace/CAM/cam-studio/Tests/StudioProvidersTests/ProviderDetectionTests.swift:179:98: [1;39mnote: [1;39mexpanded code originates here[0;0m
+[0;36m177 |[0;0m     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: recordPath.path)
+[0;36m178 |[0;0m     #expect(!store.contains(route: text, version: "0.178.0", executable: identity))
+[0;36m179 |[0;0m     [4;39m#expect(try await detection.discover().first { $0.route == text }?.availability == .detected)[0;0m
+    [0;36m|[0;0m     `- [1;39mnote: [1;39min expansion of macro 'expect' here[0;0m
+[0;36m    +--- [0;0mmacro expansion #expect [0;36m---------------------------------------[0;0m
+[0;36m    |[0;0m[0;36m1 |[0;0m Testing.__checkValue(try await detection.discover().first { $0.route == text }?.availability == .detected,expression: .__fromSyntaxNode("try await detection.discover().first { $0.route == text }?.availability == .detected"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+[0;36m    |[0;0m  [0;36m|[0;0m                      `- [1;33mwarning: [1;39mno calls to throwing functions occur within 'try' expression[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker\UnnecessaryEffectMarker]8;;\]
+[0;36m    +----------------------------[0;0m[0;36m---------------------------------------[0;0m
+[0;36m180 |[0;0m     try Data("{\"binarySHA256\":\"corrupt\"}".utf8).write(to: recordPath)
+[0;36m181 |[0;0m     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: recordPath.path)
+
+macro expansion #expect:1:22: [1;33mwarning: [1;39mno calls to throwing functions occur within 'try' expression[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker\UnnecessaryEffectMarker]8;;\]
+`- /Users/vinhvu/Workspace/CAM/cam-studio/Tests/StudioProvidersTests/ProviderDetectionTests.swift:183:98: [1;39mnote: [1;39mexpanded code originates here[0;0m
+[0;36m181 |[0;0m     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: recordPath.path)
+[0;36m182 |[0;0m     #expect(!store.contains(route: text, version: "0.178.0", executable: identity))
+[0;36m183 |[0;0m     [4;39m#expect(try await detection.discover().first { $0.route == text }?.availability == .detected)[0;0m
+    [0;36m|[0;0m     `- [1;39mnote: [1;39min expansion of macro 'expect' here[0;0m
+[0;36m    +--- [0;0mmacro expansion #expect [0;36m---------------------------------------[0;0m
+[0;36m    |[0;0m[0;36m1 |[0;0m Testing.__checkValue(try await detection.discover().first { $0.route == text }?.availability == .detected,expression: .__fromSyntaxNode("try await detection.discover().first { $0.route == text }?.availability == .detected"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+[0;36m    |[0;0m  [0;36m|[0;0m                      `- [1;33mwarning: [1;39mno calls to throwing functions occur within 'try' expression[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker\UnnecessaryEffectMarker]8;;\]
+[0;36m    +----------------------------[0;0m[0;36m---------------------------------------[0;0m
+[0;36m184 |[0;0m     try JSONEncoder().encode(exact).write(to: recordPath)
+[0;36m185 |[0;0m     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: recordPath.path)
+
+macro expansion #expect:1:22: [1;33mwarning: [1;39mno calls to throwing functions occur within 'try' expression[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker\UnnecessaryEffectMarker]8;;\]
+`- /Users/vinhvu/Workspace/CAM/cam-studio/Tests/StudioProvidersTests/ProviderDetectionTests.swift:187:95: [1;39mnote: [1;39mexpanded code originates here[0;0m
+[0;36m185 |[0;0m     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: recordPath.path)
+[0;36m186 |[0;0m     #expect(store.contains(route: text, version: "0.178.0", executable: identity))
+[0;36m187 |[0;0m     [4;39m#expect(try await detection.discover().first { $0.route == text }?.availability == .ready)[0;0m
+    [0;36m|[0;0m     `- [1;39mnote: [1;39min expansion of macro 'expect' here[0;0m
+[0;36m    +--- [0;0mmacro expansion #expect [0;36m---------------------------------------[0;0m
+[0;36m    |[0;0m[0;36m1 |[0;0m Testing.__checkValue(try await detection.discover().first { $0.route == text }?.availability == .ready,expression: .__fromSyntaxNode("try await detection.discover().first { $0.route == text }?.availability == .ready"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+[0;36m    |[0;0m  [0;36m|[0;0m                      `- [1;33mwarning: [1;39mno calls to throwing functions occur within 'try' expression[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker\UnnecessaryEffectMarker]8;;\]
+[0;36m    +----------------------------[0;0m[0;36m---------------------------------------[0;0m
+[0;36m188 |[0;0m }
+[0;36m189 |[0;0m 
+
+[#UnnecessaryEffectMarker]: <https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker>
+[43 / 70] CamStudio
+/Users/vinhvu/Workspace/CAM/cam-studio/Tests/StudioProvidersTests/PiSceneTests.swift:43:50: [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'ExecutableIdentity.canonical(scratch)' never equals 'nil' (from macro 'require')[0;0m
+ [0;36m41 |[0;0m         child.executableURL = URL(filePath: launch.path)
+ [0;36m42 |[0;0m         child.arguments = launch.args
+ [0;36m43 |[0;0m         child.currentDirectoryURL = try #require([4;39mExecutableIdentity.canonical(scratch)[0;0m)
+    [0;36m|[0;0m                                                  `- [1;33mwarning: [1;39m'#require(_:_:)' is redundant because 'ExecutableIdentity.canonical(scratch)' never equals 'nil' (from macro 'require')[0;0m
+ [0;36m44 |[0;0m         child.environment = Dictionary(uniqueKeysWithValues: launch.env.map {
+ [0;36m45 |[0;0m             let parts = $0.split(separator: "=", maxSplits: 1)
+[45 / 70] CamStudio
+[46 / 70] CamStudio
+[50 / 72] CamStudio
+[53 / 72] CamStudio
+[55 / 72] CamStudio
+[60 / 71] CamStudioTests-product
+[70 / 82] CamStudioTests-product
+[71 / 82] CamStudioTests-product
+[75 / 81] CamStudioTests-product
+[77 / 81] CamStudioTests-product
+Build complete! (13,71 secs)
+◇ Test run started.
+↳ Testing Library Version: 2403
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite SceneTrialHarnessTests started.
+◇ Test runTrialFromEnvironment() started.
+SCENE_TRIAL_RESULT prompts=20 firstTryValid=0 withinCapValid=0 calls=5 stopped=none
+✔ Test runTrialFromEnvironment() passed after 1172.500 seconds.
+✔ Suite SceneTrialHarnessTests passed after 1172.500 seconds.
+✔ Test run with 1 test in 1 suite passed after 1172.500 seconds.
+Recorded trial evidence: /Users/vinhvu/Workspace/CAM/cam-studio/specs/002-scene-dsl/evidence/flat-pi.json

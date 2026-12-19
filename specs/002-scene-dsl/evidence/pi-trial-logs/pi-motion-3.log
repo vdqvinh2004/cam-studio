@@ -1,0 +1,12 @@
+Scene trial: style=motion route=pi
+Model: opencode-go/deepseek-v4.1-flash (OpenCode Go)
+Prompts: 20 (committed set: scripts/scene-trial/prompts/motion.txt)
+Batch 3: prompts 11-15
+Batch prompt count: 5
+Call cap: 3 calls per prompt (one draft plus up to two repair/revise follow-ups)
+Total call count: up to 15 calls (5 prompts x up to 3 calls each)
+Evidence output: /Users/vinhvu/Workspace/CAM/cam-studio/specs/002-scene-dsl/evidence/motion-pi.json
+Approve this total call count? Type yes to run, anything else declines: Building for debugging...
+[Provisioning 1 / 19]
+[1 / 5]
+Build complete! (0,52 secs)

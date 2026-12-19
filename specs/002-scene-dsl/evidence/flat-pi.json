@@ -1,0 +1,555 @@
+{
+  "firstTryValid" : 1,
+  "perPrompt" : [
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 240257,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "timeout"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        240257
+      ],
+      "firstTryValid" : false,
+      "index" : 1,
+      "prompt" : "Flat-cartoon scene: a cheerful baker sliding a tray of round loaves from a brick oven in a small bakery, with flour clouds, a rolling pin, bread baskets, a tiled wall, and a cat on a stool; solid shapes, consistent dark outlines, warm palette, no gradients except the wall.",
+      "refusalReasons" : [
+        "timeout"
+      ],
+      "stopped" : "timeout",
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 240267,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "timeout"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        240267
+      ],
+      "firstTryValid" : false,
+      "index" : 2,
+      "prompt" : "Flat-cartoon scene: a bicycle mechanic tightening a wheel inside a bright repair shop, with hanging tools, tires stacked by the door, a work stand, and a customer's small dog waiting; clean outlines, flat colour, clear silhouettes, no logos.",
+      "refusalReasons" : [
+        "timeout"
+      ],
+      "stopped" : "timeout",
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 240294,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "timeout"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        240294
+      ],
+      "firstTryValid" : false,
+      "index" : 3,
+      "prompt" : "Flat-cartoon scene: a teacher pointing at a simple diagram on a classroom board with four students at desks, a globe, a bookshelf, and a sunlit window; flat colours, rounded shapes, readable spacing, no lettering.",
+      "refusalReasons" : [
+        "timeout"
+      ],
+      "stopped" : "timeout",
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 240067,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "invalidOutput:stdout:transcript exceeds 2 MiB"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        240067
+      ],
+      "firstTryValid" : false,
+      "index" : 4,
+      "prompt" : "Flat-cartoon scene: a barista pouring a drink at a small coffee counter with an espresso machine, stacked cups, a pastry case, and two stools; warm browns and cream, bold outlines, flat shading.",
+      "refusalReasons" : [
+        "invalidOutput:stdout:transcript exceeds 2 MiB"
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 210774,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "invalidOutput:stdout:too many JSONL records"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        210774
+      ],
+      "firstTryValid" : false,
+      "index" : 5,
+      "prompt" : "Flat-cartoon scene: a gardener watering raised vegetable beds on a rooftop terrace with a city skyline behind, a watering can, tomato stakes, and a small bench; flat palette, layered depth, no text.",
+      "refusalReasons" : [
+        "invalidOutput:stdout:too many JSONL records"
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 240734,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "timeout"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        240734
+      ],
+      "firstTryValid" : false,
+      "index" : 6,
+      "prompt" : "Flat-cartoon scene: a veterinarian gently examining a fluffy cat on a clinic table while a worried owner waits beside a potted plant; friendly rounded style, soft pastel palette, clear outlines.",
+      "refusalReasons" : [
+        "timeout"
+      ],
+      "stopped" : "timeout",
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 240399,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "timeout"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        240399
+      ],
+      "firstTryValid" : false,
+      "index" : 7,
+      "prompt" : "Flat-cartoon scene: a musician tuning a guitar on a tiny outdoor stage at dusk with two speakers, a microphone stand, string lights, and empty folding chairs; flat bold shapes, warm light, no logos.",
+      "refusalReasons" : [
+        "timeout"
+      ],
+      "stopped" : "timeout",
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 240500,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "timeout"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        240500
+      ],
+      "firstTryValid" : false,
+      "index" : 8,
+      "prompt" : "Flat-cartoon scene: a postal clerk sorting wrapped parcels behind a counter with a scale, a wall of pigeonholes, a hand truck, and a sleeping cat on a mailbag; flat colours, clean outlines, no lettering.",
+      "refusalReasons" : [
+        "timeout"
+      ],
+      "stopped" : "timeout",
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 183752,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "invalidOutput:stdout:too many JSONL records"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        183752
+      ],
+      "firstTryValid" : false,
+      "index" : 9,
+      "prompt" : "Flat-cartoon scene: a scientist tending seedlings in a greenhouse laboratory with test tubes, grow lights, a clipboard, and a friendly bee by the door; bright flat palette, rounded shapes, subtle depth.",
+      "refusalReasons" : [
+        "invalidOutput:stdout:too many JSONL records"
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 241104,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "timeout"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        241104
+      ],
+      "firstTryValid" : false,
+      "index" : 10,
+      "prompt" : "Flat-cartoon scene: a tailor measuring a roll of fabric at a shop counter with a sewing machine, spools of thread, dress forms, and a bright shop window; solid colours, thick outlines, no brand marks.",
+      "refusalReasons" : [
+        "timeout"
+      ],
+      "stopped" : "timeout",
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 240292,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "timeout"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        240292
+      ],
+      "firstTryValid" : false,
+      "index" : 11,
+      "prompt" : "Flat-cartoon scene: a cook flipping vegetables in a wok at a street-food stall with two customers on stools, steam curls, hanging lanterns, and stacked bowls; flat warm palette, clear silhouettes, no text.",
+      "refusalReasons" : [
+        "timeout"
+      ],
+      "stopped" : "timeout",
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 240345,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "timeout"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        240345
+      ],
+      "firstTryValid" : false,
+      "index" : 12,
+      "prompt" : "Flat-cartoon scene: a firefighter rescuing a cat from a tree while a child watches from the sidewalk, with a red fire engine, a ladder, and a hydrant; rounded shapes, strong outlines, sunny palette.",
+      "refusalReasons" : [
+        "timeout"
+      ],
+      "stopped" : "timeout",
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 155768,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "invalidOutput:stdout:too many JSONL records"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        155768
+      ],
+      "firstTryValid" : false,
+      "index" : 13,
+      "prompt" : "Character shot: the approved canon character sitting at a small cafe table with a cup, a folded newspaper, and a potted plant, relaxed and focused; use pose sit and expression focused, in a flat-cartoon interior with a large window and striped awning.",
+      "refusalReasons" : [
+        "invalidOutput:stdout:too many JSONL records"
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 160376,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "invalidOutput:stdout:too many JSONL records"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        160376
+      ],
+      "firstTryValid" : false,
+      "index" : 14,
+      "prompt" : "Character shot: the approved canon character carrying a tote bag at a bus stop with a bench, route sign shapes without words, and a friendly bus driver in the window; use pose carry and expression happy, flat-cartoon style with bold outlines.",
+      "refusalReasons" : [
+        "invalidOutput:stdout:too many JSONL records"
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 140545,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange",
+            "outOfRange"
+          ],
+          "valid" : false
+        },
+        {
+          "durationMs" : 20251,
+          "purpose" : "sceneRepair",
+          "refusalReasons" : [
+
+          ],
+          "valid" : true
+        }
+      ],
+      "callsUsed" : 2,
+      "durationsMs" : [
+        140545,
+        20251
+      ],
+      "firstTryValid" : false,
+      "index" : 15,
+      "prompt" : "Character shot: the approved canon character standing at a whiteboard pointing at a simple three-bar chart, with a desk, laptop shapes, and a window; use pose point and expression focused, flat office palette, no lettering.",
+      "refusalReasons" : [
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange",
+        "outOfRange"
+      ],
+      "withinCapValid" : true
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 197371,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "invalidOutput:stdout:too many JSONL records"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        197371
+      ],
+      "firstTryValid" : false,
+      "index" : 16,
+      "prompt" : "Character shot: the approved canon character walking through a botanical garden with a backpack and map, surrounded by large leaves, a small bridge, and a butterfly; use pose walk and expression happy, flat layered greens.",
+      "refusalReasons" : [
+        "invalidOutput:stdout:too many JSONL records"
+      ],
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 240278,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "timeout"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        240278
+      ],
+      "firstTryValid" : false,
+      "index" : 17,
+      "prompt" : "Character shot: the approved canon character sitting on a park bench thinking, with a dog resting at their feet, falling leaves, and a distant fountain; use pose think and expression focused, warm flat autumn palette.",
+      "refusalReasons" : [
+        "timeout"
+      ],
+      "stopped" : "timeout",
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 240272,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "timeout"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        240272
+      ],
+      "firstTryValid" : false,
+      "index" : 18,
+      "prompt" : "Sparse edge brief: a single potted cactus on a wooden windowsill beside a small watering spout, with a plain two-tone wall and one strip of sunlight; use very few flat shapes, three colours plus outlines, and no text or people.",
+      "refusalReasons" : [
+        "timeout"
+      ],
+      "stopped" : "timeout",
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 240255,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+            "timeout"
+          ],
+          "valid" : false
+        }
+      ],
+      "callsUsed" : 1,
+      "durationsMs" : [
+        240255
+      ],
+      "firstTryValid" : false,
+      "index" : 19,
+      "prompt" : "Dense edge brief: a community mural painting day in a small courtyard with eight neighbours of varied ages, four ladders, twelve paint cans, scaffold shapes, hanging bunting, and a mural of abstract hills; flat-cartoon style, strict 20-colour palette, layered depth, no logos or text.",
+      "refusalReasons" : [
+        "timeout"
+      ],
+      "stopped" : "timeout",
+      "withinCapValid" : false
+    },
+    {
+      "attempted" : true,
+      "attempts" : [
+        {
+          "durationMs" : 130958,
+          "purpose" : "sceneDraft",
+          "refusalReasons" : [
+
+          ],
+          "valid" : true
+        },
+        {
+          "durationMs" : 50924,
+          "purpose" : "sceneRevise",
+          "refusalReasons" : [
+
+          ],
+          "valid" : true
+        }
+      ],
+      "callsUsed" : 2,
+      "durationsMs" : [
+        130958,
+        50924
+      ],
+      "firstTryValid" : true,
+      "index" : 20,
+      "prompt" : "Tight-layout edge brief: a flat-cartoon three-step instruction card for an invented product named FoldLyra Tote with the product name, three Step labels, three short fact slots, and simple icons for opening, folding, and carrying the bag; bold outlines, high contrast, 6% safe margins, compact vertical layout, no real brands or people.",
+      "refusalReasons" : [
+
+      ],
+      "withinCapValid" : true
+    }
+  ],
+  "promptSetDigest" : "a74e1c9d0d8f0377aadc6e01fd9e654a348f40a8f69176f28f9a73f6db5b7677",
+  "prompts" : 20,
+  "route" : "pi",
+  "style" : "flat",
+  "totalCalls" : 22,
+  "withinCapValid" : 2
+}
