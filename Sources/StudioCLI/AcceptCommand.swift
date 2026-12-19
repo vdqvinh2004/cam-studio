@@ -180,7 +180,8 @@ package enum AcceptCommand {
             }
             return result.envelope
         case let .grant(grant):
-            guard grant.requestID == request.requestID else { return .failure(.confirmationInvalid) }
+            // A terminal reply cannot already be queued before redemption.
+            guard grant.requestID == request.requestID, await socket.isIdle() else { return .failure(.confirmationInvalid) }
             return await redeem(grant, request: request, socket: socket, until: grantDeadline)
         }
     }

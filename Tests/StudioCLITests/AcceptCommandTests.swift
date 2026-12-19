@@ -6,7 +6,8 @@ import Testing
 
 @Suite struct AcceptCommandTests {
     enum Script: CaseIterable {
-        case applied, declined, beforeGrantLoss, afterRedeemLoss, wrongResult, wrongGrant, postRedeemRefusal, unsolicitedSuccess
+        case applied, declined, beforeGrantLoss, afterRedeemLoss, wrongResult, wrongGrant, postRedeemRefusal
+        case unsolicitedSuccess, pipelinedSuccess
 
         var expectedError: CommandCode? {
             switch self {
@@ -14,7 +15,7 @@ import Testing
             case .declined: .confirmationDenied
             case .beforeGrantLoss: .appUnavailable
             case .afterRedeemLoss, .wrongResult: .acceptanceUnconfirmed
-            case .wrongGrant, .unsolicitedSuccess: .confirmationInvalid
+            case .wrongGrant, .unsolicitedSuccess, .pipelinedSuccess: .confirmationInvalid
             case .postRedeemRefusal: .staleBase
             }
         }
@@ -62,6 +63,12 @@ import Testing
                     let result: SceneApprovalBrokerResult = script == .declined ? .failure(.confirmationDenied) : success
                     try await connection.send(SceneApprovalProtocol.encode(.result(.init(requestID: request.requestID, result: result))),
                                               until: deadline)
+                case .pipelinedSuccess:
+                    let grant = SceneApprovalGrantMessage(requestID: request.requestID, token: String(repeating: "A", count: 43))
+                    let result = SceneApprovalResultMessage(requestID: request.requestID, result: success)
+                    try await connection.send(SceneApprovalProtocol.encode(.grant(grant)) + SceneApprovalProtocol.encode(.result(result)),
+                                              until: deadline)
+                    #expect(try await connection.receive(until: deadline) == nil)
                 default:
                     let token = String(repeating: "A", count: 43)
                     let grant = SceneApprovalGrantMessage(requestID: script == .wrongGrant ? UUID() : request.requestID, token: token)

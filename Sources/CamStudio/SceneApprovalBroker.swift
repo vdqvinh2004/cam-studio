@@ -202,7 +202,7 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
         }
         guard peer.isValid, peer.userID == expectedUserID else { return }
 
-        let first = await waitFor(transport, timeout: .seconds(30))
+        let first = await waitFor(transport, until: .now + .seconds(30))
         guard case let .message(message) = first else { return }
         let request: SceneApprovalRequestMessage
         switch message {
@@ -249,12 +249,11 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
             requestID: requestID, physicalPackagePath: physicalPath, target: prepared.target,
             candidate: prepared.candidate, findings: prepared.findings, isNoChange: prepared.isNoChange)
         guard await transport.isConnected() else { return }
-        let remainingReview = ContinuousClock.now.duration(to: reviewDeadline)
-        guard remainingReview > .zero else {
+        guard ContinuousClock.now < reviewDeadline else {
             await sendResult(.failure(.confirmationExpired), requestID: requestID, transport: transport)
             return
         }
-        let review = await runReview(reviewContext, transport: transport, timeout: remainingReview)
+        let review = await runReview(reviewContext, transport: transport, until: reviewDeadline)
         guard await transport.isConnected() else { return }
         switch review {
         case .expired:
@@ -288,7 +287,7 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
             return
         }
 
-        let redemption = await waitFor(transport, timeout: timing.redeem)
+        let redemption = await waitFor(transport, until: grant.deadline)
         guard case let .message(next) = redemption else {
             if case .timedOut = redemption {
                 await sendResult(.failure(.confirmationExpired), requestID: requestID, transport: transport)
@@ -366,7 +365,8 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
               document.recognizesSavedProject(diskProject, atPhysicalPath: physicalPath) else {
             return PrepareRace.failure(.staleBase)
         }
-        guard document.head?.id == diskProject.headRevisionID else { return .failure(.documentBlocked) }
+        guard document.head?.id == diskProject.headRevisionID,
+              document.hasSavedContent(matching: diskProject.saveToken) else { return .failure(.documentBlocked) }
 
         guard request.sceneBase64.utf8.count <= 192 * 1024 else { return PrepareRace.failure(.invalidScene) }
         guard let raw = Data(base64Encoded: request.sceneBase64), raw.base64EncodedString() == request.sceneBase64 else {
@@ -425,7 +425,7 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
         guard diskProject.id == request.projectID else { return .confirmationInvalid }
         guard diskProject.headRevisionID == request.baseRevisionID, diskProject.saveToken == request.saveToken,
               document.recognizesSavedProject(diskProject, atPhysicalPath: physicalPath) else { return .staleBase }
-        return nil
+        return document.hasSavedContent(matching: diskProject.saveToken) ? nil : .documentBlocked
     }
 
     private static func savedManifest(at path: String) throws -> (DiskIdentity, Project) {
@@ -440,7 +440,8 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
         return (identity, try ProjectPackageIO.manifest(in: fd))
     }
 
-    private func waitFor(_ transport: any SceneApprovalTransport, timeout: Duration) async -> TransportWait {
+    private func waitFor(_ transport: any SceneApprovalTransport, until deadline: ContinuousClock.Instant) async -> TransportWait {
+        guard ContinuousClock.now < deadline else { return .timedOut }
         return await withTaskGroup(of: TransportWait.self) { group in
             group.addTask {
                 do {
@@ -450,13 +451,15 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
                     return .cancelled
                 } catch is SceneApprovalProtocol.Refusal {
                     return .invalid
+                } catch SceneApprovalSocketError.deadline {
+                    return .timedOut
                 } catch {
                     return .disconnected
                 }
             }
             group.addTask {
                 do {
-                    try await Task.sleep(for: timeout)
+                    try await ContinuousClock().sleep(until: deadline)
                     return .timedOut
                 } catch {
                     return .cancelled
@@ -471,7 +474,7 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
     }
 
     private func runReview(_ context: SceneApprovalReviewContext, transport: any SceneApprovalTransport,
-                           timeout: Duration) async -> ReviewRace {
+                           until deadline: ContinuousClock.Instant) async -> ReviewRace {
         let reviewer = self.reviewer
         return await withTaskGroup(of: ReviewRace.self) { group in
             group.addTask {
@@ -483,7 +486,7 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
             }
             group.addTask {
                 do {
-                    try await Task.sleep(for: timeout)
+                    try await ContinuousClock().sleep(until: deadline)
                     return .expired
                 } catch {
                     return .cancelled

@@ -1,3 +1,4 @@
+import CamKit
 import Darwin
 import Foundation
 import os
@@ -717,6 +718,47 @@ private func isGrant(_ message: SceneApprovalServerMessage) -> Bool {
                 #expect(result.result == .failure(.documentBlocked))
                 #expect(recorder.applications.isEmpty)
             }
+        }
+    }
+
+    @Test func undoToSavedHeadStillBlocksUntilTheHistoryIsSaved() async throws {
+        try await StyleRelease.$override.withValue([.review: true]) {
+            let fixture = try await BrokerTestFixture.make()
+            defer { fixture.clean() }
+            let documents = BrokerDocuments(fixture)
+            let undo = UndoManager()
+            undo.groupsByEvent = false
+            undo.beginUndoGrouping()
+            try fixture.document.accept(appendingRevision(to: fixture.saved), undoManager: undo)
+            undo.endUndoGrouping()
+            undo.undo()
+            #expect(fixture.document.head?.id == fixture.saved.graph.project.headRevisionID)
+            #expect(fixture.document.package.graph.revisions.count == fixture.saved.graph.revisions.count + 1)
+
+            let recorder = BrokerRecorder()
+            let broker = SceneApprovalBroker(documents: { documents.list }, reviewer: { context in
+                recorder.reviews.append(context)
+                return .decline
+            }, apply: { _ in .failure(.internalFailure) }, activity: StudioActivity())
+            func requestReview(_ request: SceneApprovalRequestMessage) async throws -> SceneApprovalBrokerResult {
+                let transport = ScriptedBrokerTransport()
+                let server = Task { await broker.serve(transport) }
+                transport.clientSend(.request(request))
+                let result = try await nextResult(transport)
+                await server.value
+                return result.result
+            }
+            var request = try fixture.request()
+            #expect(try await requestReview(request) == .failure(.documentBlocked))
+            #expect(recorder.reviews.isEmpty)
+
+            let snapshot = try await fixture.document.snapshot(contentType: CamStudioApp.projectType)
+            request.saveToken = snapshot.publicationToken
+            let progress = ProgressManager(totalCount: 1)
+            try await StudioDocument.Writer().write(snapshot: snapshot, to: fixture.url, previous: nil,
+                                                    progress: progress.subprogress(assigningCount: 1))
+            #expect(try await requestReview(request) == .failure(.confirmationDenied))
+            #expect(recorder.reviews.count == 1)
         }
     }
 
