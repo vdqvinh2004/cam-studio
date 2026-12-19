@@ -46,8 +46,14 @@ package enum CLIDispatch {
 
     /// Wires implemented v1 commands; unwired routes return an honest internal failure until joined.
     private static func dispatch(_ route: Route) throws -> Envelope {
-        _ = route
-        return .failure(.internalFailure)
+        switch route.key {
+        case "context":
+            return ContextCommand.context(route.arguments)
+        case "scene schema":
+            return ContextCommand.schema(route.arguments)
+        default:
+            return .failure(.internalFailure)
+        }
     }
 
     private static func route(arguments: [String]) -> Route? {
