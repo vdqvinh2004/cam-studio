@@ -61,7 +61,7 @@ import Testing
             host.displayIfNeeded()
 
             // Use the client API off-main so AppKit can serve each label and value on the main thread.
-            let spoken = try await Task.detached { try Self.spokenTree(windowTitle: title) }.value
+            let spoken = try await Task.detached { try await Self.spokenTree(windowTitle: title) }.value
             if state == .accepting {
                 #expect(spoken[SceneShotView.acceptingIdentifier]?.contains("Accepting scene…") == true)
                 #expect(spoken[SceneShotView.cancelIdentifier]?.contains("Cancel Scene Acceptance") == true)
@@ -70,7 +70,7 @@ import Testing
                 pane.cancelSceneRequest()
                 host.layoutSubtreeIfNeeded()
                 host.displayIfNeeded()
-                let cancelled = try await Task.detached { try Self.spokenTree(windowTitle: title) }.value
+                let cancelled = try await Task.detached { try await Self.spokenTree(windowTitle: title) }.value
                 #expect(cancelled[SceneShotView.acceptingIdentifier] == nil)
                 #expect(cancelled[SceneShotView.cancelIdentifier] == nil)
                 #expect(cancelled[SceneShotView.acceptIdentifier] == nil)
@@ -92,7 +92,7 @@ import Testing
         }
     }
 
-    private nonisolated static func spokenTree(windowTitle: String) throws -> [String: AXSpeech] {
+    private nonisolated static func spokenTree(windowTitle: String) async throws -> [String: AXSpeech] {
         func attribute(_ element: AXUIElement, _ key: String) throws -> CFTypeRef? {
             var value: CFTypeRef?
             switch AXUIElementCopyAttributeValue(element, key as CFString, &value) {
@@ -104,8 +104,27 @@ import Testing
 
         let application = AXUIElementCreateApplication(getpid())
         AXUIElementSetMessagingTimeout(application, 2)
-        let windows = try #require(try attribute(application, kAXWindowsAttribute) as? [AXUIElement])
-        let window = try #require(windows.first { try attribute($0, kAXTitleAttribute) as? String == windowTitle })
+        // AppKit publishes the window to AX asynchronously; wait for our titled window instead of racing its creation.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+        var target: AXUIElement?
+        var lastError: Error?
+        while target == nil {
+            do {
+                let windows = try attribute(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
+                target = try windows.first { try attribute($0, kAXTitleAttribute) as? String == windowTitle }
+            } catch {
+                lastError = error
+            }
+            if target == nil {
+                if ContinuousClock.now >= deadline {
+                    throw lastError ?? AXReadError(attribute: kAXTitleAttribute, code: AXError.noValue.rawValue)
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        guard let window = target else {
+            throw AXReadError(attribute: kAXTitleAttribute, code: AXError.noValue.rawValue)
+        }
         var pending = [window]
         var visited = Set<AXUIElement>()
         var spoken: [String: AXSpeech] = [:]

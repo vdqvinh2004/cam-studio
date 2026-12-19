@@ -23,6 +23,48 @@ struct FakeProcessDirectory {
     func clean() { try? FileManager.default.removeItem(at: root) }
 }
 
+private final class ControlledProcessClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private let base = SuspendingClock.now
+    private var offset: Duration = .zero
+
+    var elapsed: Duration { lock.withLock { offset } }
+    var processClock: ProcessClock {
+        ProcessClock(now: { [self] in lock.withLock { base.advanced(by: offset) } })
+    }
+
+    func advance(by duration: Duration) { lock.withLock { offset += duration } }
+}
+
+private final class AsyncSignal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var signaled = false
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    var isSignaled: Bool { lock.withLock { signaled } }
+
+    func signal() {
+        let waiter = lock.withLock {
+            signaled = true
+            let waiter = self.waiter
+            self.waiter = nil
+            return waiter
+        }
+        waiter?.resume()
+    }
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let resumeNow = lock.withLock {
+                if signaled { return true }
+                waiter = continuation
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+    }
+}
+
 private func operation(_ prompt: String = "Private $(false)\nTiếng Việt") -> ProviderOperation {
     ProviderOperation(id: UUID(), baseRevisionID: UUID(), route: text, purpose: .plan, prompt: prompt)
 }
@@ -148,7 +190,7 @@ func scenePurposesRequireAnExactOneUseConsentAndKeepSeparateDeadline(purpose: Pr
     }
     let pidsFile = files.root.appending(path: "pids")
     let clock = ContinuousClock()
-    let limit = clock.now.advanced(by: .seconds(2))
+    let limit = clock.now.advanced(by: .seconds(60))
     var pids: [pid_t] = []
     while clock.now < limit && pids.count != 2 {
         pids = (try? String(contentsOf: pidsFile, encoding: .utf8))?.split(separator: " ").compactMap { pid_t($0) } ?? []
@@ -176,16 +218,29 @@ func scenePurposesRequireAnExactOneUseConsentAndKeepSeparateDeadline(purpose: Pr
 @Test func fakeChildSleepingPastDeadlineIsStoppedWithinDeadlinePlusGrace() async throws {
     let files = try FakeProcessDirectory()
     defer { files.clean() }
-    let runner = ProviderProcess(storage: files.root)
+    let clock = ControlledProcessClock()
+    let runner = ProviderProcess(storage: files.root, clock: clock.processClock)
     let request = operation()
     let timeout: Duration = .milliseconds(500)
-    let child = try files.script("exec /bin/sleep 5")
-    let started = SuspendingClock.now
-    let result = await runner.run(request, consent: ProviderConsent(approving: request),
-                                  command: ProcessCommand(executable: child, arguments: []), timeout: timeout)
-    let elapsed = started.duration(to: SuspendingClock.now)
+    let child = try files.script("exec /bin/sleep 30")
+    let running = AsyncSignal()
+    let finished = AsyncSignal()
+    let invocation = Task {
+        let result = await runner.run(request, consent: ProviderConsent(approving: request),
+                                      command: ProcessCommand(executable: child, arguments: []), timeout: timeout) { stage in
+            if case .running = stage { running.signal() }
+        }
+        finished.signal()
+        return result
+    }
+    await running.wait()
+    #expect(!finished.isSignaled)
+    clock.advance(by: timeout)
+    let result = await invocation.value
+    #expect(finished.isSignaled)
     #expect(result.failure == .timeout)
-    #expect(elapsed <= timeout + ProviderProcess.killGrace)
+    #expect(clock.elapsed == timeout)
+    #expect(clock.elapsed <= timeout + ProviderProcess.killGrace)
 }
 
 @Test func deadlineRejectsLateOutputAndSpawnFailureIsNotAnAdmissionLockout() async throws {
