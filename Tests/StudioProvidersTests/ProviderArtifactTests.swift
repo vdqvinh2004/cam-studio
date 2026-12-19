@@ -63,6 +63,7 @@ private func envelope(_ vendor: ProviderVendor, payload: [String: Any]) throws -
         return try record(["type": "step_start", "sessionID": "fixture-session", "part": ["type": "step-start"]])
             + record(["type": "text", "sessionID": "fixture-session", "part": ["type": "text", "text": answer]])
             + record(["type": "step_finish", "sessionID": "fixture-session", "part": ["type": "step-finish", "reason": "stop"]])
+    case .pi: throw CocoaError(.fileReadUnsupportedScheme)
     }
 }
 
@@ -77,7 +78,8 @@ private func planOperation(_ vendor: ProviderVendor) -> ProviderOperation {
 
 private let planContext = ProviderPlanContext(episodeID: episodeID, canonRevisionID: canon, brief: brief)
 
-@Test(arguments: ProviderVendor.allCases) func fixtureTextCandidatesRequireTheVendorsOwnTerminal(vendor: ProviderVendor) throws {
+@Test(arguments: ProviderVendor.allCases.filter { ProviderRoute(provider: $0, capability: .text) != nil })
+func fixtureTextCandidatesRequireTheVendorsOwnTerminal(vendor: ProviderVendor) throws {
     let stream = try envelope(vendor, payload: planPayload())
     let operation = planOperation(vendor)
     let plan = try TextPlanning.decodePlan(fixtureTranscript(stream), operation: operation, context: planContext).get()
@@ -243,7 +245,7 @@ private let planContext = ProviderPlanContext(episodeID: episodeID, canonRevisio
     let files = try FakeProcessDirectory()
     defer { files.clean() }
     let adapter = TextPlanning(storage: files.root)
-    for vendor in ProviderVendor.allCases {
+    for vendor in ProviderVendor.allCases where ProviderRoute(provider: vendor, capability: .text) != nil {
         let operation = planOperation(vendor)
         let disabled = ProviderAuthorization(route: operation.route, termsRead: true, enabled: false, paidFallbackDisabled: true)
         let result = await adapter.plan(operation, consent: ProviderConsent(approving: operation), context: planContext,

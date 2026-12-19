@@ -1011,7 +1011,7 @@ struct SceneTrialTests {
             guard let child = ExecutableIdentity.inspect(URL(filePath: childPath)) else {
                 throw SceneTrialHarnessFailure.invalidFakeChild
             }
-            let version = env["CAMSTUDIO_SCENE_TRIAL_FAKE_VERSION"] ?? (vendor == .claude ? "2.1.351" : "0.179.0")
+            let version = env["CAMSTUDIO_SCENE_TRIAL_FAKE_VERSION"] ?? vendor.reviewedVersion
             let process = ProviderProcess(storage: root)
             let store = RuntimeQualificationStore(storage: root)
             guard store.record(RuntimeInstallation(executable: child, version: version, native: nil), for: route) else {
@@ -1058,8 +1058,23 @@ struct SceneTrialTests {
             return
         }
         let identity = ProviderCLIIdentity(executable: installed.executable, version: installed.version)
-        let authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
+        let authorization: ProviderAuthorization
+        if vendor == .pi {
+            guard let approved = await Self.piAuthorization(route, storage: support), approved.cliIdentity == identity else {
+                let evidence = SceneTrialEvidence.notRun(style: style.rawValue, route: vendor.rawValue,
+                                                         promptSetDigest: promptFile.digest, prompts: promptFile.lines,
+                                                         stopped: "routeNotAuthorized")
+                if range == nil || !FileManager.default.fileExists(atPath: outputURL.path) {
+                    try evidence.write(to: outputURL)
+                }
+                print("SCENE_TRIAL_STOPPED routeNotAuthorized")
+                return
+            }
+            authorization = approved
+        } else {
+            authorization = ProviderAuthorization(route: route, termsRead: true, enabled: true,
                                                   paidFallbackDisabled: true, cliIdentity: identity)
+        }
         let authoring = SceneAuthoring(storage: support)
         let runner = SceneTrialRunner(style: style, route: route, identity: identity,
                                       authorization: authorization, authoring: authoring,
@@ -1067,6 +1082,13 @@ struct SceneTrialTests {
                                       output: outputURL, range: range, rerun: rerun)
         let evidence = try await runner.run()
         print("SCENE_TRIAL_RESULT prompts=\(evidence.prompts) firstTryValid=\(evidence.firstTryValid) withinCapValid=\(evidence.withinCapValid) calls=\(evidence.totalCalls) stopped=\(evidence.stopped ?? "none")")
+    }
+
+    @MainActor private static func piAuthorization(_ route: ProviderRoute, storage: URL) async -> ProviderAuthorization? {
+        guard let defaults = UserDefaults(suiteName: "com.camstudio.CamStudio") else { return nil }
+        let settings = StudioSettings(defaults: defaults, providerStorage: storage)
+        await settings.providers.refresh()
+        return settings.providerAuthorization(for: route)
     }
 }
 

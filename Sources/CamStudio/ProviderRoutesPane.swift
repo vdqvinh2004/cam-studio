@@ -12,6 +12,8 @@ struct ProviderRoutesPane: View {
             Text(studioText("Provider installations have not been checked."))
         }
         ForEach(providers.routes, id: \.route) { status in
+            let vendor = status.route.provider
+            let termsRead = settings.termsRead(for: vendor)
             VStack(alignment: .leading, spacing: 5) {
                 Text(String(format: studioText("%@ — %@"), status.route.provider.displayName, status.route.capabilityLabel))
                     .font(.headline)
@@ -22,21 +24,27 @@ struct ProviderRoutesPane: View {
                 Text(status.reason.recovery).font(.caption).foregroundStyle(.secondary)
                 Link(studioText("Read Provider Terms"), destination: status.termsURL)
                     .accessibilityLabel(String(format: studioText("%@ terms"), status.route.provider.displayName))
+                if vendor == .pi {
+                    Link(studioText("OpenCode Go terms"), destination: ProviderVendor.opencode.termsURL)
+                    if !termsRead && !settings.showsTermsNotice {
+                        Button(studioText("Review Provider Terms…")) { settings.showTermsNoticeIfNeeded(for: .pi) }
+                    }
+                }
                 Toggle(studioText("Allow requests on this route"), isOn: Binding(get: {
                     providers.isEnabled(status.route)
                 }, set: { providers.setEnabled($0, for: status.route) }))
-                .disabled(settings.showsTermsNotice)
+                .disabled(!termsRead)
                 .accessibilityHint(studioText("Enabling a route does not qualify it or send a request."))
                 if providers.showsBillingAttestation(for: status) {
                     Link(studioText("Review vendor billing"), destination: status.route.provider.billingURL)
-                    Toggle(studioText("My plan cannot spend paid credits or incur extra usage charges."), isOn: Binding(get: {
+                    Toggle(vendor.billingAttestationLabel, isOn: Binding(get: {
                         providers.hasBillingAttestation(for: status.route.provider)
                     }, set: { providers.setBillingAttestation($0, for: status.route.provider) }))
                     .toggleStyle(.checkbox)
-                    .disabled(settings.showsTermsNotice)
+                    .disabled(!termsRead)
                     .accessibilityHint(studioText("Turn off extra usage and automatic credit purchases. Do not continue if the CLI can still spend existing paid credits."))
                 }
-                if providers.canQualify(status, termsRead: !settings.showsTermsNotice) {
+                if providers.canQualify(status, termsRead: termsRead) {
                     Button(studioText("Check this version…")) { selecting = status }
                         .disabled(selecting != nil)
                 }
@@ -80,7 +88,7 @@ struct ProviderRoutesPane: View {
             .task { await providers.refresh() }
         .task(id: selecting) {
             guard let selecting else { return }
-            let request = await providers.prepareQualification(selecting, termsRead: !settings.showsTermsNotice)
+            let request = await providers.prepareQualification(selecting, termsRead: settings.termsRead(for: selecting.route.provider))
             guard !Task.isCancelled else { return }
             confirming = request
             self.selecting = nil
@@ -103,6 +111,7 @@ private struct QualificationConfirmation: View {
         let identity = request.identity
         let providers = settings.providers
         let vendor = request.operation.route.provider
+        let termsRead = settings.termsRead(for: vendor)
         VStack(alignment: .leading, spacing: 12) {
             Text(studioText("Check this version?")).font(.title2).accessibilityAddTraits(.isHeader)
             Text(verbatim: "\(vendor.displayName) \(identity.version)").font(.headline)
@@ -115,7 +124,7 @@ private struct QualificationConfirmation: View {
             Link(studioText("Review vendor billing"), destination: vendor.billingURL)
             Text(studioText("Turn off extra usage and automatic credit purchases. Do not continue if the CLI can still spend existing paid credits."))
                 .foregroundStyle(.secondary)
-            Toggle(studioText("My plan cannot spend paid credits or incur extra usage charges."), isOn: $billingAttested)
+            Toggle(vendor.billingAttestationLabel, isOn: $billingAttested)
                 .toggleStyle(.checkbox)
                 .disabled(check != nil)
             HStack {
@@ -125,11 +134,11 @@ private struct QualificationConfirmation: View {
                 Button(studioText("Run One Check")) {
                     let attestation = billingAttested
                     check = Task {
-                        await providers.qualify(request, termsRead: !settings.showsTermsNotice, billingAttested: attestation)
+                        await providers.qualify(request, termsRead: termsRead, billingAttested: attestation)
                         if !Task.isCancelled { dismiss() }
                     }
                 }
-                .disabled(check != nil || !billingAttested || !providers.canConfirm(request, termsRead: !settings.showsTermsNotice))
+                .disabled(check != nil || !billingAttested || !providers.canConfirm(request, termsRead: termsRead))
                 .keyboardShortcut(.defaultAction)
             }
         }

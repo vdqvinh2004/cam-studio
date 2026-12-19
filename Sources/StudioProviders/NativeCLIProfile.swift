@@ -2,7 +2,12 @@ import Foundation
 
 /// Process containment is independent of CLI flags; a successful small probe alone grants no policy exemption.
 enum NativeCLIProfile: Equatable, Sendable {
-    case claude, codex, opencode
+    case claude, codex, opencode, pi(PiProfile)
+
+    func matchesRuntime(_ executable: ExecutableIdentity) -> Bool {
+        if case .pi(let profile) = self { return profile.matches(executable) }
+        return true
+    }
 
     static func forRoute(_ route: ProviderRoute) -> Self? {
         switch (route.provider, route.capability) {
@@ -22,6 +27,10 @@ enum NativeCLIProfile: Equatable, Sendable {
         let bundleFiles: String
         let authenticationFile: String
         let environment: [String]
+        var runtime = executable.path
+        var entry: [String] = []
+        var extraParameters: [String] = []
+        var textEncodingPath = home + "/.CFUserTextEncoding"
         switch self {
         case .claude:
             context = home
@@ -55,14 +64,25 @@ enum NativeCLIProfile: Equatable, Sendable {
             bundleFiles = executable.path
             // Setting the global config dir to cwd also stops V2's ancestor config walk.
             environment = ["HOME=\(scratchPath)", "OPENCODE_CONFIG_DIR=\(scratchPath)", "OPENCODE_DISABLE_FREE_MODELS=1"]
+        case .pi(let profile):
+            guard executable == profile.executable.url, arguments == PiProfile.arguments else { return nil }
+            context = scratchPath
+            authenticationFile = profile.auth.path
+            bundleFiles = profile.package.appending(path: "dist/bundle").path
+            runtime = profile.node.url.path
+            entry = [executable.path]
+            extraParameters = ["-D", "CAM_PI_PACKAGE=\(profile.package.path)/package.json",
+                               "-D", "CAM_PI_AUTHLOCK=\(profile.auth.path).lock"]
+            textEncodingPath = scratchPath + "/.CFUserTextEncoding"
+            environment = ["HOME=\(scratchPath)", "NODE_DISABLE_COMPILE_CACHE=1"]
         }
         guard ![home, context, bundleFiles, authenticationFile, scratchPath].contains(where: { $0.contains("\u{0}") }) else { return nil }
-        return ("/usr/bin/sandbox-exec", ["-D", "CAM_EXEC=\(executable.path)", "-D", "CAM_BUNDLE=\(bundleFiles)",
+        return ("/usr/bin/sandbox-exec", extraParameters + ["-D", "CAM_EXEC=\(runtime)", "-D", "CAM_BUNDLE=\(bundleFiles)",
                                           "-D", "CAM_WORK=\(scratchPath)", "-D", "CAM_AUTH=\(authenticationFile)",
                                           "-D", "CAM_KEYCHAIN=\(home)/Library/Keychains",
                                           "-D", "CAM_SECPREFS=\(home)/Library/Preferences/com.apple.security.plist",
-                                          "-D", "CAM_CFTEXT=\(home)/.CFUserTextEncoding",
-                                          "-p", Self.sandbox + Self.extraSandbox(for: self), executable.path] + arguments,
+                                          "-D", "CAM_CFTEXT=\(textEncodingPath)",
+                                          "-p", Self.sandbox + Self.extraSandbox(for: self), runtime] + entry + arguments,
                 environment + ["TMPDIR=\(scratchPath)", "PATH=/usr/bin:/bin", "LANG=en_US.UTF-8"])
     }
 
@@ -99,6 +119,13 @@ enum NativeCLIProfile: Equatable, Sendable {
         case .claude: claudeSandbox
         case .codex: ""
         case .opencode: "\n(deny process-fork)"
+        case .pi:
+            """
+
+            (deny process-fork)
+            (allow file-read-data (literal (param "CAM_PI_PACKAGE")) (subpath (param "CAM_PI_AUTHLOCK")))
+            (allow file-write* (subpath (param "CAM_PI_AUTHLOCK")))
+            """
         }
     }
 }

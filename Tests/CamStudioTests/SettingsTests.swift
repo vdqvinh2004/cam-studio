@@ -18,11 +18,12 @@ import Testing
         #expect(StudioSettings(defaults: defaults).language == .vietnamese)
     }
 
-    @Test func threeProvidersHaveExactVendorTermsAndRemainDisabledByDefault() {
+    @Test func providersHaveExactVendorTerms() {
         #expect(ProviderVendor.allCases.map(\.termsURL.absoluteString) == [
             "https://www.anthropic.com/legal/consumer-terms",
             "https://openai.com/policies/terms-of-use/",
             "https://opencode.ai/legal/terms-of-service",
+            "https://pi.dev/terms",
         ])
     }
 
@@ -105,7 +106,7 @@ import Testing
     }
 
     @Test func billingLinksAndAttestationCoverBothAppLanguages() {
-        #expect(ProviderVendor.allCases.map(\.billingURL.host) == ["support.claude.com", "help.openai.com", "opencode.ai"])
+        #expect(ProviderVendor.allCases.map(\.billingURL.host) == ["support.claude.com", "help.openai.com", "opencode.ai", "opencode.ai"])
         let attestation = "My plan cannot spend paid credits or incur extra usage charges."
         CamLanguage.$override.withValue(false) { #expect(studioText(attestation) == attestation) }
         CamLanguage.$override.withValue(true) {
@@ -377,7 +378,7 @@ private func sceneQualificationEnvelope(_ vendor: ProviderVendor, payload: [Stri
             + record(["type": "turn.started"])
             + record(["type": "item.completed", "item": ["id": "1", "type": "agent_message", "text": answer]])
             + record(["type": "turn.completed", "usage": ["input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 1]])
-    case .opencode:
+    case .opencode, .pi:
         throw CocoaError(.fileReadUnsupportedScheme)
     }
 }

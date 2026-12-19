@@ -39,6 +39,7 @@ func studioText(_ key: String) -> String { CamLanguage.text(key, bundle: .module
         }
     }
     private(set) var showsTermsNotice: Bool
+    private var piTermsRead: Bool
 
     init(defaults: UserDefaults = .standard, applyLanguage: @escaping (CamLanguageChoice) -> Void = { _ in },
          discover: @escaping @Sendable () async -> [ProviderRouteStatus] = { await ProviderDetection().discover() },
@@ -49,22 +50,29 @@ func studioText(_ key: String) -> String { CamLanguage.text(key, bundle: .module
         self.applyLanguage = applyLanguage
         language = defaults.string(forKey: "studio.language").flatMap(CamLanguageChoice.init(rawValue:)) ?? .system
         showsTermsNotice = !defaults.bool(forKey: "studio.providerTermsRead")
+        piTermsRead = defaults.bool(forKey: "studio.piProviderTermsRead")
         applyLanguage(language)
     }
 
     func providerAuthorization(for route: ProviderRoute) -> ProviderAuthorization? {
-        providers.authorization(for: route, termsRead: !showsTermsNotice)
+        providers.authorization(for: route, termsRead: termsRead(for: route.provider))
+    }
+
+    func termsRead(for vendor: ProviderVendor) -> Bool {
+        !showsTermsNotice && (vendor != .pi || piTermsRead)
     }
 
     func acknowledgeTermsNotice() {
         showsTermsNotice = false
         defaults.set(true, forKey: "studio.providerTermsRead")
+        piTermsRead = true
+        defaults.set(true, forKey: "studio.piProviderTermsRead")
         noticeWindow?.close()
         noticeWindow = nil
     }
 
-    func showTermsNoticeIfNeeded() {
-        guard showsTermsNotice else { return }
+    func showTermsNoticeIfNeeded(for vendor: ProviderVendor? = nil) {
+        guard showsTermsNotice || (vendor == .pi && !piTermsRead) else { return }
         if let noticeWindow {
             noticeWindow.makeKeyAndOrderFront(nil)
             return
@@ -112,6 +120,7 @@ private struct ProviderTerms: View {
                 Link(provider.displayName, destination: provider.termsURL)
                     .accessibilityLabel(String(format: studioText("%@ terms"), provider.displayName))
             }
+            Link(studioText("OpenCode Go terms"), destination: ProviderVendor.opencode.termsURL)
         }
     }
 }

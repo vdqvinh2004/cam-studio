@@ -72,7 +72,7 @@ import Testing
     }
 
     @Test func shippingProviderChoicesDoNotExposeTheTestHarness() {
-        #expect(ProviderVendor.allCases.map(\.rawValue) == ["claude", "codex", "opencode"])
+        #expect(ProviderVendor.allCases.map(\.rawValue) == ["claude", "codex", "opencode", "pi"])
     }
 }
 

@@ -42,6 +42,10 @@ enum TextCLICommand {
                                      native: installed.native)
         return await process.run(operation, consent: consent, command: command, timeout: timeout, progress: progress, prepare: { scratch in
             if provider == .opencode { return OpenCodeProfile.prepare(scratch) }
+            if provider == .pi {
+                if case .pi(let profile) = installed.native { return profile.prepare(scratch) }
+                return PiProfile.prepareState(scratch)
+            }
             guard provider == .codex else { return nil }
             do {
                 try schema.write(to: scratch.appending(path: "schema.json"), options: .withoutOverwriting)
@@ -72,6 +76,7 @@ enum TextCLICommand {
         case .codex:
             codexRestrictedArgs + ["--disable", "image_generation", "--output-schema", "schema.json", "-"]
         case .opencode: OpenCodeProfile.arguments
+        case .pi: PiProfile.arguments
         }
     }
 
@@ -84,6 +89,7 @@ enum TextCLICommand {
             guard let text = try ProviderTerminal.codex(transcript, still: false).finalText else { throw .invalidOutput }
             object = try ProviderJSON.object(Data(text.utf8))
         case .opencode: object = try ProviderJSON.object(Data(ProviderTerminal.openCode(transcript).utf8))
+        case .pi: throw .unsupported
         }
         if let failure = shape.violation(object) { throw failure }
         return object
