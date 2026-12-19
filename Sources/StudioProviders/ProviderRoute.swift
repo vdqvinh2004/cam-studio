@@ -4,13 +4,14 @@ import Foundation
 import os
 
 public enum ProviderVendor: String, CaseIterable, Sendable {
-    case claude, codex, opencode
+    case claude, codex, opencode, pi
 
     public var termsURL: URL {
         switch self {
         case .claude: URL(string: "https://www.anthropic.com/legal/consumer-terms")!
         case .codex: URL(string: "https://openai.com/policies/terms-of-use/")!
         case .opencode: URL(string: "https://opencode.ai/legal/terms-of-service")!
+        case .pi: URL(string: "https://pi.dev/terms")!
         }
     }
 }
@@ -32,7 +33,10 @@ public struct ProviderRoute: Equatable, Hashable, Sendable {
     public let capability: ProviderCapability
 
     public init?(provider: ProviderVendor, capability: ProviderCapability) {
-        guard capability == .text || provider == .codex || (capability == .scene && provider == .claude) else { return nil }
+        switch (provider, capability) {
+        case (.pi, .scene), (.claude, .scene), (.codex, _), (.claude, .text), (.opencode, .text): break
+        default: return nil
+        }
         self.provider = provider
         self.capability = capability
     }
@@ -215,6 +219,13 @@ struct ExecutableIdentity: Equatable, Sendable {
     let owner: uid_t
     let architecture: CLIArchitecture
     private let file: FileStamp
+    var runtimeSHA256: String? = nil
+
+    func matchesCurrentFile() -> Bool {
+        var fileIdentity = self
+        fileIdentity.runtimeSHA256 = nil
+        return Self.inspect(url) == fileIdentity
+    }
 
     private struct FileStamp: Equatable, Sendable {
         let device: dev_t

@@ -144,14 +144,8 @@ public struct SceneAuthoring: Sendable {
                 })
                 object = payload
                 data = try claudeStructuredOutputBytes(transcript)
-            case .codex:
-                let terminal = try terminalValue(Result { () throws(ProviderFailure) -> ProviderTerminal.Codex in
-                    try ProviderTerminal.codex(transcript, still: false)
-                })
-                guard let text = terminal.finalText else {
-                    throw .invalidOutput(at: "stdout", rule: "missing final reply text")
-                }
-                data = Data(text.utf8)
+            case .codex, .pi:
+                data = try sceneText(transcript, provider: provider)
                 try requireSingleJSONObject(data)
                 guard let parsed = try? JSONSerialization.jsonObject(with: data),
                       let dictionary = parsed as? [String: Any] else {
@@ -198,14 +192,8 @@ public struct SceneAuthoring: Sendable {
                     try ProviderTerminal.claude(transcript)
                 })
                 return try claudeStructuredOutputBytes(transcript)
-            case .codex:
-                let terminal = try terminalValue(Result { () throws(ProviderFailure) -> ProviderTerminal.Codex in
-                    try ProviderTerminal.codex(transcript, still: false)
-                })
-                guard let text = terminal.finalText else {
-                    throw .invalidOutput(at: "stdout", rule: "missing final reply text")
-                }
-                let data = Data(text.utf8)
+            case .codex, .pi:
+                let data = try sceneText(transcript, provider: provider)
                 try requireSingleJSONObject(data)
                 guard (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] != nil else {
                     throw .invalidOutput(at: "$", rule: "malformed JSON object")
@@ -217,6 +205,17 @@ public struct SceneAuthoring: Sendable {
         }
         guard case .success(let data) = extracted, data.count <= SceneSchema.maxReplyBytes else { return nil }
         return data
+    }
+
+    private static func sceneText(_ transcript: ProviderTranscript, provider: ProviderVendor) throws(ProviderFailure) -> Data {
+        if provider == .pi { return Data(try PiProfile.reply(transcript).utf8) }
+        let terminal = try terminalValue(Result { () throws(ProviderFailure) -> ProviderTerminal.Codex in
+            try ProviderTerminal.codex(transcript, still: false)
+        })
+        guard let text = terminal.finalText else {
+            throw .invalidOutput(at: "stdout", rule: "missing final reply text")
+        }
+        return Data(text.utf8)
     }
 
     private static func claudeStructuredOutputBytes(_ transcript: ProviderTranscript) throws(ProviderFailure) -> Data {

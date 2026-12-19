@@ -63,7 +63,7 @@ private enum SceneAuthoringFixture {
                 + record(["type": "turn.started"])
                 + record(["type": "item.completed", "item": ["id": "1", "type": "agent_message", "text": answer]])
                 + record(["type": "turn.completed", "usage": ["input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 1]])
-        case .opencode:
+        case .opencode, .pi:
             throw CocoaError(.fileReadUnsupportedScheme)
         }
     }
@@ -199,7 +199,7 @@ struct SceneAuthoringTests {
             #expect(args.contains("--disable"))
             #expect(args.contains("shell_tool") && args.contains("view_image"))
             #expect(args.contains("image_generation"))
-        case .opencode:
+        case .opencode, .pi:
             Issue.record("T023 covers the Claude and Codex scene routes")
             return
         }

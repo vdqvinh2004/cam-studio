@@ -32,6 +32,8 @@
     "Provider result accepted into this project.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đã chấp nhận kết quả của nhà cung cấp vào dự án này."}}}},
     "Quota blocked": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Bị chặn do hạn mức"}}}},
     "Read Provider Terms": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đọc điều khoản của nhà cung cấp"}}}},
+    "OpenCode Go terms": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Điều khoản OpenCode Go"}}}},
+    "I have an active OpenCode Go subscription and have turned off Use balance.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Tôi có gói OpenCode Go đang hoạt động và đã tắt tùy chọn Dùng số dư (Use balance)."}}}},
     "Ready": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Sẵn sàng"}}}},
     "Receiving provider output…": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đang nhận kết quả từ nhà cung cấp…"}}}},
     "Requests still require separate confirmation.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Mỗi yêu cầu vẫn cần được xác nhận riêng."}}}},

@@ -51,7 +51,7 @@ public struct ProviderDetection: Sendable {
         let worker = Task.detached(priority: .utility) {
             ProviderVendor.allCases.flatMap { provider in
                 let installation = locate(provider, explicit: explicitChoices[provider])
-                let routes = [ProviderRoute(provider: provider, capability: .text)!,
+                let routes = [ProviderRoute(provider: provider, capability: .text),
                               ProviderRoute(provider: provider, capability: .still),
                               ProviderRoute(provider: provider, capability: .scene)].compactMap { $0 }
                 return routes.map { status(for: $0, installation: installation) }
@@ -62,6 +62,7 @@ public struct ProviderDetection: Sendable {
 
     enum Installation {
         case missing, untrusted, found(ExecutableIdentity, version: String?)
+        case pi(PiProfile)
     }
 
     private func status(for route: ProviderRoute, installation: Installation) -> ProviderRouteStatus {
@@ -72,6 +73,10 @@ public struct ProviderDetection: Sendable {
         switch installation {
         case .missing: return make(.missing, .notInstalled)
         case .untrusted: return make(.unsupported, .untrustedInstallation)
+        case .pi(let profile):
+            let identity = ProviderCLIIdentity(executable: profile.executable, version: PiProfile.version)
+            let ready = store?.contains(route: route, version: identity.version, executable: profile.executable) == true
+            return make(ready ? .ready : .detected, ready ? .none : .qualificationMissing, identity.version, identity: identity)
         case let .found(binary, version):
             switch binary.architecture {
             case .unknown: return make(.detected, .architectureUnverified, version)
@@ -97,6 +102,16 @@ public struct ProviderDetection: Sendable {
     }
 
     func locate(_ vendor: ProviderVendor, explicit choice: URL?) -> Installation {
+        if vendor == .pi {
+            let launchers = PiProfile.launchers(home: home, installerPrefixes: installerPrefixes)
+            let release = home.appending(path: ".pi/agent/install/current-version")
+            guard choice != nil || (launchers + [release]).contains(where: { FileManager.default.fileExists(atPath: $0.path) })
+            else { return .missing }
+            guard let profile = PiProfile.locate(home: home, installerPrefixes: installerPrefixes, explicitChoice: choice) else {
+                return .untrusted
+            }
+            return .pi(profile)
+        }
         let name = vendor.rawValue
         let localPath = vendor == .opencode ? ".opencode/bin/\(name)" : ".local/bin/\(name)"
         let candidates = [(location: home.appending(path: localPath), prefix: home, local: true)] + installerPrefixes.map {
@@ -131,7 +146,7 @@ public struct ProviderDetection: Sendable {
         return sawUntrusted ? .untrusted : .missing
     }
 
-    private static func trustedParents(of binary: URL) -> Bool {
+    static func trustedParents(of binary: URL) -> Bool {
         var directory = binary.deletingLastPathComponent()
         while true {
             var info = stat()
@@ -177,6 +192,7 @@ public struct ProviderDetection: Sendable {
                 }
             case .opencode:
                 if path == ".opencode/bin/opencode" { return Layout() }
+            case .pi: return nil
             }
             return nil
         }
@@ -193,6 +209,7 @@ public struct ProviderDetection: Sendable {
         case .claude: "@anthropic-ai/claude-code/cli.js"
         case .codex: "@openai/codex/bin/codex.js"
         case .opencode: "opencode-ai/bin/opencode"
+        case .pi: ""
         }
         return path == "lib/node_modules/\(npm)" ? Layout() : nil
     }
@@ -209,6 +226,7 @@ extension ProviderVendor {
         case .claude: "2.1.351"
         case .codex: "0.178.0"
         case .opencode: "2.5.1"
+        case .pi: PiProfile.version
         }
     }
 }

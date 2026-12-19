@@ -180,6 +180,7 @@ extension ProviderVendor {
         case .claude: URL(string: "https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans")!
         case .codex: URL(string: "https://help.openai.com/en/articles/12642688-using-credits-for-flexible-usage-in-chatgpt-personal-plans")!
         case .opencode: URL(string: "https://opencode.ai/docs/console/billing")!
+        case .pi: URL(string: "https://opencode.ai/docs/console/go/#usage-beyond-limits")!
         }
     }
 
@@ -188,7 +189,13 @@ extension ProviderVendor {
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .opencode: "OpenCode"
+        case .pi: "Pi"
         }
+    }
+
+    var billingAttestationLabel: String {
+        if self == .pi { return studioText("I have an active OpenCode Go subscription and have turned off Use balance.") }
+        return studioText("My plan cannot spend paid credits or incur extra usage charges.")
     }
 }
 

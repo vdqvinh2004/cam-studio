@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run one style trial through the app's real scene provider path (T073).
-# Usage: sh scripts/scene-trial.sh <pixel|flat|motion|review> <claude|codex> [--batch N] [--rerun]
+# Usage: sh scripts/scene-trial.sh <pixel|flat|motion|review> <claude|codex|pi> [--batch N] [--rerun]
 # Shows the total call count first and requires explicit "yes" approval before any provider call.
 # --batch N covers prompts (N-1)*5+1 to N*5 and runs only unattempted prompts there by default;
 # --rerun re-runs the whole range, replacing already attempted prompts.
@@ -11,7 +11,7 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
 usage() {
-    printf >&2 'Usage: %s <pixel|flat|motion|review> <claude|codex> [--batch N] [--rerun]\n' "$0"
+    printf >&2 'Usage: %s <pixel|flat|motion|review> <claude|codex|pi> [--batch N] [--rerun]\n' "$0"
 }
 
 if [ "$#" -lt 2 ]; then usage; exit 2; fi
@@ -38,7 +38,7 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 case "$style" in pixel|flat|motion|review) ;; *) usage; exit 2 ;; esac
-case "$route" in claude|codex) ;; *) usage; exit 2 ;; esac
+case "$route" in claude|codex|pi) ;; *) usage; exit 2 ;; esac
 if [ "$rerun" -eq 1 ] && [ -z "$batch" ]; then usage; exit 2; fi
 
 prompts_file="$root/scripts/scene-trial/prompts/$style.txt"
@@ -91,6 +91,9 @@ fi
 total=$(( run_count * 3 ))
 
 printf 'Scene trial: style=%s route=%s\n' "$style" "$route"
+if [ "$route" = pi ]; then
+    printf 'Model: opencode-go/deepseek-v4.1-flash (OpenCode Go)\n'
+fi
 printf 'Prompts: %s (committed set: scripts/scene-trial/prompts/%s.txt)\n' "$count" "$style"
 if [ -n "$batch" ]; then
     printf 'Batch %s: prompts %s-%s\n' "$batch" "$start" "$end"

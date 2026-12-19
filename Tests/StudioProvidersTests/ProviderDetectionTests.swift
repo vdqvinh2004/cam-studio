@@ -250,10 +250,10 @@ private struct FakeInstallations {
     ])
     #expect(routes.filter { $0.capability == .still } == [ProviderRoute(provider: .codex, capability: .still)!])
     let scenes = results.filter { $0.route.capability == .scene }
-    #expect(scenes.map(\.route.provider) == [.claude, .codex])
-    #expect(scenes.map(\.availability) == [.detected, .detected])
-    #expect(scenes.map(\.reason) == [.qualificationMissing, .qualificationMissing])
-    #expect(scenes.map(\.version) == ["2.1.351", "0.178.0"])
-    #expect(scenes.allSatisfy { $0.cliIdentity != nil })
+    #expect(scenes.map(\.route.provider) == [.claude, .codex, .pi])
+    #expect(scenes.map(\.availability) == [.detected, .detected, .missing])
+    #expect(scenes.map(\.reason) == [.qualificationMissing, .qualificationMissing, .notInstalled])
+    #expect(scenes.map(\.version) == ["2.1.351", "0.178.0", nil])
+    #expect(scenes.filter { $0.route.provider != .pi }.allSatisfy { $0.cliIdentity != nil })
     #expect(!routes.contains { $0.provider == .opencode && $0.capability == .scene })
 }

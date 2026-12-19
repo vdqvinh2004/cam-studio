@@ -77,7 +77,8 @@ struct ProviderProcess: Sendable {
         if let failure = prepare(scratch) { throw failure }
         let pipes = try JobPipes()
         defer { pipes.closeAll() }
-        guard ExecutableIdentity.inspect(command.executable.url) == command.executable else { throw .notCleared }
+        guard command.executable.matchesCurrentFile(),
+              command.native?.matchesRuntime(command.executable) != false else { throw .notCleared }
         guard !Task.isCancelled else { throw .cancelled }
         guard SuspendingClock.now < deadline else { throw .timeout }
         guard let boot = SystemProcess.bootSession(),

@@ -9,11 +9,13 @@ public struct ProviderCLIIdentity: Equatable, Sendable {
     public let executableURL: URL
     public let version: String
     public let sha256: String
+    public let runtimeSHA256: String?
 
     init(executable: ExecutableIdentity, version: String) {
         executableURL = executable.url
         self.version = version
         sha256 = RuntimeQualificationStore.digest(executable)
+        runtimeSHA256 = executable.runtimeSHA256
     }
 }
 
@@ -174,7 +176,7 @@ public struct ProviderQualificationService: Sendable {
     private static let scenePrompt = "Return exactly this JSON object and nothing else: \(probeSceneJSON) Do not use tools, shell, web, or attachments."
     static let probeScene: SceneV1? = try? SceneV1.decode(Data(probeSceneJSON.utf8))
 
-    /// Actual argv builder outputs for both scene vendors on the fixed qualification schema.
+    /// Actual argv builder outputs for the existing Claude and Codex qualification records.
     static let sceneArgumentVectors: [(provider: ProviderVendor, arguments: [String])] = {
         let schema = (try? JSONSerialization.data(withJSONObject: SceneSchema.jsonSchema, options: [.sortedKeys])) ?? Data()
         return [.claude, .codex].map { ($0, TextCLICommand.arguments(for: $0, schema: schema)) }
@@ -182,8 +184,13 @@ public struct ProviderQualificationService: Sendable {
 
     /// Hashes the parser's canonical outputs on a fixed corpus, so behavior changes force requalification.
     static func parserFingerprint(using parse: (ProviderTranscript, ProviderVendor) -> Result<SceneV1, ProviderFailure>) -> String {
+        parserFingerprint(entries: SceneParserCorpus.entries, using: parse)
+    }
+
+    private static func parserFingerprint(entries: [SceneParserCorpus.Entry],
+                                          using parse: (ProviderTranscript, ProviderVendor) -> Result<SceneV1, ProviderFailure>) -> String {
         var hash = SHA256()
-        for entry in SceneParserCorpus.entries {
+        for entry in entries {
             hash.update(data: Data("\(entry.name)\0\(entry.provider.rawValue)\0".utf8))
             switch parse(entry.transcript, entry.provider) {
             case .success(let scene):
@@ -221,6 +228,13 @@ public struct ProviderQualificationService: Sendable {
         let schema = (try? JSONSerialization.data(withJSONObject: SceneSchema.jsonSchema, options: [.sortedKeys])) ?? Data()
         return sceneDigest(schema: schema, specText: SceneSchema.specText, scenePrompt: scenePrompt,
                            argumentVectors: sceneArgumentVectors, parserFingerprint: sceneParserFingerprint)
+    }()
+
+    static let piSceneDigest: String = {
+        let schema = (try? JSONSerialization.data(withJSONObject: SceneSchema.jsonSchema, options: [.sortedKeys])) ?? Data()
+        return sceneDigest(schema: schema, specText: SceneSchema.specText, scenePrompt: scenePrompt,
+                           argumentVectors: [(.pi, PiProfile.arguments + [String(decoding: PiProfile.settings, as: UTF8.self)])],
+                           parserFingerprint: parserFingerprint(entries: SceneParserCorpus.piEntries, using: SceneAuthoring.parseScene))
     }()
     private static let schema: ProviderShape = .object(["ok": .boolean])
 }
@@ -271,6 +285,8 @@ struct RuntimeInstallation: Equatable, Sendable {
         switch detection.locate(vendor, explicit: explicitChoice) {
         case .missing: return .failure(.missing)
         case .untrusted: return .failure(.notCleared)
+        case .pi(let profile):
+            return .success(Self(executable: profile.executable, version: PiProfile.version, native: .pi(profile)))
         case let .found(executable, label):
             guard executable.architecture == .arm64, executable.isSigned(by: vendor) else { return .failure(.notCleared) }
             guard let label, label.compare(vendor.reviewedVersion, options: .numeric) != .orderedAscending else { return .failure(.unsupported) }
@@ -281,13 +297,19 @@ struct RuntimeInstallation: Equatable, Sendable {
     }
 }
 
-private extension ExecutableIdentity {
-    func isSigned(by vendor: ProviderVendor) -> Bool {
+extension ExecutableIdentity {
+    fileprivate func isSigned(by vendor: ProviderVendor) -> Bool {
         let (team, identifier) = switch vendor {
         case .claude: ("Q6L2SF6YDW", "com.anthropic.claude-code")
         case .codex: ("2DC432GLL2", "codex")
         case .opencode: ("5NZ4Q7NXJ4", "opencode")
+        case .pi: ("", "")
         }
+        guard vendor != .pi else { return false }
+        return isSigned(team: team, identifier: identifier)
+    }
+
+    func isSigned(team: String, identifier: String) -> Bool {
         var code: SecStaticCode?, requirement: SecRequirement?
         let expression = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and identifier \"\(identifier)\""
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
@@ -312,6 +334,7 @@ struct RuntimeQualificationStore: Sendable {
         let policyRevision: Int
         var model: String? = nil
         var schemaSHA256: String? = nil
+        var runtimeSHA256: String? = nil
     }
 
     /// Only insert records from verified live runs on this Mac's signed vendor binaries, never from
@@ -341,8 +364,11 @@ struct RuntimeQualificationStore: Sendable {
         guard ProviderVendor.validVersion(version) else { return nil }
         return Record(vendor: route.provider.rawValue, capability: route.capability.rawValue, version: version,
                       binarySHA256: digest(executable), policyRevision: policyRevision,
-                      model: route.capability == .still ? CodexStills.model : nil,
-                      schemaSHA256: route.capability == .scene ? ProviderQualificationService.sceneDigest : nil)
+                      model: route.provider == .pi ? PiProfile.model : route.capability == .still ? CodexStills.model : nil,
+                      schemaSHA256: route.capability == .scene
+                          ? (route.provider == .pi ? ProviderQualificationService.piSceneDigest : ProviderQualificationService.sceneDigest)
+                          : nil,
+                      runtimeSHA256: executable.runtimeSHA256)
     }
 
     private func filename(_ record: Record) -> String { "\(record.vendor)-\(record.capability)-\(record.version).json" }
@@ -373,7 +399,9 @@ struct RuntimeQualificationStore: Sendable {
         let count = read(file, &bytes, bytes.count)
         guard count == info.st_size, let data = try? ProviderJSON.object(Data(bytes.prefix(count))),
               Set(data.keys) == Set(["vendor", "capability", "version", "binarySHA256", "policyRevision"])
-                  .union(exact.schemaSHA256 == nil ? [] : ["schemaSHA256"]) else { return false }
+                  .union(exact.schemaSHA256 == nil ? [] : ["schemaSHA256"])
+                  .union(exact.model == nil ? [] : ["model"])
+                  .union(exact.runtimeSHA256 == nil ? [] : ["runtimeSHA256"]) else { return false }
         return (try? JSONDecoder().decode(Record.self, from: Data(bytes.prefix(count)))) == exact
     }
 
@@ -430,6 +458,17 @@ private enum SceneParserCorpus {
         ]
     }()
 
+    static let piEntries: [Entry] = {
+        let valid = ProviderQualificationService.probeSceneJSON
+        return [
+            ("pi-valid", .pi, piTranscript(valid)),
+            ("pi-wrong-model", .pi, piTranscript(valid, model: "deepseek-v4-flash")),
+            ("pi-fenced", .pi, piTranscript("```json\n\(valid)\n```")),
+            ("pi-truncated", .pi, piTranscript(String(valid.dropLast()))),
+            ("pi-unsettled", .pi, transcript(""))
+        ]
+    }()
+
     private static func transcript(_ stdout: String) -> ProviderTranscript {
         ProviderTranscript(exitStatus: 0, stdout: Data(stdout.utf8), stderrSummary: nil)
     }
@@ -446,6 +485,16 @@ private enum SceneParserCorpus {
                 + record(["type": "item.completed", "item": ["id": "1", "type": "agent_message", "text": text]])
                 + record(["type": "turn.completed", "usage": ["input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 1]])
         )
+    }
+
+    private static func piTranscript(_ text: String, model: String = PiProfile.modelID) -> ProviderTranscript {
+        let message: [String: Any] = ["role": "assistant", "provider": "opencode-go", "model": model, "stopReason": "stop",
+                                      "content": [["type": "text", "text": text]]]
+        return transcript(record(["type": "agent_start"]) + record(["type": "turn_start"])
+            + record(["type": "message_end", "message": message])
+            + record(["type": "turn_end", "message": message, "toolResults": []])
+            + record(["type": "agent_end", "messages": [message], "willRetry": false])
+            + record(["type": "agent_settled", "aborted": false]))
     }
 
     private static func claudeTranscript(_ structured: String?) -> ProviderTranscript {
