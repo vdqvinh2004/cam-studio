@@ -8,6 +8,14 @@ package struct Target: Codable, Equatable, Sendable {
     package let shotID: UUID?
     package let baseRevisionID: UUID
     package let saveToken: UUID
+
+    package init(projectID: UUID, episodeID: UUID, shotID: UUID?, baseRevisionID: UUID, saveToken: UUID) {
+        self.projectID = projectID
+        self.episodeID = episodeID
+        self.shotID = shotID
+        self.baseRevisionID = baseRevisionID
+        self.saveToken = saveToken
+    }
 }
 
 /// The only scene-authoring data disclosed by `context`. Do not encode the bound package or episode.
