@@ -42,6 +42,7 @@ import StudioProviders
 
     func refresh() async {
         admission = ProviderAdmission.check(storage: storage)
+        admissionRecovery = nil
         guard !isChecking else { return }
         isChecking = true
         defer { isChecking = false }

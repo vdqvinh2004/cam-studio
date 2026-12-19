@@ -312,6 +312,17 @@ private enum FailureStateFixture {
         #expect(failedModel.failure?.recoveryText.en.isEmpty == false)
         #expect(failedModel.failure?.recoveryText.vi.isEmpty == false)
 
+        let unknownModel = approvedModel()
+        let unknownTask = try #require(unknownModel.runCall(acceptedHead: unknownModel.baseRevisionID, authorization: authorization) { _ in
+            throw ProviderFailure.unknownCompletion
+        })
+        await unknownTask.value
+        #expect(unknownModel.failure == .failed)
+        let unknownView = SceneShotView(model: unknownModel, language: .en)
+        #expect(!unknownView.showsStuckCheck)
+        #expect(unknownView.stuckCheckResultText == nil)
+        #expect(unknownView.failureCard?.reason == SceneFailure.failed.reasonText.en)
+
         let blockedModel = approvedModel()
         let blockedTask = try #require(blockedModel.runCall(acceptedHead: blockedModel.baseRevisionID, authorization: authorization) { _ in
             throw ProviderFailure.ownershipUncertain

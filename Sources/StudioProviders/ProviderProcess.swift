@@ -104,14 +104,14 @@ struct ProviderProcess: Sendable {
               admission.persistOwned(attempt: attempt, pgid: pid, start: start) else {
             guard stopUnrecorded() else {
                 safeToRemoveScratch = false
-                throw .unknownCompletion
+                throw .ownershipUncertain
             }
             throw .providerUnavailable
         }
         guard kill(pid, SIGCONT) == 0 else {
             guard stopUnrecorded() else {
                 safeToRemoveScratch = false
-                throw .unknownCompletion
+                throw .ownershipUncertain
             }
             throw .providerUnavailable
         }
@@ -121,7 +121,7 @@ struct ProviderProcess: Sendable {
         let result = pipes.collect(pid, input: stdin, until: deadline, progress: progress)
         guard pipes.stopAndReap(pid), confirmCleanup(pid) else {
             safeToRemoveScratch = false
-            throw .unknownCompletion
+            throw .ownershipUncertain
         }
         guard admission.persistReleased() else { throw .ownershipUncertain }
         guard !Task.isCancelled else { throw .cancelled }

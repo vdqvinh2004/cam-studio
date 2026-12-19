@@ -135,7 +135,11 @@ import Testing
         let tool = Data(#"{"type":"message_update","assistantMessageEvent":{"type":"toolcall_start","toolName":"bash"}}"#.utf8)
         #expect(Self.parse(tool + Data([10]) + valid) == .failure(.refused))
         #expect(Self.parse(try Self.stream(settled: false)) == .failure(.unknownCompletion))
-        #expect(Self.parse(try Self.stream(stop: "error")) == .failure(.unknownCompletion))
+        #expect(Self.parse(try Self.stream(stop: "error")) == .failure(.providerUnavailable))
+        #expect(Self.parse(try Self.stream(stop: "error", errorMessage: "Connection error.")) == .failure(.providerUnavailable))
+        #expect(Self.parse(try Self.stream(stop: "error", errorMessage: "Connection error."), exit: 1) == .failure(.providerUnavailable))
+        #expect(Self.parse(try Self.stream(stop: "error", errorMessage: "429 Too Many Requests"), exit: 1) == .failure(.quotaBlocked))
+        #expect(Self.parse(try Self.stream(stop: "error", errorMessage: "401 Unauthorized: invalid API key"), exit: 1) == .failure(.signInNeeded))
         #expect(Self.parse(valid, exit: 1) == .failure(.unknownCompletion))
         let fenced = Self.parse(try Self.stream(text: "```json\n" + ProviderQualificationService.probeSceneJSON + "\n```"))
         if case .success = fenced { Issue.record("Pi accepted fenced JSON") }
@@ -150,9 +154,11 @@ import Testing
     }
 
     private static func stream(text: String = ProviderQualificationService.probeSceneJSON, provider: String = "opencode-go",
-                               model: String = "deepseek-v4.1-flash", stop: String = "stop", settled: Bool = true) throws -> Data {
-        let message: [String: Any] = ["role": "assistant", "provider": provider, "model": model, "stopReason": stop,
+                               model: String = "deepseek-v4.1-flash", stop: String = "stop", errorMessage: String? = nil,
+                               settled: Bool = true) throws -> Data {
+        var message: [String: Any] = ["role": "assistant", "provider": provider, "model": model, "stopReason": stop,
                                       "content": [["type": "text", "text": text]]]
+        if let errorMessage { message["errorMessage"] = errorMessage }
         var records: [[String: Any]] = [
             ["type": "session"], ["type": "agent_start"], ["type": "turn_start"],
             ["type": "message_end", "message": message],

@@ -9,7 +9,7 @@ extension ProviderAdmissionCheck {
 
 extension ProviderFailure {
     var isOwnershipBlocked: Bool {
-        self == .unknownCompletion || self == .ownershipUncertain
+        self == .ownershipUncertain
     }
 }
 

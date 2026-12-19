@@ -107,6 +107,10 @@ private func admissionStop(_ pid: pid_t) {
             #expect(providerAdmissionResultText(.recovered).isEmpty == false)
             #expect(providerAdmissionResultText(.recovered) != "Stuck request cleared. The old process has stopped and provider requests can continue.")
         }
+        try fixture.writeState([Character("C").asciiValue!])
+        await settings.providers.refresh()
+        #expect(settings.providers.admission == .blocked(.legacyState))
+        #expect(settings.providers.admissionRecovery == nil)
     }
 
     @Test func settingsKeepsLiveAndLegacyRequestsBlockedWhenOwnershipIsUncertain() async throws {
@@ -135,9 +139,13 @@ private func admissionStop(_ pid: pid_t) {
         }
 
         admissionStop(pid)
+        await settings.providers.refresh()
+        #expect(settings.providers.admission == .blocked(.staleRecord))
+        #expect(settings.providers.admissionRecovery == nil)
         try fixture.writeState([Character("C").asciiValue!])
         await settings.providers.refresh()
         #expect(settings.providers.admission == .blocked(.legacyState))
+        #expect(settings.providers.admissionRecovery == nil)
         #expect(await settings.providers.checkForStuckRequest() == .blocked(.restartRequired))
         #expect(settings.providers.admission == .blocked(.restartRequired))
         let boot = try #require(SystemProcess.bootSession())

@@ -213,7 +213,7 @@ func scenePurposesRequireAnExactOneUseConsentAndKeepSeparateDeadline(purpose: Pr
     let command = ProcessCommand(executable: try files.script("printf done"), arguments: [])
     let request = operation()
     let runner = ProviderProcess(storage: files.root, confirmCleanup: { _ in false })
-    #expect(await runner.run(request, consent: ProviderConsent(approving: request), command: command).failure == .unknownCompletion)
+    #expect(await runner.run(request, consent: ProviderConsent(approving: request), command: command).failure == .ownershipUncertain)
     let scratchLeft = try FileManager.default.contentsOfDirectory(atPath: files.root.path).filter { $0.hasPrefix("Attempt-") }
     #expect(scratchLeft.count == 1)
     let reopened = ProviderProcess(storage: files.root)

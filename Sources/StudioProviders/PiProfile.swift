@@ -158,7 +158,7 @@ struct PiProfile: Equatable, Sendable {
         let allowed = Set(["session", "agent_start", "turn_start", "message_start", "message_update",
                            "message_end", "turn_end", "agent_end", "agent_settled"])
         guard records.allSatisfy({ ($0["type"] as? String).map(allowed.contains) == true }) else { throw .refused }
-        guard transcript.exitStatus == 0, let settled = records.last, settled["type"] as? String == "agent_settled",
+        guard let settled = records.last, settled["type"] as? String == "agent_settled",
               ProviderJSON.bool(settled["aborted"]) == false else {
             throw .unknownCompletion
         }
@@ -185,14 +185,16 @@ struct PiProfile: Equatable, Sendable {
         guard assistant["provider"] as? String == "opencode-go", assistant["model"] as? String == modelID else {
             throw .refused
         }
-        switch assistant["stopReason"] as? String {
+        let stopReason = assistant["stopReason"] as? String
+        if transcript.exitStatus != 0, stopReason != "error" { throw .unknownCompletion }
+        switch stopReason {
         case "stop": break
         case "length": throw .invalidOutput(at: "stdout", rule: "truncated final reply")
         case "error":
             let message = (assistant["errorMessage"] as? String ?? "").lowercased()
             if message.contains("429") || message.contains("usage limit") { throw .quotaBlocked }
             if message.contains("401") || message.contains("api key") { throw .signInNeeded }
-            throw .unknownCompletion
+            throw .providerUnavailable
         default: throw .refused
         }
         guard let content = assistant["content"] as? [[String: Any]],
