@@ -17,6 +17,14 @@ documented platform behavior. No live provider calls or app launches.
    admission](../../../Sources/CamStudio/ProjectPackageIO.swift#L166), [writer
    test](../../../Tests/CamStudioTests/PackageIOTests.swift#L631)
 
+   **Fixed in the coordinated native save witness change.** The file presenter records the live package
+   while it is still singly linked. The snapshot carries a one-use ticket for that coordination. The writer
+   verifies the live directory, file identities, two-link pairing, token, and history before replacement.
+   Fixtures refuse a pre-existing pair and an expired ticket, and accept a new pair created during the
+   witnessed coordination. On macOS 27.0.1, the native document fixture persisted the File > Save action,
+   Save As to a new package, and timer-driven autosave. Save As left the original token intact. The fixture
+   used a one-second autosave delay.
+
 2. **High — Preview publication can report success for bytes other than the staged PNG** (`f4f19e7`). `stage`
    verifies, flushes, and closes the stage, then returns only its name. `publishPNG` passes that name to
    `renameatx_np` without binding it to the verified file. `RENAME_EXCL` protects the destination name. A
@@ -51,6 +59,9 @@ documented platform behavior. No live provider calls or app launches.
    [AppKit document autosave
    callback](https://developer.apple.com/documentation/appkit/nsdocument/willnotpresenterror%28_%3A%29?changes=__3)
 
+   **Fixed in the saved-package reader.** Reads use `.withoutChanges`. A dirty-presenter regression checks
+   that `context` returns the saved product name and token, makes zero save requests, and preserves the bytes.
+
 5. **High — The package read is detached from the directory whose identity was checked** (`d18edc8`, FR-002).
    `withValidatedPackage` opens the supplied path without following links and passes a reconstructed URL to
    the body. The shared reader opens the coordinated URL afresh. Its root open applies `O_NOFOLLOW` to the
@@ -61,6 +72,10 @@ documented platform behavior. No live provider calls or app launches.
    [Path admission](../../../Sources/StudioCLI/ContextCommand.swift#L108), [shared
    reader](../../../Sources/StudioProject/ProjectPackageReader.swift#L111), [root
    open](../../../Sources/StudioProject/ProjectPackageReader.swift#L362)
+
+   **Fixed in the saved-package reader.** CLI callers keep the admitted directory open. The shared reader
+   opens the coordinated URL with no symlinks, checks that descriptor's identity, and reads through that same
+   descriptor. The regression supplies two valid packages and checks that the reader refuses the mismatch.
 
 6. **Medium — `context` can wait beyond its 30-second deadline** (`d18edc8`, CLI limits).
    `withValidatedPackage` checks the clock on either side of the body. The shared reader can wait
@@ -123,3 +138,6 @@ All eight native handoff fixtures passed on the first run, including stale token
 link, different inodes, symlink, and extra file cases. The preview frame suite also passed. Frame selection
 and renderer time both use `count - 1`. Canonical scene bytes and digest matched across the existing
 formatting variants.
+
+The follow-up for findings 1, 4, and 5 passed foreground `swift build` and the full `swift test --no-parallel`
+run after rebasing onto `c0ce0bf`. No live provider calls were used in the fix verification.

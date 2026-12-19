@@ -61,7 +61,7 @@ extension Episode {
 extension ProjectPackageReader.Issue: LocalizedError {
     package var errorDescription: String? {
         switch self {
-        case .invalidLayout, .unsafeFile: studioText("CamStudio can’t open this damaged or unsafe project.")
+        case .invalidLayout, .unsafeFile, .packagePathChanged: studioText("CamStudio can’t open this damaged or unsafe project.")
         case .boundsExceeded: studioText("This project exceeds the supported package limits.")
         case .saveConflict: studioText("This project changed on disk. Reopen it before saving again.")
         case .unsupportedVersion: studioText("This package was created by a newer version of CamStudio. Update CamStudio to open it.")
@@ -77,6 +77,42 @@ extension ProjectPackageReader.Issue: LocalizedError {
 // Only the app links these writing operations.
 extension ProjectPackageReader {
     typealias Sync = (Int32, Int32) throws -> Void
+
+    fileprivate struct FileIdentity: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+        let birthSeconds: Int
+        let birthNanoseconds: Int
+
+        init(_ info: stat) {
+            device = info.st_dev
+            inode = info.st_ino
+            birthSeconds = info.st_birthtimespec.tv_sec
+            birthNanoseconds = info.st_birthtimespec.tv_nsec
+        }
+
+        init(descriptor: Int32) throws {
+            var info = stat()
+            guard fstat(descriptor, &info) == 0 else { throw ProjectPackageReader.posixError() }
+            self.init(info)
+        }
+    }
+
+    struct HandoffBaseline: Sendable {
+        fileprivate let root: FileIdentity
+        fileprivate let token: UUID
+        fileprivate let files: [String: FileIdentity]
+    }
+
+    static func handoffBaseline(at url: URL) throws -> HandoffBaseline {
+        try withDirectory(path: url.path) { fd in
+            let root = try FileIdentity(descriptor: fd)
+            let token = try manifest(in: fd).saveToken
+            var files: [String: FileIdentity] = [:]
+            _ = try scan(fd, visitFile: { files[$0] = FileIdentity($1) })
+            return HandoffBaseline(root: root, token: token, files: files)
+        }
+    }
 
     /// Process-local cache of parent-volume F_FULLFSYNC support, keyed by `statfs.f_fsid`.
     final class VolumeProbeCache: @unchecked Sendable {
@@ -134,7 +170,7 @@ extension ProjectPackageReader {
                                 onAssetWrite: ((String) throws -> Void)? = nil,
                                 sync: @escaping Sync = syncDescriptor,
                                 volumeCache: VolumeProbeCache = .shared,
-                                documentHandoff: Bool = false) throws -> ProjectPackage {
+                                documentHandoff: NativeSaveHandoff.Ticket? = nil) throws -> ProjectPackage {
         try Task.checkCancellation()
         let target = destination.standardizedFileURL
         let base = original?.standardizedFileURL
@@ -162,15 +198,19 @@ extension ProjectPackageReader {
         var discardStaging = true
         defer { if discardStaging { try? manager.removeItem(at: staging) } }
         var previous: ProjectPackage?
-        var handoff: URL?
+        var handoff: (baseline: HandoffBaseline, mirror: FileIdentity)?
         if let token, let base, try entryExists(at: base) {
-            if documentHandoff, !sameLocation, try entryExists(at: target),
+            if let documentHandoff, !sameLocation, try entryExists(at: target),
                try withDirectory(path: target.path, { try !directoryIsEmpty($0) }) {
-                previous = try withDocumentHandoff(base: base, target: target) { live, mirror, files in
+                guard let baseline = documentHandoff.claim(), baseline.token == token else { throw Issue.saveConflict }
+                let prepared = try withDocumentHandoff(base: base, target: target, baseline: baseline) { live, mirror, files in
                     guard try manifest(in: live, pairedWith: mirror).saveToken == token else { throw Issue.saveConflict }
-                    return try read(in: live, includingMedia: false, pairedWith: mirror, scanned: files)
+                    let previous = try read(in: live, includingMedia: false, pairedWith: mirror, scanned: files)
+                    guard previous.graph.project.saveToken == token else { throw Issue.saveConflict }
+                    return (previous, try FileIdentity(descriptor: mirror))
                 }
-                handoff = target
+                previous = prepared.0
+                handoff = (baseline, prepared.1)
             } else {
                 previous = try readCoordinated(from: base, includingMedia: false)
             }
@@ -213,10 +253,12 @@ extension ProjectPackageReader {
 
         // Compare after staging, under SwiftUI's (or the standalone caller's) write coordination.
         if let token, let base, let handoff {
-            try withDocumentHandoff(base: base, target: handoff) { live, mirror, files in
+            try withDocumentHandoff(base: base, target: target, baseline: handoff.baseline) { live, mirror, files in
+                guard try FileIdentity(descriptor: mirror) == handoff.mirror else { throw Issue.saveConflict }
                 guard try manifest(in: live, pairedWith: mirror).saveToken == token else { throw Issue.saveConflict }
-                try next.validate(extending: read(in: live, includingMedia: false, pairedWith: mirror, scanned: files),
-                                  checkingCancellation: true)
+                let previous = try read(in: live, includingMedia: false, pairedWith: mirror, scanned: files)
+                guard previous.graph.project.saveToken == token else { throw Issue.saveConflict }
+                try next.validate(extending: previous, checkingCancellation: true)
                 try publish(replacing: true, handoff: (live, mirror, base))
             }
             return next
@@ -303,15 +345,20 @@ extension ProjectPackageReader {
 
     // AppKit can supply a populated temporary destination. Both aliases must be the only links
     // to the same inode at the same relative path. Normal reads and standalone saves never accept it.
-    private static func withDocumentHandoff<T>(base: URL, target: URL,
+    private static func withDocumentHandoff<T>(base: URL, target: URL, baseline: HandoffBaseline,
                                                 _ body: (Int32, Int32, [String: Int]) throws -> T) throws -> T {
         try withDirectory(path: base.path) { live in
             try withDirectory(path: target.path) { mirror in
-                var left = stat(), right = stat()
-                guard fstat(live, &left) == 0, fstat(mirror, &right) == 0,
-                      left.st_dev == right.st_dev, left.st_ino != right.st_ino else { throw Issue.unsafeFile }
-                let files = try scan(live, pairedWith: mirror)
-                guard try scan(mirror, pairedWith: live) == files else { throw Issue.saveConflict }
+                let left = try FileIdentity(descriptor: live), right = try FileIdentity(descriptor: mirror)
+                guard left == baseline.root, left.device == right.device, left.inode != right.inode else {
+                    throw Issue.unsafeFile
+                }
+                let files = try scan(live, pairedWith: mirror, visitFile: { path, info in
+                    guard baseline.files[path] == FileIdentity(info) else { throw Issue.saveConflict }
+                })
+                guard files.count == baseline.files.count, try scan(mirror, pairedWith: live) == files else {
+                    throw Issue.saveConflict
+                }
                 return try body(live, mirror, files)
             }
         }

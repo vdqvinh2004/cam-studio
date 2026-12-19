@@ -60,8 +60,8 @@ package enum SceneCommands {
             let data = try CLIPath.readInput(parsed.sceneSource, deadline: deadline, stdin: stdin)
             try deadline.check()
             if Task.isCancelled { throw CLIPath.Issue.cancelled }
-            let outcome = try withValidatedPackage(parsed.packagePath, deadline: deadline) { url in
-                let saved = try SceneProjectContext.read(from: url, episodeID: parsed.episodeID,
+            let outcome = try withValidatedPackage(parsed.packagePath, deadline: deadline) { url, directory in
+                let saved = try SceneProjectContext.read(from: url, admittedDirectory: directory, episodeID: parsed.episodeID,
                                                          shotID: parsed.shotID, releasedStyles: releasedStyles)
                 let candidate = try SceneCandidate.validate(data, in: saved)
                 return (candidate, lint ? candidate.findings(in: saved) : nil)
@@ -121,6 +121,7 @@ package enum SceneCommands {
         case .invalidPackage: .invalidPackage
         case .missingEpisode: .missingEpisode
         case .missingShot: .missingShot
+        case .unsafePath: .unsafePath
         }
     }
 
@@ -147,7 +148,7 @@ package enum SceneCommands {
     /// Opens the supplied package path without following symlinks, checks local stability and
     /// rechecks the path identity after the coordinated read.
     private static func withValidatedPackage<T>(_ path: String, deadline: CLIPath.Deadline,
-                                                _ body: (URL) throws -> T) throws -> T {
+                                                _ body: (URL, Int32) throws -> T) throws -> T {
         guard !path.isEmpty, !path.utf8.contains(0), !path.hasSuffix("/") else {
             throw Failure(.unsafePath)
         }
@@ -170,7 +171,7 @@ package enum SceneCommands {
 
         try deadline.check()
         if Task.isCancelled { throw CLIPath.Issue.cancelled }
-        let result = try body(URL(fileURLWithPath: physical, isDirectory: true))
+        let result = try body(URL(fileURLWithPath: physical, isDirectory: true), fd)
         try deadline.check()
         if Task.isCancelled { throw CLIPath.Issue.cancelled }
         try verifyPackageChain(components, absolute: absolute, matches: fd)

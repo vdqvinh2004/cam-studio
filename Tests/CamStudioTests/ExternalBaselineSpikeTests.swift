@@ -55,6 +55,9 @@ private struct ProbeApp: App {
     var body: some SwiftUI.Scene {
         DocumentGroup(allowCreating: false) { (document: ProbeDocument) in
             ProbeView(probe: document)
+                .onChange(of: document.document.configuration?.fileURL, initial: true) { _, url in
+                    document.document.observeSaveCoordination(at: url)
+                }
         } makeDocument: { configuration, _ in
             ProbeDocument(configuration: configuration)
         }

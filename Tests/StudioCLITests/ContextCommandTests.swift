@@ -3,6 +3,7 @@ import StudioCLI
 import StudioCore
 import StudioProject
 import Testing
+import os
 
 /// Minimal two-episode saved package written with the shared layout; synthetic data only.
 private struct ContextFixture {
@@ -92,6 +93,33 @@ private struct ContextFixture {
     }
 }
 
+private final class DirtyContextPresenter: NSObject, NSFilePresenter, Sendable {
+    let presentedItemURL: URL?
+    let presentedItemOperationQueue = OperationQueue()
+    private let draft: URL
+    private let saved: URL
+    private let count = OSAllocatedUnfairLock(initialState: 0)
+
+    init(package: URL, saved: URL, draft: URL) {
+        presentedItemURL = package
+        self.saved = saved
+        self.draft = draft
+    }
+
+    var saveRequests: Int { count.withLock { $0 } }
+
+    func savePresentedItemChanges(completionHandler: @escaping @Sendable (Error?) -> Void) {
+        count.withLock { $0 += 1 }
+        do {
+            let bytes = try Data(contentsOf: draft)
+            try bytes.write(to: saved, options: .atomic)
+            completionHandler(nil)
+        } catch {
+            completionHandler(error)
+        }
+    }
+}
+
 private func contextFailureGolden(_ code: String, _ exit: Int) -> String {
     #"{"error":{"code":"\#(code)","exit":\#(exit),"issues":[],"issuesTruncated":false},"ok":false,"schema":"camstudio.v1"}"# + "\n"
 }
@@ -129,6 +157,30 @@ private func canonicalJSON(_ value: Any) throws -> Data {
 }
 
 @Suite struct ContextCommandTests {
+    @Test func contextDoesNotRequestSaveOfDirtyPresenter() throws {
+        let fixture = ContextFixture()
+        try fixture.withSavedPackage { url in
+            let episode = ProjectPackageReader.episodePath(fixture.package.graph.episodes[1].reference)
+            let saved = url.appending(path: episode)
+            let original = try Data(contentsOf: saved)
+            let draft = url.deletingLastPathComponent().appending(path: "Draft.json")
+            let draftText = String(decoding: original, as: UTF8.self)
+                .replacingOccurrences(of: "Second Product", with: "Unsaved Product")
+            try Data(draftText.utf8).write(to: draft)
+            let presenter = DirtyContextPresenter(package: url, saved: saved, draft: draft)
+            NSFileCoordinator.addFilePresenter(presenter)
+            defer { NSFileCoordinator.removeFilePresenter(presenter) }
+
+            let envelope = ContextCommand.context([url.path])
+            let wire = try #require(try jsonObject(envelope.encoded())["result"] as? [String: Any])
+            #expect(wire["productName"] as? String == "Second Product")
+            let target = try #require(wire["target"] as? [String: Any])
+            #expect(target["saveToken"] as? String == fixture.package.graph.project.saveToken.uuidString)
+            #expect(presenter.saveRequests == 0)
+            #expect(try Data(contentsOf: saved) == original)
+        }
+    }
+
     @Test func schemaSubprocessMatchesSharedSchemaAndOptionalSpec() throws {
         let plain = try runCLI(["--json", "scene", "schema"])
         #expect(plain.status == 0)

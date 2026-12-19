@@ -100,7 +100,7 @@ package extension Shot {
 package enum ProjectPackageReader {
     package enum Issue: Error, Equatable {
         case invalidLayout, boundsExceeded, unsafeFile, saveConflict, unsupportedVersion, saveFailed, saveDurabilityUnconfirmed
-        case unsupportedSaveVolume
+        case unsupportedSaveVolume, packagePathChanged
     }
 
     package static let jsonLimit = 4 * 1024 * 1024
@@ -108,12 +108,25 @@ package enum ProjectPackageReader {
     private static let totalLimit = 1024 * 1024 * 1024
     private static let fileLimit = 1024
 
-    package static func read(from url: URL) throws -> ProjectPackage {
+    /// Coordinates access to the saved bytes without asking a presenter to save its draft.
+    /// CLI callers keep their admitted directory open for the entire read.
+    package static func read(from url: URL, admittedDirectory: Int32? = nil) throws -> ProjectPackage {
         let coordinator = NSFileCoordinator()
         var coordinationError: NSError?
         var result: Result<ProjectPackage, any Error>?
-        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { url in
-            result = Result { try readCoordinated(from: url) }
+        coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError) { url in
+            result = Result {
+                guard let admittedDirectory else { return try readCoordinated(from: url) }
+                let fd = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+                guard fd >= 0 else { throw Issue.packagePathChanged }
+                defer { close(fd) }
+                var expected = stat(), actual = stat()
+                guard fstat(admittedDirectory, &expected) == 0, fstat(fd, &actual) == 0,
+                      expected.st_dev == actual.st_dev, expected.st_ino == actual.st_ino else {
+                    throw Issue.packagePathChanged
+                }
+                return try read(in: fd, includingMedia: true)
+            }
         }
         if let coordinationError { throw coordinationError }
         guard let result else { throw Issue.unsafeFile }
@@ -235,7 +248,8 @@ package enum ProjectPackageReader {
     }
 
     package static func scan(_ root: Int32, afterEntry: ((Int32) throws -> Void)? = nil,
-                             pairedWith mirror: Int32? = nil) throws -> [String: Int] {
+                             pairedWith mirror: Int32? = nil,
+                             visitFile: ((String, stat) throws -> Void)? = nil) throws -> [String: Int] {
         var files: [String: Int] = [:]
         var budget = Budget()
         var directoryCount = 0
@@ -264,6 +278,7 @@ package enum ProjectPackageReader {
                     } else if info.st_nlink != 1 {
                         throw Issue.unsafeFile
                     }
+                    try visitFile?(path, info)
                     if let afterEntry {
                         try withRegularFile(at: name, in: fd, size: size) {
                             try afterEntry($0)

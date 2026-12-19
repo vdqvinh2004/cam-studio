@@ -25,8 +25,8 @@ package enum ContextCommand {
         do {
             try deadline.check()
             if Task.isCancelled { throw CLIPath.Issue.cancelled }
-            let result = try withValidatedPackage(parsed.path, deadline: deadline) { url in
-                try SceneProjectContext.read(from: url, episodeID: parsed.episodeID,
+            let result = try withValidatedPackage(parsed.path, deadline: deadline) { url, directory in
+                try SceneProjectContext.read(from: url, admittedDirectory: directory, episodeID: parsed.episodeID,
                                              releasedStyles: releasedStyles).context
             }
             try deadline.check()
@@ -88,6 +88,7 @@ package enum ContextCommand {
         case .invalidPackage: .invalidPackage
         case .missingEpisode: .missingEpisode
         case .missingShot: .missingShot
+        case .unsafePath: .unsafePath
         }
     }
 
@@ -106,7 +107,7 @@ package enum ContextCommand {
     /// Opens the supplied package path without following symlinks, checks local stability and
     /// rechecks the path identity after the coordinated read.
     private static func withValidatedPackage<T>(_ path: String, deadline: CLIPath.Deadline,
-                                                _ body: (URL) throws -> T) throws -> T {
+                                                _ body: (URL, Int32) throws -> T) throws -> T {
         guard !path.isEmpty, !path.utf8.contains(0), !path.hasSuffix("/") else {
             throw Failure(.unsafePath)
         }
@@ -129,7 +130,7 @@ package enum ContextCommand {
 
         try deadline.check()
         if Task.isCancelled { throw CLIPath.Issue.cancelled }
-        let result = try body(URL(fileURLWithPath: physical, isDirectory: true))
+        let result = try body(URL(fileURLWithPath: physical, isDirectory: true), fd)
         try deadline.check()
         if Task.isCancelled { throw CLIPath.Issue.cancelled }
         try verifyPackageChain(components, absolute: absolute, matches: fd)
