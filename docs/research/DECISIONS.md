@@ -47,3 +47,10 @@ Source: [agent-cli-integration.md](agent-cli-integration.md). These add to decis
     no tools, no extensions or skills, schema-validated output, terms notice, qualification per version, and billing
     attestation. A model that is not OpenCode Go must never be used silently. Pi's terms, and OpenCode Go's terms for
     use through Pi, are unchecked; the terms notice links both, and the user is responsible for them.
+12. **The app is the only writer (2026-12-19, replaces the reload part of decision 10).** T002 showed that SwiftUI
+    `DocumentGroup` on macOS 27 hangs in its own revert when a package is replaced on disk, and the public API has no
+    supported way to change the saved baseline. So the CLI never writes a package. `scene accept` sends the candidate
+    to the app that has the project open. The user approves it there, and the app applies it through the same in-app
+    accept and normal save that the provider path uses. The change shows up at once, so no reload is needed. CLI
+    accept works only while the project is open in the app. Read, validate, lint and preview commands still read
+    packages directly and never write them.
