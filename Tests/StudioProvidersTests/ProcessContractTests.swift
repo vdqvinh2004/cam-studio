@@ -199,8 +199,12 @@ func scenePurposesRequireAnExactOneUseConsentAndKeepSeparateDeadline(purpose: Pr
     let request = operation()
     let runner = ProviderProcess(storage: files.root, confirmCleanup: { _ in false })
     #expect(await runner.run(request, consent: ProviderConsent(approving: request), command: command).failure == .unknownCompletion)
+    let scratchLeft = try FileManager.default.contentsOfDirectory(atPath: files.root.path).filter { $0.hasPrefix("Attempt-") }
+    #expect(scratchLeft.count == 1)
     let reopened = ProviderProcess(storage: files.root)
-    #expect(await reopened.run(request, consent: ProviderConsent(approving: request), command: command).failure == .ownershipUncertain)
+    let recovered = await reopened.run(request, consent: ProviderConsent(approving: request), command: command)
+    #expect(try recovered.get().stdout == Data("done".utf8))
+    #expect(try FileManager.default.contentsOfDirectory(atPath: files.root.path).filter { $0.hasPrefix("Attempt-") }.isEmpty)
     // Simulate external loss of the admitted record, not an approved state transition.
     try FileManager.default.removeItem(at: files.root.appending(path: "ProviderAdmission/state"))
     #expect(await reopened.run(request, consent: ProviderConsent(approving: request), command: command).failure == .ownershipUncertain)

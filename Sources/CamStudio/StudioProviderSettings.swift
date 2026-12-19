@@ -9,6 +9,8 @@ import StudioProviders
     private var enabled: Set<String>
     private var billingAttestations: Set<ProviderVendor>
     private(set) var routes: [ProviderRouteStatus] = []
+    private(set) var admission: ProviderAdmissionCheck = .clear
+    private(set) var admissionRecovery: ProviderAdmissionRecovery?
     private(set) var isChecking = false
     private var qualifications: [ProviderRoute: (identity: ProviderCLIIdentity, phase: Qualification)] = [:]
     private var pendingQualificationID: UUID?
@@ -38,12 +40,25 @@ import StudioProviders
     }
 
     func refresh() async {
+        admission = ProviderAdmission.check(storage: storage)
         guard !isChecking else { return }
         isChecking = true
         defer { isChecking = false }
         let discovered = await discover()
         guard !Task.isCancelled else { return }
         routes = discovered
+    }
+
+    @discardableResult
+    func checkForStuckRequest() -> ProviderAdmissionRecovery {
+        let result = ProviderAdmission.recover(storage: storage)
+        admissionRecovery = result
+        switch result {
+        case .clear, .recovered: admission = .clear
+        case .active: admission = .active
+        case .blocked(let block): admission = .blocked(block)
+        }
+        return result
     }
 
     func qualification(for status: ProviderRouteStatus) -> Qualification? {

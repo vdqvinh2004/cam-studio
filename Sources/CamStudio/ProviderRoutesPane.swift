@@ -52,6 +52,21 @@ struct ProviderRoutesPane: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("camstudio.providers.\(status.route.preferenceID)")
         }
+        if let block = providers.admission.blockedReason {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(providerAdmissionMessage(block))
+                    .accessibilityIdentifier("camstudio.providers.admissionBlocked")
+                Button(studioText("Check for Stuck Request")) { providers.checkForStuckRequest() }
+                    .accessibilityIdentifier("camstudio.providers.checkStuck")
+            }
+            .accessibilityElement(children: .contain)
+        }
+        if let result = providers.admissionRecovery {
+            Text(providerAdmissionResultText(result))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("camstudio.providers.checkStuckResult")
+        }
         if settings.showsTermsNotice {
             Button(studioText("Review Provider Terms…")) { settings.showTermsNoticeIfNeeded() }
         }
