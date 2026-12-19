@@ -39,9 +39,15 @@ import UniformTypeIdentifiers
     static func main() throws {
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--seed" {
             _ = try ProjectPackageIO.save(.empty(), to: URL(filePath: CommandLine.arguments[2]), expecting: nil)
-        } else {
-            ProbeApp.main()
+            return
         }
+        // A blocked native revert can stop even the main actor's timeout. End only this fixture process.
+        let timeoutReceipt = Bundle.main.bundleURL.deletingLastPathComponent().appending(path: "watchdog.txt")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 40) {
+            try? Data("Fixture watchdog expired after 40 s\n".utf8).write(to: timeoutReceipt, options: .withoutOverwriting)
+            _exit(124)
+        }
+        ProbeApp.main()
     }
 }
 
@@ -70,9 +76,33 @@ private struct ProbeApp: App {
         let log: OSAllocatedUnfairLock<[String]>
         @concurrent func write(snapshot: sending StudioDocument.Snapshot, to destination: sending URL,
                                previous: sending StudioDocument.Snapshot?, progress: consuming Subprogress) async throws {
-            let details = "previous=\(previous?.publicationToken.uuidString ?? "nil") opened=\(snapshot.openedToken?.uuidString ?? "nil") head=\(snapshot.package.graph.project.headRevisionID) token=\(snapshot.publicationToken)"
+            let base = snapshot.documentURL
+            let baseToken = base.flatMap { try? ProjectPackageIO.manifestCoordinated(at: $0).saveToken }
+            let files = try? FileManager.default.contentsOfDirectory(atPath: destination.path)
+            var info = stat()
+            let links = lstat(destination.appending(path: "manifest.json").path, &info) == 0 ? info.st_nlink : 0
+            let details = "previous=\(previous?.publicationToken.uuidString ?? "nil") opened=\(snapshot.openedToken?.uuidString ?? "nil") head=\(snapshot.package.graph.project.headRevisionID) token=\(snapshot.publicationToken) base=\(base?.absoluteString ?? "nil") destination=\(destination.absoluteString) equal=\(base?.standardizedFileURL == destination.standardizedFileURL) baseToken=\(baseToken?.uuidString ?? "nil") manifestLinks=\(links) files=\(files ?? [])"
             do {
-                try await StudioDocument.Writer().write(snapshot: snapshot, to: destination, previous: previous, progress: progress)
+                if CommandLine.arguments.contains("--fixture-writer") {
+                    guard let base, base.lastPathComponent == "Baseline.t002fixture",
+                          destination.deletingLastPathComponent() == base.deletingLastPathComponent(),
+                          destination.lastPathComponent.hasPrefix("Baseline.t002fixture.sb-") else {
+                        throw CocoaError(.fileWriteInvalidFileName)
+                    }
+                    // Only in the fixture: materialize AppKit's hard-linked input in private scratch.
+                    let copy = destination.deletingLastPathComponent().appending(path: UUID().uuidString)
+                    defer { try? FileManager.default.removeItem(at: copy) }
+                    try FileManager.default.copyItem(at: destination, to: copy)
+                    _ = try ProjectPackageIO.saveCoordinated(snapshot.package, to: copy, original: copy,
+                                                             expecting: previous?.publicationToken ?? snapshot.openedToken,
+                                                             publicationToken: snapshot.publicationToken)
+                    guard renameatx_np(AT_FDCWD, copy.path, AT_FDCWD, destination.path, UInt32(RENAME_SWAP)) == 0 else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    snapshot.writtenTokens?.record(snapshot.publicationToken)
+                } else {
+                    try await StudioDocument.Writer().write(snapshot: snapshot, to: destination, previous: previous, progress: progress)
+                }
                 log.withLock { $0.append("ok \(details)") }
             } catch {
                 log.withLock { $0.append("error \(error) \(details)") }
@@ -99,11 +129,17 @@ private struct ProbeView: View {
 
     var body: some View {
         Text(status).padding().frame(minWidth: 400, minHeight: 100)
-            .task {
+            .onAppear {
                 guard !probe.ran else { return }
                 probe.ran = true
-                do { try await run(); status = "Probe finished" }
-                catch { status = "Probe stopped: \(error)"; try? record(status) }
+                // The receipt must survive if file coordination closes the document window.
+                Task {
+                    do { try await run(); status = "Probe finished" }
+                    catch {
+                        status = "Probe stopped: \(error)"
+                        try? record("\(status); writes=\(probe.writes.withLock { $0 })")
+                    }
+                }
             }
     }
 
@@ -118,10 +154,13 @@ private struct ProbeView: View {
 
     @MainActor private func run() async throws {
         try await wait { undoManager != nil && probe.document.configuration?.fileURL != nil && !probe.applies.isEmpty }
-        guard let undoManager, let url = probe.document.configuration?.fileURL,
+        let fixture = Bundle.main.bundleURL.deletingLastPathComponent().appending(path: "Baseline.t002fixture")
+        guard let undoManager, let configuration = probe.document.configuration, let url = configuration.fileURL,
+              url.resolvingSymlinksInPath().path == fixture.resolvingSymlinksInPath().path,
               let native = NSDocumentController.shared.document(for: url), let type = native.fileType,
               native.undoManager === undoManager else { throw CocoaError(.featureUnsupported) }
         let document = probe.document
+        try record("default autosavingDelay=\(NSDocumentController.shared.autosavingDelay) autosavesInPlace=\(Swift.type(of: native).autosavesInPlace)")
         let presenter = ReplacementWitness(url)
         NSFileCoordinator.addFilePresenter(presenter)
         defer { NSFileCoordinator.removeFilePresenter(presenter) }
@@ -154,19 +193,41 @@ private struct ProbeView: View {
         try await wait { native.isDocumentEdited && native.hasUnautosavedChanges }
         try state("redone")
         guard document.package.graph.project.headRevisionID == editedHead else { throw CocoaError(.featureUnsupported) }
-        try await wait(for: .seconds(45)) {
-            !native.hasUnautosavedChanges && (try? ProjectPackageIO.manifestCoordinated(at: url).headRevisionID) == editedHead
-        }
+        try await native.autosave(withImplicitCancellability: false)
+        try await wait { !native.hasUnautosavedChanges }
         try state("autosaved")
+        let savedBase = try ProjectPackageIO.readCoordinated(from: url)
+        guard savedBase.graph.project.headRevisionID == editedHead else { throw CocoaError(.fileWriteUnknown) }
         guard !native.isDocumentEdited, undoManager.canUndo else { throw CocoaError(.featureUnsupported) }
 
-        let replacement = try await Task.detached {
-            let base = try ProjectPackageIO.read(from: url)
-            return try ProjectPackageIO.save(successor(of: base), to: url, expecting: base.graph.project.saveToken)
-        }.value
-        try await wait { !presenter.events.isEmpty }
+        let dirty = CommandLine.arguments.contains("--dirty")
+        if dirty {
+            try edit()
+            try await wait { native.hasUnautosavedChanges }
+        }
+        let localHead = document.package.graph.project.headRevisionID
+        if CommandLine.arguments.contains("--revert-only") {
+            try record("trying explicit native revert with no external writer")
+            try native.revert(toContentsOf: url, ofType: type)
+            try state("explicit revert returned")
+            return
+        }
+        let useContentUpdate = CommandLine.arguments.contains("--content-update")
+        let ownPresenter = CommandLine.arguments.contains("--document-coordinator")
+        try state("before external replacement: dirty=\(dirty) contentUpdate=\(useContentUpdate) documentCoordinator=\(ownPresenter)")
+        let replacement = try await replace(savedBase, at: url,
+                                            using: ownPresenter ? configuration.makeFileCoordinator() : NSFileCoordinator(),
+                                            options: useContentUpdate ? [] : .forReplacing)
+        try await wait { presenter.events.contains("change") }
         try await Task.sleep(for: .seconds(1))
         try state("external")
+        if dirty {
+            guard NSDocumentController.shared.document(for: url) === native, native.isDocumentEdited,
+                  native.hasUnautosavedChanges, undoManager.canUndo,
+                  document.package.graph.project.headRevisionID == localHead else { throw CocoaError(.featureUnsupported) }
+            try record("PASS: dirty window preserved")
+            return
+        }
         let externalHead = replacement.graph.project.headRevisionID
         guard NSDocumentController.shared.document(for: url) === native, !native.isDocumentEdited,
               !native.hasUnautosavedChanges else { throw CocoaError(.featureUnsupported) }
@@ -180,11 +241,29 @@ private struct ProbeView: View {
         }
         try edit()
         let finalHead = document.package.graph.project.headRevisionID
-        try await wait(for: .seconds(45)) {
-            !native.hasUnautosavedChanges && (try? ProjectPackageIO.manifestCoordinated(at: url).headRevisionID) == finalHead
-        }
+        try await wait { native.hasUnautosavedChanges }
+        try await native.autosave(withImplicitCancellability: false)
+        try await wait { !native.hasUnautosavedChanges }
         try state("autosaved against external baseline")
-        try record("PASS")
+        guard try ProjectPackageIO.manifestCoordinated(at: url).headRevisionID == finalHead else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try record("PASS: native external baseline")
+    }
+
+    @concurrent private func replace(_ base: ProjectPackage, at url: URL, using coordinator: sending NSFileCoordinator,
+                                     options: NSFileCoordinator.WritingOptions) async throws -> ProjectPackage {
+        let next = try successor(of: base)
+        var error: NSError?
+        var result: Result<ProjectPackage, Error>?
+        coordinator.coordinate(writingItemAt: url, options: options, error: &error) { target in
+            result = Result { try ProjectPackageIO.saveCoordinated(next, to: target, original: target,
+                                                                   expecting: base.graph.project.saveToken,
+                                                                   publicationToken: UUID()) }
+        }
+        if let error { throw error }
+        guard let result else { throw CocoaError(.fileWriteUnknown) }
+        return try result.get()
     }
 
     @MainActor private func wait(for timeout: Duration = .seconds(5), _ ready: () -> Bool) async throws {
@@ -199,6 +278,26 @@ private struct ProbeView: View {
 import Testing
 
 struct ExternalBaselineSpikeTests {
+    @MainActor @Test func directDocumentFixtureDoesNotAdoptAnExternalSameHeadToken() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "Baseline.camstudio", directoryHint: .isDirectory)
+        let base = try ProjectPackageIO.save(.empty(), to: url, expecting: nil)
+        let progress = ProgressManager(totalCount: 1)
+        let read = try await StudioDocument.Reader().read(from: url, progress: progress.subprogress(assigningCount: 1))
+        let document = StudioDocument(documentURL: url)
+        try await document.apply(snapshot: read, previous: nil)
+        let witness = try await document.captureDiskBase()
+        #expect(witness?.token == base.graph.project.saveToken)
+
+        let external = try ProjectPackageIO.save(base, to: url, expecting: base.graph.project.saveToken)
+        #expect(external.graph.project.headRevisionID == base.graph.project.headRevisionID)
+        #expect(external.graph.project.saveToken != witness?.token)
+        await #expect(throws: ProjectPackageIO.Issue.saveConflict) { _ = try await document.captureDiskBase() }
+        #expect(document.package.graph.project == base.graph.project)
+    }
+
     @Test func coordinatedAtomicReplacementNotifiesPackagePresenter() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
