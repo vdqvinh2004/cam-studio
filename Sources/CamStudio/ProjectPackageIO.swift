@@ -61,7 +61,7 @@ extension Episode {
 extension ProjectPackageReader.Issue: LocalizedError {
     package var errorDescription: String? {
         switch self {
-        case .invalidLayout, .unsafeFile: studioText("CamStudio can’t open this damaged or unsafe project.")
+        case .invalidLayout, .unsafeFile, .packagePathChanged: studioText("CamStudio can’t open this damaged or unsafe project.")
         case .boundsExceeded: studioText("This project exceeds the supported package limits.")
         case .saveConflict: studioText("This project changed on disk. Reopen it before saving again.")
         case .unsupportedVersion: studioText("This package was created by a newer version of CamStudio. Update CamStudio to open it.")

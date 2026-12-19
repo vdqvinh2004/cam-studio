@@ -24,8 +24,23 @@ import Testing
         }
     }
 
+    @Test func refusesDifferentCoordinatedPackageWithAnAdmittedDirectory() throws {
+        try withSavedFixture { admitted, expected in
+            try withSavedFixture { different, other in
+                try ProjectPackageReader.withDirectory(path: admitted.path) { directory in
+                    #expect(expected.graph.project.saveToken != other.graph.project.saveToken)
+                    #expect(throws: SceneProjectContext.Issue.unsafePath) {
+                        try SceneProjectContext.read(from: different, admittedDirectory: directory)
+                    }
+                    let snapshot = try ProjectPackageReader.read(from: admitted, admittedDirectory: directory)
+                    #expect(snapshot.graph.project.saveToken == expected.graph.project.saveToken)
+                }
+            }
+        }
+    }
+
     private func withSavedFixture(_ test: (URL, ProjectPackage) throws -> Void) throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let root = URL(filePath: "/private/tmp", directoryHint: .isDirectory).appending(path: UUID().uuidString)
         let url = root.appending(path: "Saved.camstudio")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
