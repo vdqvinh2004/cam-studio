@@ -57,7 +57,7 @@ package struct SceneProjectContext: Sendable {
     package let shot: Shot?
     package let approvedCanon: ApprovedCanon
     package let photoBytes: [String: Data]
-    private let photos: [Asset]
+    package let photos: [Asset]
     private let releasedStyles: Set<SceneStyle>
 
     /// `url` is the admitted package path from the command. Only pass styles derived from passing
