@@ -72,3 +72,18 @@ Go subscription and disabled `Use balance` before qualification or use.
   accessibility tree. Qualification remains pending an owner-approved live run.
 - `swift build` and the full `swift test --no-parallel` passed after rebasing.
   An earlier parallel run timed out in the existing media watchdog smoke test.
+
+## Live qualification (owner-approved, 2026-12-19)
+
+- The owner confirmed that OpenCode Go `Use balance` is off and approved one qualification call.
+- Build: clean main `19e6d57`, staged with `sh scripts/build-app.sh`. Stale registrations from other worktrees were
+  removed with `lsregister -u`, and the process path was checked before the run.
+- In Settings > Providers I pressed Review Provider Terms… and then Continue. I enabled `Pi — Scene` and ticked the
+  OpenCode Go billing attestation on the row and in the sheet.
+- The sheet showed Pi 1.10.0, the release entry point
+  `~/.pi/agent/install/releases/1.10.0/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js` and SHA-256
+  `e79626f2…6926774`.
+- I pressed Run One Check exactly once at 20:29:22. The result was ready by 20:29:28, and the row reads **Ready**.
+- Record `pi-scene-1.10.0.json`: model `opencode-go/deepseek-v4.1-flash`, runtime SHA-256 `103b5456…098af`,
+  schema SHA-256 `cad8494f…bd926`. The admission state is back to `R`.
+- Screenshot: `T084/screenshots/live-pi-qualified.png`. Total live calls: 1, all on OpenCode Go.
