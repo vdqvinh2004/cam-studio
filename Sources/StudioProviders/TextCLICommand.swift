@@ -39,7 +39,7 @@ enum TextCLICommand {
             return .failure(.providerUnavailable)
         }
         let command = ProcessCommand(executable: installed.executable, arguments: arguments(for: provider, schema: schema),
-                                     native: installed.native)
+                                     native: installed.native, piEventStream: provider == .pi)
         return await process.run(operation, consent: consent, command: command, timeout: timeout, progress: progress, prepare: { scratch in
             if provider == .opencode { return OpenCodeProfile.prepare(scratch) }
             if provider == .pi {
