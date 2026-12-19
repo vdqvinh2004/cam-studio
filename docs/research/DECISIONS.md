@@ -23,3 +23,20 @@ These override any conflicting recommendation in R1–R3.
    (checks, menus, settings variants) in a new tag before CamStudio pins it.
 6. **v1 vertical slice** (R3): prompt → 30 s 1080×1920 bilingual product-review video, prompt edits that only
    regenerate affected artifacts, and episode 2 that reuses series canon from the `.camstudio` package.
+
+# Owner decisions on agent CLI + skill integration (2026-12-19)
+
+Source: [agent-cli-integration.md](agent-cli-integration.md). These add to decision 1 above; they do not replace it.
+
+7. **Both paths.** CamStudio keeps its one-click in-app provider path. It also ships a `camstudio` CLI and an agent
+   skill, so the user's own agent (Claude Code, Codex, OpenCode, Gemini CLI, Cursor, Copilot, Pi and others) can do
+   the AI work and drive CamStudio. The CLI never executes model-authored text.
+8. **First phase: scenes only.** The first CLI and skill cover SceneV1 scene authoring: context, scene schema,
+   validate, lint, render a preview PNG, and accept into the package. Plans, edits, characters and stills stay on
+   the in-app path for now.
+9. **Confirmation from the app.** A CLI command that changes a package (accept, and export later) needs a one-use
+   confirmation that the user grants in the open app. A skill instruction alone is not enough. Read, validate, lint
+   and preview commands need no confirmation.
+10. **Auto-reload.** When the CLI changes a package that is open in the app, the app reloads it on its own. It must
+    never silently discard work: if the open document has unsaved edits or an active render or export, the app keeps
+    the local state and shows the conflict instead of reloading.
