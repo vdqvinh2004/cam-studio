@@ -35,6 +35,12 @@ documented platform behavior. No live provider calls or app launches.
    [publication](../../../Sources/StudioCLI/CLIPath.swift#L85), [race
    test](../../../Tests/StudioCLITests/CLIPathTests.swift#L217)
 
+   Fixed in 4f6a35c: `stage` keeps the verified descriptor open, records its identity, and
+   publication rechecks that identity before and after `renameatx_np`; cleanup unlinks a stage name
+   only while it still matches the writer's inode. Regressions cover a stage replaced before
+   publication (foreign file preserved, destination absent) and between the final check and rename
+   (publication fails without deleting the foreign file).
+
 3. **High — Moving the output parent can put a preview inside a package** (`f4f19e7`). `publishPNG` checks the
    parent's physical path once, then stages and publishes using the pinned directory descriptor.
    `verifyParentChain` checks the supplied path separately from rename. If the same parent directory moves
@@ -45,6 +51,13 @@ documented platform behavior. No live provider calls or app launches.
    [Publication](../../../Sources/StudioCLI/CLIPath.swift#L69), [parent
    check](../../../Sources/StudioCLI/CLIPath.swift#L167), [ancestor
    test](../../../Tests/StudioCLITests/CLIPathTests.swift#L242)
+
+   Fixed in 4f6a35c: `publishPNG` checks the physical parent is outside any package before staging,
+   immediately after staging, before rename, and after rename, publishes through the pinned parent
+   descriptor, rechecks the parent chain and staged inode after rename, and removes only its own
+   published inode when a post-rename check fails. Regressions move the parent into a package before
+   staging and after the final check, and swap the parent path before rename; all leave the
+   package and parent directories empty.
 
 4. **High — Read-only `context` can trigger a native save and disclose the previously unsaved edit**
    (`d18edc8`, FR-002). `ContextCommand.context` reaches `ProjectPackageReader.read` through
@@ -119,6 +132,10 @@ documented platform behavior. No live provider calls or app launches.
     `publishPNG` given `preview.png/.` creates `preview.png`. Refuse terminal dot paths for file arguments and
     keep the normal semantics of interior `./` components. [Path
     parser](../../../Sources/StudioCLI/CLIPath.swift#L112)
+
+   Fixed in 4f6a35c: `CLIPath.parse` refuses any path whose final raw component is `.` while still
+   dropping interior `.` components. A regression confirms `candidate.json/.` and `preview.png/.`
+   are refused and an interior `./` component still works.
 
 ## Verification
 
