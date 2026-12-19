@@ -40,3 +40,10 @@ Source: [agent-cli-integration.md](agent-cli-integration.md). These add to decis
 10. **Auto-reload.** When the CLI changes a package that is open in the app, the app reloads it on its own. It must
     never silently discard work: if the open document has unsaved edits or an active render or export, the app keeps
     the local state and shows the conflict instead of reloading.
+11. **Pi as a provider (2026-12-19).** CamStudio adds Pi (`pi`, the user's own install and login) as a provider
+    vendor, starting with the scene route. The route pins the model `opencode-go/deepseek-v4.1-flash` (OpenCode Go
+    subscription), so test runs and style trials can use cheap quota instead of Claude or Codex. Decision 1 applies
+    in full: unmodified binary, absolute path, no shell, stdin prompt, empty scratch directory, minimal environment,
+    no tools, no extensions or skills, schema-validated output, terms notice, qualification per version, and billing
+    attestation. A model that is not OpenCode Go must never be used silently. Pi's terms, and OpenCode Go's terms for
+    use through Pi, are unchecked; the terms notice links both, and the user is responsible for them.
