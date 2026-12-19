@@ -3,7 +3,7 @@
 **Target**: `main` (Spec Kit feature `004-audio-production`) | **Date**: 2026-12-19 | **Spec**: [spec.md](spec.md)
 
 **Input**: [Feature specification](spec.md), [gap audit](../../docs/research/gap-audit-2026-12-19.md),
-[R2 audio research](../../docs/research/R2-audio-assembly.md), [owner decisions 1–12](../../docs/research/DECISIONS.md)
+[R2 audio research](../../docs/research/R2-audio-assembly.md), [owner decisions 1–13](../../docs/research/DECISIONS.md)
 and [Constitution 2.2.0](../../.specify/memory/constitution.md).
 
 ## Owner decisions
@@ -19,6 +19,8 @@ recommends one option; a different choice updates the affected requirements and 
 | **OD-4** | Music source and provider score output | Existing LLM-composed bounded score: one shared episode score from a qualified text provider, rendered locally with pinned FluidR3 GM 3.1 (MIT, optional download). No music model, AI song or new bank; explicit no-music allowed. | Local deterministic template composer or imported user MIDI. |
 | **OD-5** | Score request consent and call cap | One consent for exactly 1 `scoreCompose` call on an enabled/qualified text route, showing vendor/route, cap 1, data sent (product name, brief, approved script, shot durations), no attachments, and included quota with no paid credits/fallback. Regeneration needs fresh action/consent; no follow-up, retry or route fallback. | Capped 2-call batch (draft plus repair). |
 | **OD-6** | Recording, pack and SFX consent/rights | Affirmative recording-rights confirmation before any file read; pack consent showing source/bytes/revision/terms with pinned atomic install; local SFX with no vendor call; System Voice private preview only; no silent fallback. | Warning-only rights for unknown recordings or bulk pack download (both fail Principle III). |
+
+**Owner confirmation (2026-12-20):** The owner confirmed OD-1 through OD-6 exactly as recommended in Decision 13 of [DECISIONS.md](../../docs/research/DECISIONS.md). The chosen options and date are recorded in [evidence/owner-decisions.md](evidence/owner-decisions.md); no choice-driven requirements or contracts changed.
 
 ## Summary
 

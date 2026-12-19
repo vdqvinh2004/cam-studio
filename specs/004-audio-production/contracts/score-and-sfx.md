@@ -29,7 +29,9 @@ executed. No audio, images, attachments or project media are sent to the provide
   + Core domain validation before accepting output. A process exit 0, progress, prose or partial object is not
   success. Uncertain completion (timeout/lost response) is not retried automatically and ends the request.
 
-### Consent wording (English; VI copy mirrors it and is checked by tests)
+### Consent wording (confirmed in [R-04-score-consent](../evidence/R-04-score-consent.md), T003)
+
+**English:**
 
 > Compose music for this cut using **{vendor} — {text route}**? Allow **1 call** for this request. CamStudio
 > sends the product name, the product-review brief, the approved English and Vietnamese script text, and shot
@@ -37,10 +39,18 @@ executed. No audio, images, attachments or project media are sent to the provide
 > paid credits or extra usage are authorized. You can cancel at any time. Nothing is applied until you accept a
 > valid score.
 
+**Vietnamese:**
+
+> Soạn nhạc cho bản dựng này bằng **{nhà cung cấp} — {tuyến văn bản}**? Cho phép **1 lượt gọi** cho yêu cầu này.
+> CamStudio sẽ gửi tên sản phẩm, mô tả đánh giá sản phẩm, lời thoại tiếng Anh và tiếng Việt đã duyệt và thời
+> lượng các cảnh quay. Không gửi hình ảnh, âm thanh hay tệp đính kèm. Lượt gọi này có thể dùng hạn mức có sẵn của
+> gói đăng ký; không cho phép dùng tín dụng trả phí hoặc phát sinh phụ phí. Bạn có thể hủy bất cứ lúc nào. Bản
+> nhạc chỉ được áp dụng khi bạn chấp nhận một bản nhạc hợp lệ.
+
 The sheet shows the route/vendor, cap 1, data categories, no attachments, quota/no-paid statement and a Decline
 and Approve action. Declining or cancelling sends nothing; after approval cancel is available at any time;
-cancellation stops further calls and ends the request. Exact final wording is confirmed against the 001/002
-provider contracts in research T003 before UI implementation.
+cancellation stops further calls and ends the request. The wording is confirmed against the 001/002 provider
+contracts in [R-04-score-consent](../evidence/R-04-score-consent.md); no 001/002 contract amendment is needed.
 
 ### Closed score response schema and bounds (`ScoreV1`)
 

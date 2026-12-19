@@ -41,7 +41,7 @@ defects to the owning lane instead of editing across lanes.
 Open product/source choices and compatibility/timing risks are settled before dependent implementation. Spikes
 write only their own evidence file (and fixtures where named); no `Sources/` change.
 
-- [ ] T001 (Owner) Confirm the [Owner decisions](plan.md#owner-decisions) OD-1–OD-6 and record the chosen options
+- [x] T001 (Owner) Confirm the [Owner decisions](plan.md#owner-decisions) OD-1–OD-6 and record the chosen options
   (or amendments) with date in `specs/004-audio-production/evidence/owner-decisions.md`; if any choice differs,
   update the affected spec/contracts/plan before dependent work starts (FR-002, FR-003, FR-006, FR-007, FR-008,
   FR-012).
@@ -51,7 +51,7 @@ write only their own evidence file (and fixtures where named); no `Sources/` cha
   protects new packages unmodified while legacy packages still open/export; record exact steps, reader behavior
   and proposed test in `specs/004-audio-production/evidence/R-08-compat.md`. No `Sources/` change (FR-009,
   SC-005). If no safe guard fits, report the blocker to the coordinator/owner before implementation.
-- [ ] T003 [P] (Providers + App) Score consent and schema spike: compare the proposed one-call `scoreCompose`
+- [x] T003 [P] (Providers + App) Score consent and schema spike: compare the proposed one-call `scoreCompose`
   consent wording in [contracts/score-and-sfx.md](contracts/score-and-sfx.md) with the 001 provider contract and
   002 scene approval wording; verify the selected text routes/capability can accept a 120 s schema request without
   a live call; record verdict, exact EN/VI wording and any needed contract edit in
