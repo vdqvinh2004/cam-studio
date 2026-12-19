@@ -67,11 +67,13 @@ specs/003-agent-cli-scenes/
 ### Proposed source layout (implementation only)
 
 ```text
-Sources/StudioProject/         # ProjectPackageIO.swift, SceneProjectContext.swift, SceneTransaction.swift
-Sources/StudioCLI/             # Main.swift, CLIEnvelope.swift, ContextCommand.swift, SceneCommands.swift,
-                               # PreviewCommand.swift, AcceptCommand.swift, CLIPath.swift, SkillInstaller.swift
+Sources/StudioProject/         # ProjectPackageIO, SceneProjectContext, SceneCandidate, SceneTransaction,
+                               # CLIEnvelope, SceneApprovalProtocol and SkillInstaller
+Sources/StudioCLI/             # Main.swift, ContextCommand.swift, SceneCommands.swift,
+                               # PreviewCommand.swift, AcceptCommand.swift and CLIPath.swift
 Sources/CamStudio/             # StudioDocument and ReviewSession integration; SceneApprovalBroker.swift,
-                               # SceneApprovalView.swift, DocumentReload.swift; localized resources
+                               # SceneApprovalView.swift, DocumentReload.swift, DocumentConflictView.swift;
+                               # localized resources and opt-in install in StudioSettings.swift
 Sources/StudioMedia/           # guarded scene-frame entry point, shared with the native app
 Tests/StudioProjectTests/      # SceneContextTests.swift, SceneTransactionTests.swift, package fixtures
 Tests/StudioCLITests/          # envelopes, path/preview, subprocess and installer fixtures
