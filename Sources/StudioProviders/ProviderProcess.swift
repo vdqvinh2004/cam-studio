@@ -14,6 +14,7 @@ struct ProviderTranscript: Sendable {
 }
 
 struct ProviderProcess: Sendable {
+    static let killGrace: Duration = .seconds(1)
     let storage: URL
     private let confirmCleanup: @Sendable (pid_t) -> Bool
 
@@ -61,7 +62,8 @@ struct ProviderProcess: Sendable {
         defer { if !spawned { consent.reportNotStarted() } }
         let stdin = Data(operation.prompt.utf8.prefix(65_537))
         guard !stdin.isEmpty, stdin.count <= 65_536 else { throw .invalidOutput }
-        let deadline = ContinuousClock.now.advanced(by: min(timeout ?? operation.route.capability.timeout,
+        // Suspending clock excludes Mac sleep so a sleeping host neither consumes the provider deadline nor inflates duration.
+        let deadline = SuspendingClock.now.advanced(by: min(timeout ?? operation.route.capability.timeout,
                                                              operation.route.capability.timeout))
         let admission = try Admission(storage: storage)
         // close() alone keeps the flock while another thread's concurrent posix_spawn briefly shares the fd table.
@@ -77,14 +79,14 @@ struct ProviderProcess: Sendable {
         defer { pipes.closeAll() }
         guard ExecutableIdentity.inspect(command.executable.url) == command.executable else { throw .notCleared }
         guard !Task.isCancelled else { throw .cancelled }
-        guard ContinuousClock.now < deadline else { throw .timeout }
+        guard SuspendingClock.now < deadline else { throw .timeout }
         guard let boot = SystemProcess.bootSession(),
               admission.persistClaimed(attempt: attempt, boot: boot) else { throw .ownershipUncertain }
 
         let pid: pid_t
         do throws(ProviderFailure) {
             guard !Task.isCancelled else { throw .cancelled }
-            guard ContinuousClock.now < deadline else { throw .timeout }
+            guard SuspendingClock.now < deadline else { throw .timeout }
             pid = try pipes.spawn(command, in: scratch)
         } catch {
             // No child PID was returned; nothing can still own this admission.
@@ -123,10 +125,10 @@ struct ProviderProcess: Sendable {
         guard admission.persistReleased() else { throw .ownershipUncertain }
         guard !Task.isCancelled else { throw .cancelled }
         let transcript = try result.get()
-        guard ContinuousClock.now < deadline else { throw .timeout }
+        guard SuspendingClock.now < deadline else { throw .timeout }
         let artifact = finish(transcript, scratch)
         guard !Task.isCancelled else { throw .cancelled }
-        guard ContinuousClock.now < deadline else { throw .timeout }
+        guard SuspendingClock.now < deadline else { throw .timeout }
         return try artifact.get()
     }
 }
@@ -682,12 +684,12 @@ private final class JobPipes {
         return pid
     }
 
-    func collect(_ pid: pid_t, input: Data, until deadline: ContinuousClock.Instant,
+    func collect(_ pid: pid_t, input: Data, until deadline: SuspendingClock.Instant,
                  progress: (ProviderProgress) -> Void) -> Result<ProviderTranscript, ProviderFailure> {
         var output = Data(), lineSize = 0, sent = 0
         var sawStderr = false
         var buffer = [UInt8](repeating: 0, count: 8192)
-        while !Task.isCancelled && ContinuousClock.now < deadline {
+        while !Task.isCancelled && SuspendingClock.now < deadline {
             let status = terminalStatus(pid)
             if case .failure = status { return .failure(.unknownCompletion) }
             if ends[2] == -1, ends[4] == -1, case .success(let exit?) = status {
@@ -738,9 +740,9 @@ private final class JobPipes {
         closeEnd(1)
         // In production, each qualified runtime must prove that owned children cannot leave this group.
         guard pid > 1 else { return false }
-        let limit = ContinuousClock.now.advanced(by: .seconds(1))
+        let limit = SuspendingClock.now.advanced(by: ProviderProcess.killGrace)
         var buffer = [UInt8](repeating: 0, count: 8192)
-        while ContinuousClock.now < limit {
+        while SuspendingClock.now < limit {
             for index in [2, 4] where ends[index] >= 0 {
                 if read(ends[index], &buffer, buffer.count) == 0 { closeEnd(index) }
             }

@@ -173,6 +173,21 @@ func scenePurposesRequireAnExactOneUseConsentAndKeepSeparateDeadline(purpose: Pr
     #expect(result.stdout == Data("next".utf8))
 }
 
+@Test func fakeChildSleepingPastDeadlineIsStoppedWithinDeadlinePlusGrace() async throws {
+    let files = try FakeProcessDirectory()
+    defer { files.clean() }
+    let runner = ProviderProcess(storage: files.root)
+    let request = operation()
+    let timeout: Duration = .milliseconds(500)
+    let child = try files.script("exec /bin/sleep 5")
+    let started = SuspendingClock.now
+    let result = await runner.run(request, consent: ProviderConsent(approving: request),
+                                  command: ProcessCommand(executable: child, arguments: []), timeout: timeout)
+    let elapsed = started.duration(to: SuspendingClock.now)
+    #expect(result.failure == .timeout)
+    #expect(elapsed <= timeout + ProviderProcess.killGrace)
+}
+
 @Test func deadlineRejectsLateOutputAndSpawnFailureIsNotAnAdmissionLockout() async throws {
     let files = try FakeProcessDirectory()
     defer { files.clean() }
