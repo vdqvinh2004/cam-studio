@@ -403,6 +403,139 @@ private func acceptedScene(in episode: Episode, shotID: UUID) -> SceneV1? {
         #expect(acceptedScene(in: acceptedEpisode, shotID: targetShot.id) == scene)
     }
 
+
+    @Test func appApprovedSceneUsesScopedAcceptPathAndReportsLiveResult() async throws {
+        try await StyleRelease.$override.withValue([.review: true]) {
+            let fixture = try AgentAcceptanceFixture.make()
+            let root = try temporaryPackageRoot()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let url = root.appending(path: "Approved.camstudio", directoryHint: .isDirectory)
+            _ = try ProjectPackageIO.save(fixture.package, to: url, expecting: nil)
+            let saved = try ProjectPackageIO.read(from: url)
+            let token = saved.graph.project.saveToken
+            let document = StudioDocument(package: saved, documentURL: url)
+            try await document.apply(snapshot: .init(package: saved, publicationToken: token,
+                                                     openedToken: token, documentURL: url), previous: nil)
+            let base = try #require(document.head)
+            let episode = try #require(document.activeEpisode)
+            let shot = try #require(episode.shots.first)
+            let scene = AgentAcceptanceFixture.scene()
+            let target = Target(projectID: saved.graph.project.id, episodeID: episode.id, shotID: shot.id,
+                                baseRevisionID: base.id, saveToken: token)
+            let context = episode.sceneValidationContext(approvedFacts: [], assets: saved.graph.assets,
+                                                          characters: [:], releasedStyles: [.review])
+            let candidate = try SceneCandidate.validate(scene.canonicalBytes, context: context)
+            let application = SceneApprovalApplication(
+                requestID: UUID(), physicalPackagePath: url.path, target: target,
+                documentIdentity: ObjectIdentifier(document), expectedEditEpoch: document.editEpoch,
+                deadline: ContinuousClock.now + .seconds(60),
+                candidate: candidate, findings: [], isNoChange: false)
+            let session = ReviewSession()
+            let undo = UndoManager()
+            undo.groupsByEvent = false
+            undo.beginUndoGrouping()
+            var guardCalls = 0
+            let result = await session.acceptApprovedScene(
+                application, in: document, undo: undo, activity: ProviderActivity(), studioActivity: StudioActivity(),
+                isLive: { guardCalls += 1; return nil })
+            undo.endUndoGrouping()
+            let head = try #require(document.head)
+            let digest = try #require(document.activeEpisode?.shots.first?.renderAssetDigest)
+            #expect(guardCalls == 1)
+            #expect(result == .success(.init(outcome: "applied", revisionID: head.id, renderAssetDigest: digest)))
+            #expect(head.parentID == base.id)
+            #expect(acceptedScene(in: try #require(document.activeEpisode), shotID: shot.id) == scene)
+            #expect(document.activeEpisode?.shots.first?.sceneValidation?.isPass == true)
+            #expect(session.sceneStatus == .accepted)
+
+            undo.undo()
+            #expect(document.head?.id == base.id)
+            #expect(acceptedScene(in: try #require(document.activeEpisode), shotID: shot.id) == nil)
+            undo.redo()
+            #expect(document.head?.id == head.id)
+            #expect(acceptedScene(in: try #require(document.activeEpisode), shotID: shot.id) == scene)
+
+            // Normal app save persists the accepted head; an identical candidate returns noChange after the live guard.
+            let persisted = try ProjectPackageIO.save(document.package, to: url, expecting: token)
+            let persistedToken = persisted.graph.project.saveToken
+            let reopened = try ProjectPackageIO.read(from: url)
+            let nextDocument = StudioDocument(package: reopened, documentURL: url)
+            try await nextDocument.apply(snapshot: .init(package: reopened, publicationToken: persistedToken,
+                                                         openedToken: persistedToken, documentURL: url), previous: nil)
+            let nextEpisode = try #require(nextDocument.activeEpisode)
+            let nextContext = nextEpisode.sceneValidationContext(approvedFacts: [], assets: reopened.graph.assets,
+                                                                  characters: [:], releasedStyles: [.review])
+            let nextCandidate = try SceneCandidate.validate(scene.canonicalBytes, context: nextContext)
+            let noChangeTarget = Target(projectID: reopened.graph.project.id, episodeID: nextEpisode.id, shotID: shot.id,
+                                        baseRevisionID: head.id, saveToken: persistedToken)
+            let noChange = SceneApprovalApplication(
+                requestID: UUID(), physicalPackagePath: url.path, target: noChangeTarget,
+                documentIdentity: ObjectIdentifier(nextDocument), expectedEditEpoch: nextDocument.editEpoch,
+                deadline: ContinuousClock.now + .seconds(60),
+                candidate: nextCandidate, findings: [], isNoChange: true)
+            let revisions = nextDocument.package.graph.revisions
+            let assets = nextDocument.package.graph.assets
+            guardCalls = 0
+            let noChangeResult = await session.acceptApprovedScene(
+                noChange, in: nextDocument, undo: undo, activity: ProviderActivity(), studioActivity: StudioActivity(),
+                isLive: { guardCalls += 1; return nil })
+            #expect(guardCalls == 1)
+            #expect(noChangeResult == .success(.init(outcome: "noChange", revisionID: head.id, renderAssetDigest: digest)))
+            #expect(nextDocument.head?.id == head.id)
+            #expect(nextDocument.package.graph.revisions == revisions)
+            #expect(nextDocument.package.graph.assets == assets)
+            #expect(session.sceneStatus == .noChange)
+
+            let revokedResult = await session.acceptApprovedScene(
+                noChange, in: nextDocument, undo: undo, activity: ProviderActivity(), studioActivity: StudioActivity(),
+                isLive: { .cancelled })
+            #expect(revokedResult == .failure(.cancelled))
+            #expect(nextDocument.head?.id == head.id)
+            #expect(nextDocument.package.graph.revisions == revisions)
+            #expect(nextDocument.package.graph.assets == assets)
+        }
+    }
+
+    @Test func revokedApprovedSceneBeforeApplyLeavesDocumentUnchanged() async throws {
+        try await StyleRelease.$override.withValue([.review: true]) {
+            let fixture = try AgentAcceptanceFixture.make()
+            let root = try temporaryPackageRoot()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let url = root.appending(path: "Revoked.camstudio", directoryHint: .isDirectory)
+            _ = try ProjectPackageIO.save(fixture.package, to: url, expecting: nil)
+            let saved = try ProjectPackageIO.read(from: url)
+            let token = saved.graph.project.saveToken
+            let document = StudioDocument(package: saved, documentURL: url)
+            try await document.apply(snapshot: .init(package: saved, publicationToken: token,
+                                                     openedToken: token, documentURL: url), previous: nil)
+            let base = try #require(document.head)
+            let episode = try #require(document.activeEpisode)
+            let shot = try #require(episode.shots.first)
+            let target = Target(projectID: saved.graph.project.id, episodeID: episode.id, shotID: shot.id,
+                                baseRevisionID: base.id, saveToken: token)
+            let context = episode.sceneValidationContext(approvedFacts: [], assets: saved.graph.assets,
+                                                          characters: [:], releasedStyles: [.review])
+            let candidate = try SceneCandidate.validate(AgentAcceptanceFixture.scene().canonicalBytes, context: context)
+            let application = SceneApprovalApplication(
+                requestID: UUID(), physicalPackagePath: url.path, target: target,
+                documentIdentity: ObjectIdentifier(document), expectedEditEpoch: document.editEpoch,
+                deadline: ContinuousClock.now + .seconds(60),
+                candidate: candidate, findings: [], isNoChange: false)
+            let session = ReviewSession()
+            let undo = UndoManager()
+            let result = await session.acceptApprovedScene(
+                application, in: document, undo: undo, activity: ProviderActivity(), studioActivity: StudioActivity(),
+                isLive: { .cancelled })
+            #expect(result == .failure(.cancelled))
+            #expect(document.head?.id == base.id)
+            #expect(document.package.graph.revisions == saved.graph.revisions)
+            #expect(document.package.graph.assets == saved.graph.assets)
+            #expect(document.activeEpisode == episode)
+            #expect(!document.isAcceptingScene)
+            #expect(!session.isSceneRunning)
+        }
+    }
+
     @Test func savedContextStaysOnSavedHeadUntilNormalAppSavePersistsAcceptance() async throws {
         let fixture = try AgentAcceptanceFixture.make()
         let root = try temporaryPackageRoot()

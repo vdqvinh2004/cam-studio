@@ -1,7 +1,27 @@
 import Foundation
 import StudioCore
 import StudioMedia
+import StudioProject
 import StudioProviders
+
+/// Live document result of applying one app-approved scene candidate. It reports application, never a disk save;
+/// the normal document save owns persistence.
+struct AcceptanceResult: Equatable, Sendable {
+    enum Outcome: String, Equatable, Sendable { case applied, noChange }
+    let outcome: Outcome
+    let revisionID: UUID
+    let renderAssetDigest: String?
+    let validation: ValidationReport
+}
+
+private struct SceneAcceptanceLiveGuardRejection: Error {
+    let code: CommandCode
+}
+
+@MainActor private final class SceneAcceptanceApplyState {
+    var outcome: ReviewSession.SceneAcceptanceOutcome?
+    var guardFailure: CommandCode?
+}
 
 struct ReviewProviderClient: Sendable {
     typealias SceneCall = @Sendable (ProviderOperation, ProviderBatchConsent, ProviderAuthorization, @escaping @Sendable (ProviderProgress) -> Void) async -> Result<SceneV1, ProviderFailure>
@@ -823,13 +843,118 @@ struct ReviewProviderClient: Sendable {
                                validation: candidate.validation)
     }
 
+    /// Apply one app-approved candidate through the existing scoped `replaceScene` accept path, preserving native
+    /// undo and normal save. `isLive` runs synchronously at the actual document apply boundary (and before a no-op
+    /// result), together with the document base/epoch checks, so revocation and local edits order before the commit.
+    @discardableResult
+    func acceptApprovedScene(_ application: SceneApprovalApplication, in document: StudioDocument,
+                             undo: UndoManager, activity: ProviderActivity = ProviderActivity(),
+                             studioActivity: StudioActivity = .shared,
+                             isLive: @escaping @MainActor () -> CommandCode? = { nil }) async -> SceneApprovalApplyResult {
+        let target = application.target
+        guard ObjectIdentifier(document) == application.documentIdentity else { return .failure(.confirmationInvalid) }
+        guard target.projectID == document.package.graph.project.id else { return .failure(.confirmationInvalid) }
+        guard let episode = document.activeEpisode, episode.id == target.episodeID else { return .failure(.documentBlocked) }
+        guard let shotID = target.shotID, episode.shots.contains(where: { $0.id == shotID }) else {
+            return .failure(.confirmationInvalid)
+        }
+        guard let base = document.head, base.id == target.baseRevisionID else { return .failure(.staleBase) }
+        guard document.editEpoch == application.expectedEditEpoch else { return .failure(.documentBlocked) }
+        guard ContinuousClock.now < application.deadline else { return .failure(.deadlineExceeded) }
+        guard document.hasSavedContent(matching: target.saveToken) else { return .failure(.documentBlocked) }
+        guard !document.isAcceptingScene, !isRunning, !isEditing, sceneTask == nil,
+              !activity.busy, studioActivity.activeKinds().isEmpty else { return .failure(.documentBlocked) }
+        guard application.candidate.scene.canonicalBytes == application.candidate.bytes,
+              Asset.sha256(of: application.candidate.bytes) == application.candidate.sceneDigest else {
+            return .failure(.confirmationInvalid)
+        }
+        let canon: ApprovedCanon?
+        do { canon = try SeriesStore.pinnedCanon(in: document, for: episode) }
+        catch { return .failure(.invalidPackage) }
+        let facts = canon?.productFacts ?? []
+        let characters = canon?.characters ?? [:]
+        let released = Set(StyleRelease.offeredStyles().compactMap { SceneStyle(rawValue: $0.rawValue) })
+        let context = episode.sceneValidationContext(approvedFacts: facts, assets: document.package.graph.assets,
+                                                      characters: characters, releasedStyles: released)
+        let report = SceneValidator.validate(application.candidate.scene, context: context, mode: .draft)
+        guard report.isPass else { return .failure(.invalidScene) }
+        do {
+            if let disk = try await document.captureDiskBase() {
+                guard disk.token == target.saveToken else { return .failure(.staleBase) }
+            } else {
+                guard document.package.graph.project.saveToken == target.saveToken else { return .failure(.staleBase) }
+            }
+        } catch { return .failure(.staleBase) }
+        let state = SceneAcceptanceApplyState()
+        let finalGuard: @MainActor () throws -> Void = {
+            let code: CommandCode?
+            if ObjectIdentifier(document) != application.documentIdentity {
+                code = .confirmationInvalid
+            } else if document.editEpoch != application.expectedEditEpoch
+                        || !document.hasSavedContent(matching: target.saveToken) {
+                code = .documentBlocked
+            } else if ContinuousClock.now >= application.deadline {
+                code = .deadlineExceeded
+            } else if studioActivity.isActive(.saving) || studioActivity.isActive(.recovering) {
+                code = .documentBlocked
+            } else {
+                code = isLive()
+            }
+            if let code {
+                state.guardFailure = code
+                throw SceneAcceptanceLiveGuardRejection(code: code)
+            }
+        }
+        let task = acceptSceneShot(application.candidate.scene, shotID: shotID, baseRevisionID: target.baseRevisionID,
+                                   in: document, undo: undo, activity: activity, studioActivity: studioActivity,
+                                   validation: report, finish: { state.outcome = $0 },
+                                   finalGuard: finalGuard, expectedSaveToken: target.saveToken)
+        if let task { await task.value }
+        if let failure = state.guardFailure { return .failure(failure) }
+        guard let outcome = state.outcome else { return .failure(.documentBlocked) }
+        switch outcome {
+        case .committed:
+            guard let head = document.head, head.id != target.baseRevisionID,
+                  let updated = document.activeEpisode, updated.id == target.episodeID,
+                  let shot = updated.shots.first(where: { $0.id == shotID }),
+                  let digest = shot.renderAssetDigest, let validation = shot.sceneValidation, validation.isPass else {
+                return .failure(.internalFailure)
+            }
+            let acceptance = AcceptanceResult(outcome: .applied, revisionID: head.id,
+                                              renderAssetDigest: digest, validation: validation)
+            return .success(SceneApprovalAcceptanceOutcome(
+                outcome: acceptance.outcome.rawValue, revisionID: acceptance.revisionID,
+                renderAssetDigest: acceptance.renderAssetDigest))
+        case .noChange:
+            guard let head = document.head, head.id == target.baseRevisionID,
+                  let updated = document.activeEpisode, updated.id == target.episodeID,
+                  let shot = updated.shots.first(where: { $0.id == shotID }) else {
+                return .failure(.staleBase)
+            }
+            let acceptance = AcceptanceResult(outcome: .noChange, revisionID: head.id,
+                                              renderAssetDigest: shot.renderAssetDigest, validation: report)
+            return .success(SceneApprovalAcceptanceOutcome(
+                outcome: acceptance.outcome.rawValue, revisionID: acceptance.revisionID,
+                renderAssetDigest: acceptance.renderAssetDigest))
+        case .stale:
+            return .failure(.staleBase)
+        case .cancelled:
+            return .failure(.cancelled)
+        case .failed:
+            if sceneStatus == .failure(.busy) { return .failure(.documentBlocked) }
+            return .failure(.internalFailure)
+        }
+    }
+
     /// A scene acceptance reports its own outcome, while the task holds the document until it drains.
     @discardableResult
     func acceptSceneShot(_ scene: SceneV1, shotID: UUID, baseRevisionID: UUID,
                          in document: StudioDocument, undo: UndoManager,
                          activity: ProviderActivity = ProviderActivity(), studioActivity: StudioActivity = .shared,
                          validation: ValidationReport? = nil,
-                         finish: @escaping (SceneAcceptanceOutcome) -> Void = { _ in }) -> Task<Void, Never>? {
+                         finish: @escaping (SceneAcceptanceOutcome) -> Void = { _ in },
+                         finalGuard: @escaping @MainActor () throws -> Void = {},
+                         expectedSaveToken: UUID? = nil) -> Task<Void, Never>? {
         guard !document.isAcceptingScene, !isRunning, !isEditing, sceneTask == nil else {
             finish(.failed)
             return nil
@@ -847,6 +972,12 @@ struct ReviewProviderClient: Sendable {
         do {
             scope = try intent.scope(in: episode, acceptedHead: baseRevisionID, assets: document.package.graph.assets)
         } catch let error as ScopedEditError where error == .noChange {
+            do { try finalGuard() } catch {
+                let refusal = guardRefusal(error)
+                sceneStatus = refusal.1
+                finish(refusal.0)
+                return nil
+            }
             // The shot already carries this scene: keep the accepted cut, discard the candidate, and report no-op.
             sceneCandidate = nil
             sceneValidation = nil
@@ -892,6 +1023,15 @@ struct ReviewProviderClient: Sendable {
             }
             do {
                 let witness = try await document.captureDiskBase()
+                if let expectedSaveToken {
+                    if let witness {
+                        guard witness.token == expectedSaveToken else { throw ProjectPackageIO.Issue.saveConflict }
+                    } else {
+                        guard document.package.graph.project.saveToken == expectedSaveToken else {
+                            throw ProjectPackageIO.Issue.saveConflict
+                        }
+                    }
+                }
                 let digests = Set(episode.record(revisionID: UUID()).assetDigests).union(intent.prospectiveInputAssetDigests)
                 let admitted = try await ReviewExportController.admittedAssets(digests: digests, assets: graph, media: media)
                 let rendered = try await SelectiveRender.apply(intent, to: episode,
@@ -909,6 +1049,7 @@ struct ReviewProviderClient: Sendable {
                     try Task.checkCancellation()
                     try intent.validateResult(rendered.episode, against: episode,
                                               acceptedHead: baseRevisionID, assets: graph)
+                    try finalGuard()
                     try self.commit(rendered.episode, adding: rendered.createdAssets, in: document, undo: undo)
                     self.sceneCandidate = nil
                     self.sceneValidation = nil
@@ -921,7 +1062,16 @@ struct ReviewProviderClient: Sendable {
                 }
             } catch {
                 if error as? ScopedEditError == .noChange {
-                    finishSceneAcceptance(.noChange, status: .noChange)
+                    do {
+                        try finalGuard()
+                        finishSceneAcceptance(.noChange, status: .noChange)
+                    } catch {
+                        let refusal = guardRefusal(error)
+                        finishSceneAcceptance(refusal.0, status: refusal.1)
+                    }
+                } else if error is SceneAcceptanceLiveGuardRejection {
+                    let refusal = guardRefusal(error)
+                    finishSceneAcceptance(refusal.0, status: refusal.1)
                 } else if error as? ProjectPackageIO.Issue == .saveConflict || error as? ScopedEditError == .staleBase
                     || error as? SelectiveRender.Issue == .scopeChanged {
                     finishSceneAcceptance(.stale, status: .stale)
@@ -941,6 +1091,22 @@ struct ReviewProviderClient: Sendable {
         sceneAcceptance?.finish = nil
         sceneStatus = status
         finish(outcome)
+    }
+
+    private func guardRefusal(_ error: Error) -> (SceneAcceptanceOutcome, SceneStatus) {
+        guard let rejection = error as? SceneAcceptanceLiveGuardRejection else {
+            return (.failed, .failure(.invalidOutput))
+        }
+        switch rejection.code {
+        case .cancelled, .deadlineExceeded:
+            return (.cancelled, .failure(.cancelled))
+        case .staleBase:
+            return (.stale, .stale)
+        case .documentBlocked, .documentNotOpen, .confirmationInvalid, .confirmationDenied, .confirmationExpired:
+            return (.failed, .failure(.busy))
+        default:
+            return (.failed, .failure(.invalidOutput))
+        }
     }
 
     private func stillCurrent(_ proposal: SceneProposal, in document: StudioDocument) -> Bool {
