@@ -10,64 +10,7 @@ struct SceneApprovalPeerIdentity: Equatable, Sendable {
     let isValid: Bool
 }
 
-/// One `camstudio.accept.v1` request message already decoded from the length-prefixed wire frame.
-struct SceneApprovalRequestMessage: Equatable, Sendable {
-    static let protocolVersion = "camstudio.accept.v1"
-    static let operation = "sceneAccept"
-
-    var protocolVersion: String = SceneApprovalRequestMessage.protocolVersion
-    var requestID: UUID
-    var operation: String = SceneApprovalRequestMessage.operation
-    var packagePath: String
-    var projectID: UUID
-    var episodeID: UUID
-    var shotID: UUID
-    var baseRevisionID: UUID
-    var saveToken: UUID
-    var sceneDigest: String
-    var sceneBase64: String
-}
-
-struct SceneApprovalRedeemMessage: Equatable, Sendable {
-    var protocolVersion: String = SceneApprovalRequestMessage.protocolVersion
-    var requestID: UUID
-    var token: String
-}
-
-enum SceneApprovalClientMessage: Equatable, Sendable {
-    case request(SceneApprovalRequestMessage)
-    case redeem(SceneApprovalRedeemMessage)
-}
-
-struct SceneApprovalGrantMessage: Equatable, Sendable {
-    var protocolVersion: String = SceneApprovalRequestMessage.protocolVersion
-    var requestID: UUID
-    var token: String
-}
-
-enum SceneApprovalBrokerResult: Equatable, Sendable {
-    case success(SceneApprovalAcceptanceOutcome)
-    case failure(CommandCode)
-}
-
-struct SceneApprovalAcceptanceOutcome: Equatable, Sendable {
-    let outcome: String
-    let revisionID: UUID
-    let renderAssetDigest: String?
-}
-
-struct SceneApprovalResultMessage: Equatable, Sendable {
-    var protocolVersion: String = SceneApprovalRequestMessage.protocolVersion
-    var requestID: UUID
-    var result: SceneApprovalBrokerResult
-}
-
-enum SceneApprovalServerMessage: Equatable, Sendable {
-    case grant(SceneApprovalGrantMessage)
-    case result(SceneApprovalResultMessage)
-}
-
-/// Local same-login connection boundary. The real app transport owns socket socket/peer credential checks;
+/// Local same-login connection boundary. The real app transport owns socket and peer credential checks;
 /// broker tests inject a scripted in-memory implementation.
 protocol SceneApprovalTransport: Sendable {
     func handshake() async throws -> SceneApprovalPeerIdentity
@@ -75,6 +18,26 @@ protocol SceneApprovalTransport: Sendable {
     func send(_ message: SceneApprovalServerMessage) async throws
     func isConnected() async -> Bool
     func close() async
+}
+
+private struct LocalSceneApprovalTransport: SceneApprovalTransport {
+    let socket: SceneApprovalSocket
+
+    func handshake() async throws -> SceneApprovalPeerIdentity {
+        .init(userID: try await socket.peerUserID(), isValid: true)
+    }
+
+    func receive() async throws -> SceneApprovalClientMessage? {
+        guard let frame = try await socket.receive(until: .now + .seconds(30)) else { return nil }
+        return try SceneApprovalProtocol.decodeClient(frame)
+    }
+
+    func send(_ message: SceneApprovalServerMessage) async throws {
+        try await socket.send(SceneApprovalProtocol.encode(message), until: .now + .seconds(5))
+    }
+
+    func isConnected() async -> Bool { await socket.isIdle() }
+    func close() async { await socket.close() }
 }
 
 struct SceneApprovalOpenDocument {
@@ -100,6 +63,9 @@ struct SceneApprovalApplication: Sendable {
     let requestID: UUID
     let physicalPackagePath: String
     let target: Target
+    let documentIdentity: ObjectIdentifier
+    let expectedEditEpoch: UUID
+    let deadline: ContinuousClock.Instant
     let candidate: SceneCandidate
     let findings: [Finding]
     let isNoChange: Bool
@@ -128,7 +94,7 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
     typealias Reviewer = @MainActor @Sendable (SceneApprovalReviewContext) async -> SceneApprovalReviewDecision
     typealias Apply = @MainActor @Sendable (SceneApprovalApplication) async -> SceneApprovalApplyResult
 
-    private struct Prepared {
+    @MainActor private struct Prepared {
         let request: SceneApprovalRequestMessage
         let physicalPath: String
         let document: StudioDocument
@@ -137,6 +103,14 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
         let candidate: SceneCandidate
         let findings: [Finding]
         let isNoChange: Bool
+        let diskIdentity: DiskIdentity
+    }
+
+    private struct DiskIdentity: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let birthSeconds: Int
+        let birthNanoseconds: Int
     }
 
     private struct Grant {
@@ -155,6 +129,7 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
     private enum TransportWait {
         case message(SceneApprovalClientMessage)
         case timedOut
+        case invalid
         case disconnected
         case cancelled
     }
@@ -200,6 +175,24 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
         await transport.close()
     }
 
+    /// The app composition root owns this task and cancels it when the app stops accepting requests.
+    func serve(_ listener: SceneApprovalListener) async {
+        await withTaskGroup(of: Void.self) { group in
+            var count = 0
+            while !Task.isCancelled {
+                if count == 8 {
+                    guard await group.next() != nil else { break }
+                    count -= 1
+                }
+                guard let socket = try? await listener.accept() else { break }
+                count += 1
+                group.addTask { await self.serve(LocalSceneApprovalTransport(socket: socket)) }
+            }
+            group.cancelAll()
+            await listener.close()
+        }
+    }
+
     private func run(_ transport: any SceneApprovalTransport) async {
         let peer: SceneApprovalPeerIdentity
         do {
@@ -209,7 +202,7 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
         }
         guard peer.isValid, peer.userID == expectedUserID else { return }
 
-        let first = await waitFor(transport, timeout: nil)
+        let first = await waitFor(transport, timeout: .seconds(30))
         guard case let .message(message) = first else { return }
         let request: SceneApprovalRequestMessage
         switch message {
@@ -222,6 +215,7 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
         }
 
         let requestID = request.requestID
+        let reviewDeadline = ContinuousClock.now + timing.review
         guard request.protocolVersion == SceneApprovalRequestMessage.protocolVersion,
               request.operation == SceneApprovalRequestMessage.operation,
               request.packagePath.hasPrefix("/") else {
@@ -229,7 +223,7 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
             return
         }
         let physicalPath = Self.physicalPath(request.packagePath)
-        guard !physicalPath.isEmpty else {
+        guard physicalPath == request.packagePath, !physicalPath.utf8.contains(0) else {
             await sendResult(.failure(.confirmationInvalid), requestID: requestID, transport: transport)
             return
         }
@@ -243,7 +237,7 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
         }
 
         let prepared: Prepared
-        switch await prepare(request, physicalPath: physicalPath, transport: transport) {
+        switch prepare(request, physicalPath: physicalPath) {
         case let .success(value):
             prepared = value
         case let .failure(code):
@@ -254,7 +248,13 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
         let reviewContext = SceneApprovalReviewContext(
             requestID: requestID, physicalPackagePath: physicalPath, target: prepared.target,
             candidate: prepared.candidate, findings: prepared.findings, isNoChange: prepared.isNoChange)
-        let review = await runReview(reviewContext)
+        guard await transport.isConnected() else { return }
+        let remainingReview = ContinuousClock.now.duration(to: reviewDeadline)
+        guard remainingReview > .zero else {
+            await sendResult(.failure(.confirmationExpired), requestID: requestID, transport: transport)
+            return
+        }
+        let review = await runReview(reviewContext, transport: transport, timeout: remainingReview)
         guard await transport.isConnected() else { return }
         switch review {
         case .expired:
@@ -268,8 +268,12 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
                 return
             }
         }
-        if let issue = await currentIssue(prepared) {
+        if let issue = currentIssue(prepared) {
             await sendResult(.failure(issue), requestID: requestID, transport: transport)
+            return
+        }
+        guard ContinuousClock.now < reviewDeadline else {
+            await sendResult(.failure(.confirmationExpired), requestID: requestID, transport: transport)
             return
         }
 
@@ -289,6 +293,9 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
             if case .timedOut = redemption {
                 await sendResult(.failure(.confirmationExpired), requestID: requestID, transport: transport)
             }
+            if case .invalid = redemption {
+                await sendResult(.failure(.confirmationInvalid), requestID: requestID, transport: transport)
+            }
             return
         }
         let redeem: SceneApprovalRedeemMessage
@@ -299,40 +306,17 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
             await sendResult(.failure(.confirmationInvalid), requestID: requestID, transport: transport)
             return
         }
-        guard redeem.protocolVersion == SceneApprovalRequestMessage.protocolVersion,
-              redeem.requestID == requestID else {
-            grant.consumed = true
-            await sendResult(.failure(.confirmationInvalid), requestID: requestID, transport: transport)
+        if let refusal = Self.consume(&grant, redeem: redeem, prepared: prepared) {
+            await sendResult(.failure(refusal), requestID: requestID, transport: transport)
             return
         }
-        guard ContinuousClock.now < grant.deadline else {
-            grant.consumed = true
-            await sendResult(.failure(.confirmationExpired), requestID: requestID, transport: transport)
-            return
-        }
-        guard Self.tokensEqual(redeem.token, grant.token) else {
-            // Fail closed: an altered redemption invalidates the pending grant.
-            grant.consumed = true
-            await sendResult(.failure(.confirmationInvalid), requestID: requestID, transport: transport)
-            return
-        }
-        guard !grant.consumed else {
-            await sendResult(.failure(.confirmationInvalid), requestID: requestID, transport: transport)
-            return
-        }
-        grant.consumed = true
-        _ = grant
-
-        guard await transport.isConnected() else { return }
-        if let issue = await currentIssue(prepared) {
-            await sendResult(.failure(issue), requestID: requestID, transport: transport)
-            return
-        }
+        let applyDeadline = ContinuousClock.now + timing.apply
 
         let application = SceneApprovalApplication(
             requestID: requestID, physicalPackagePath: physicalPath, target: prepared.target,
+            documentIdentity: grant.documentIdentity, expectedEditEpoch: grant.epoch, deadline: applyDeadline,
             candidate: prepared.candidate, findings: prepared.findings, isNoChange: prepared.isNoChange)
-        switch await runApply(application) {
+        switch await runApply(application, prepared: prepared, transport: transport) {
         case let .result(.success(outcome)):
             await sendResult(.success(outcome), requestID: requestID, transport: transport)
         case let .result(.failure(code)):
@@ -344,8 +328,21 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
         }
     }
 
-    private func prepare(_ request: SceneApprovalRequestMessage, physicalPath: String,
-                         transport: any SceneApprovalTransport) async -> PrepareRace {
+    private static func consume(_ grant: inout Grant, redeem: SceneApprovalRedeemMessage,
+                                prepared: Prepared) -> CommandCode? {
+        guard !grant.consumed else { return .confirmationInvalid }
+        grant.consumed = true
+        guard ContinuousClock.now < grant.deadline else { return .confirmationExpired }
+        guard redeem.protocolVersion == SceneApprovalRequestMessage.protocolVersion,
+              redeem.requestID == grant.requestID, grant.requestID == prepared.request.requestID,
+              grant.physicalPath == prepared.physicalPath, grant.target == prepared.target,
+              grant.sceneDigest == prepared.candidate.sceneDigest, grant.canonicalBytes == prepared.candidate.bytes,
+              grant.documentIdentity == ObjectIdentifier(prepared.document), grant.epoch == prepared.epoch,
+              tokensEqual(redeem.token, grant.token) else { return .confirmationInvalid }
+        return nil
+    }
+
+    private func prepare(_ request: SceneApprovalRequestMessage, physicalPath: String) -> PrepareRace {
         let matches = documents().filter { Self.physicalPath($0.url.path) == physicalPath }
         guard matches.count <= 1 else { return PrepareRace.failure(.documentBlocked) }
         guard let open = matches.first else { return PrepareRace.failure(.documentNotOpen) }
@@ -359,32 +356,25 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
             return PrepareRace.failure(.invalidPackage)
         }
 
-        let diskBase: StudioDocument.DiskBase?
-        do {
-            diskBase = try await document.captureDiskBase()
-        } catch {
-            return PrepareRace.failure(.staleBase)
-        }
-        guard let diskBase, Self.physicalPath(diskBase.url.path) == physicalPath else {
-            return PrepareRace.failure(.documentNotOpen)
-        }
-        guard let diskProject = try? ProjectPackageIO.manifestCoordinated(at: URL(filePath: physicalPath)),
+        guard let (diskIdentity, diskProject) = try? Self.savedManifest(at: physicalPath),
               diskProject.formatVersion == Project.currentFormatVersion else {
             return PrepareRace.failure(.staleBase)
         }
         guard diskProject.id == request.projectID else { return PrepareRace.failure(.confirmationInvalid) }
-        guard let head = document.head, head.id == diskProject.headRevisionID else { return PrepareRace.failure(.documentBlocked) }
-        guard head.id == request.baseRevisionID, diskProject.headRevisionID == request.baseRevisionID,
-              diskProject.saveToken == request.saveToken, diskBase.token == request.saveToken else {
+        guard diskProject.headRevisionID == request.baseRevisionID,
+              diskProject.saveToken == request.saveToken,
+              document.recognizesSavedProject(diskProject, atPhysicalPath: physicalPath) else {
             return PrepareRace.failure(.staleBase)
         }
+        guard document.head?.id == diskProject.headRevisionID else { return .failure(.documentBlocked) }
 
         guard request.sceneBase64.utf8.count <= 192 * 1024 else { return PrepareRace.failure(.invalidScene) }
         guard let raw = Data(base64Encoded: request.sceneBase64), raw.base64EncodedString() == request.sceneBase64 else {
             return PrepareRace.failure(.confirmationInvalid)
         }
         let released = Set(StyleRelease.offeredStyles().compactMap { SceneStyle(rawValue: $0.rawValue) })
-        let context = episode.sceneValidationContext(approvedFacts: approved.productFacts, assets: document.package.graph.assets,
+        let photos = SceneProjectContext.eligiblePhotos(in: document.package, for: episode, canon: approved)
+        let context = episode.sceneValidationContext(approvedFacts: approved.productFacts, assets: photos,
                                                       characters: approved.characters, releasedStyles: released)
         let candidate: SceneCandidate
         do {
@@ -395,76 +385,62 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
         guard candidate.sceneDigest == request.sceneDigest, raw == candidate.bytes else {
             return PrepareRace.failure(.confirmationInvalid)
         }
-        if let issue = await currentIssue(documents: matches, physicalPath: physicalPath, request: request,
-                                          document: document, expectedEpoch: nil) {
-            return PrepareRace.failure(issue)
-        }
         let epoch = document.editEpoch
         let productName = episode.brief.productName
         let slots = episode.sceneTextSlots(approvedFacts: approved.productFacts)
         let lintInput = SceneLint.Input(productName: LocalizedText(en: productName, vi: productName),
                                         lines: slots.lines, facts: slots.facts,
-                                        images: SceneLint.imageInfos(assets: document.package.graph.assets,
-                                                                     media: document.package.media))
+                                        images: SceneLint.imageInfos(assets: photos, media: document.package.media))
         let findings = candidate.findings(with: lintInput)
         let isNoChange: Bool
         if let scene = shot.sceneLayer { isNoChange = scene == candidate.scene } else { isNoChange = false }
         let target = Target(projectID: request.projectID, episodeID: request.episodeID, shotID: request.shotID,
                             baseRevisionID: request.baseRevisionID, saveToken: request.saveToken)
         return .success(Prepared(request: request, physicalPath: physicalPath, document: document, epoch: epoch,
-                                 target: target, candidate: candidate, findings: findings, isNoChange: isNoChange))
+                                 target: target, candidate: candidate, findings: findings, isNoChange: isNoChange,
+                                 diskIdentity: diskIdentity))
     }
 
     /// Recheck the live document, saved witness, active target and session generation before grant/apply.
-    private func currentIssue(_ prepared: Prepared) async -> CommandCode? {
+    private func currentIssue(_ prepared: Prepared) -> CommandCode? {
         let matches = documents().filter { Self.physicalPath($0.url.path) == prepared.physicalPath }
-        return await currentIssue(documents: matches, physicalPath: prepared.physicalPath, request: prepared.request,
-                                  document: prepared.document, expectedEpoch: prepared.epoch)
+        return currentIssue(documents: matches, physicalPath: prepared.physicalPath, request: prepared.request,
+                                  document: prepared.document, expectedEpoch: prepared.epoch,
+                                  diskIdentity: prepared.diskIdentity)
     }
 
     private func currentIssue(documents matches: [SceneApprovalOpenDocument], physicalPath: String,
                               request: SceneApprovalRequestMessage, document: StudioDocument,
-                              expectedEpoch: UUID?) async -> CommandCode? {
+                              expectedEpoch: UUID, diskIdentity: DiskIdentity) -> CommandCode? {
         guard matches.count <= 1 else { return .documentBlocked }
         guard let open = matches.first, open.document === document else { return .documentNotOpen }
         guard activity.activeKinds().isEmpty, !document.isAcceptingScene else { return .documentBlocked }
         guard let episode = document.activeEpisode, episode.id == request.episodeID else { return .documentBlocked }
         guard episode.shots.contains(where: { $0.id == request.shotID }) else { return .confirmationInvalid }
-        if let expectedEpoch, document.editEpoch != expectedEpoch { return .documentBlocked }
+        if document.editEpoch != expectedEpoch { return .documentBlocked }
         guard let head = document.head, head.id == request.baseRevisionID else { return .staleBase }
-        do {
-            guard let base = try await document.captureDiskBase(),
-                  Self.physicalPath(base.url.path) == physicalPath,
-                  base.token == request.saveToken else { return .staleBase }
-        } catch {
-            return .staleBase
-        }
-        guard let diskProject = try? ProjectPackageIO.manifestCoordinated(at: URL(filePath: physicalPath)) else {
+        guard let (identity, diskProject) = try? Self.savedManifest(at: physicalPath), identity == diskIdentity else {
             return .staleBase
         }
         guard diskProject.id == request.projectID else { return .confirmationInvalid }
-        guard diskProject.headRevisionID == request.baseRevisionID,
-              diskProject.headRevisionID == document.head?.id,
-              diskProject.saveToken == request.saveToken else {
-            if diskProject.headRevisionID != request.baseRevisionID || diskProject.saveToken != request.saveToken {
-                return .staleBase
-            }
-            return .documentBlocked
-        }
+        guard diskProject.headRevisionID == request.baseRevisionID, diskProject.saveToken == request.saveToken,
+              document.recognizesSavedProject(diskProject, atPhysicalPath: physicalPath) else { return .staleBase }
         return nil
     }
 
-    private func waitFor(_ transport: any SceneApprovalTransport, timeout: Duration?) async -> TransportWait {
-        guard let timeout else {
-            do {
-                if let message = try await transport.receive() { return .message(message) }
-                return .disconnected
-            } catch is CancellationError {
-                return .cancelled
-            } catch {
-                return .disconnected
-            }
-        }
+    private static func savedManifest(at path: String) throws -> (DiskIdentity, Project) {
+        let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard fd >= 0 else { throw ProjectPackageIO.Issue.unsafeFile }
+        defer { Darwin.close(fd) }
+        var info = stat(), volume = statfs()
+        guard fstat(fd, &info) == 0, fstatfs(fd, &volume) == 0,
+              volume.f_flags & UInt32(MNT_LOCAL) != 0 else { throw ProjectPackageIO.Issue.unsafeFile }
+        let identity = DiskIdentity(device: info.st_dev, inode: info.st_ino, birthSeconds: info.st_birthtimespec.tv_sec,
+                                    birthNanoseconds: info.st_birthtimespec.tv_nsec)
+        return (identity, try ProjectPackageIO.manifest(in: fd))
+    }
+
+    private func waitFor(_ transport: any SceneApprovalTransport, timeout: Duration) async -> TransportWait {
         return await withTaskGroup(of: TransportWait.self) { group in
             group.addTask {
                 do {
@@ -472,6 +448,8 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
                     return .disconnected
                 } catch is CancellationError {
                     return .cancelled
+                } catch is SceneApprovalProtocol.Refusal {
+                    return .invalid
                 } catch {
                     return .disconnected
                 }
@@ -492,12 +470,16 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
         }
     }
 
-    private func runReview(_ context: SceneApprovalReviewContext) async -> ReviewRace {
+    private func runReview(_ context: SceneApprovalReviewContext, transport: any SceneApprovalTransport,
+                           timeout: Duration) async -> ReviewRace {
         let reviewer = self.reviewer
-        let timeout = timing.review
         return await withTaskGroup(of: ReviewRace.self) { group in
             group.addTask {
                 .decision(await reviewer(context))
+            }
+            group.addTask {
+                await Self.waitForDisconnect(transport)
+                return .cancelled
             }
             group.addTask {
                 do {
@@ -515,26 +497,41 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
         }
     }
 
-    private func runApply(_ application: SceneApprovalApplication) async -> ApplyRace {
-        let apply = self.apply
-        let timeout = timing.apply
+    private func runApply(_ application: SceneApprovalApplication, prepared: Prepared,
+                          transport: any SceneApprovalTransport) async -> ApplyRace {
         return await withTaskGroup(of: ApplyRace.self) { group in
+            group.addTask { @MainActor in
+                guard await transport.isConnected(), !Task.isCancelled else { return .cancelled }
+                guard ContinuousClock.now < application.deadline else { return .expired }
+                if let issue = self.currentIssue(prepared) { return .result(.failure(issue)) }
+                return .result(await self.apply(application))
+            }
             group.addTask {
-                .result(await apply(application))
+                await Self.waitForDisconnect(transport)
+                return .cancelled
             }
             group.addTask {
                 do {
-                    try await Task.sleep(for: timeout)
+                    try await ContinuousClock().sleep(until: application.deadline)
                     return .expired
                 } catch {
                     return .cancelled
                 }
             }
-            for await first in group {
-                group.cancelAll()
-                return first
+            guard let first = await group.next() else { return .cancelled }
+            group.cancelAll()
+            if case .result = first { return first }
+            // An apply that already committed wins over a racing timeout or disconnect.
+            for await outcome in group {
+                if case .result(.success) = outcome { return outcome }
             }
-            return .cancelled
+            return first
+        }
+    }
+
+    nonisolated private static func waitForDisconnect(_ transport: any SceneApprovalTransport) async {
+        while !Task.isCancelled, await transport.isConnected() {
+            try? await Task.sleep(for: .milliseconds(20))
         }
     }
 
@@ -546,18 +543,15 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
     }
 
     private static func physicalPath(_ path: String) -> String {
-        guard path.hasPrefix("/") else { return "" }
-        let resolved = URL(filePath: path).standardizedFileURL.resolvingSymlinksInPath().path
-        return resolved.hasPrefix("/") ? resolved : ""
+        guard path.hasPrefix("/"), !path.utf8.contains(0), let resolved = realpath(path, nil) else { return "" }
+        defer { free(resolved) }
+        return String(validatingCString: resolved) ?? ""
     }
 
     private static func makeToken() -> String {
         var generator = SystemRandomNumberGenerator()
         let bytes = (0..<32).map { _ in UInt8.random(in: 0...255, using: &generator) }
-        return Data(bytes).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
+        return SceneApprovalProtocol.encodeTokenBytes(Data(bytes))
     }
 
     private static func tokensEqual(_ left: String, _ right: String) -> Bool {

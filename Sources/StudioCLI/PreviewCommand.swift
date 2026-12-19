@@ -220,7 +220,7 @@ package enum PreviewCommand {
     }
 }
 
-private final class CompletionBox: @unchecked Sendable {
+final class CompletionBox: @unchecked Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var envelope: Envelope?

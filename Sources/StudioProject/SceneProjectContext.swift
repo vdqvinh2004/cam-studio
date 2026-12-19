@@ -102,13 +102,18 @@ package struct SceneProjectContext: Sendable {
         let approved = try canon.approved(assets: snapshot.graph.assets)
         let target = Target(projectID: project.id, episodeID: episode.id, shotID: shot?.id,
                             baseRevisionID: head.id, saveToken: project.saveToken)
-        let photoDigests = Set(episode.record(revisionID: reference.revisionID).assetDigests + approved.visualReferences)
-        let photos = snapshot.graph.assets.filter {
-            $0.kind == .photo && photoDigests.contains($0.digest) && snapshot.media[$0.digest] != nil
-        }.sorted { $0.digest < $1.digest }
+        let photos = eligiblePhotos(in: snapshot, for: episode, canon: approved)
         return Self(target: target, episode: episode, shot: shot, approvedCanon: approved,
                     photoBytes: photos.reduce(into: [:]) { $0[$1.digest] = snapshot.media[$1.digest] },
                     photos: photos, releasedStyles: releasedStyles)
+    }
+
+    package static func eligiblePhotos(in snapshot: ProjectPackage, for episode: Episode, canon: ApprovedCanon) -> [Asset] {
+        let digests = Set(episode.record(revisionID: snapshot.graph.project.headRevisionID).assetDigests)
+            .union(canon.visualReferences)
+        return snapshot.graph.assets.filter {
+            $0.kind == .photo && digests.contains($0.digest) && snapshot.media[$0.digest] != nil
+        }.sorted { $0.digest < $1.digest }
     }
 
     package var validationContext: SceneValidationContext {
