@@ -19,6 +19,7 @@ import os
         let openedToken: UUID?
         let documentURL: URL?
         var writtenTokens: WrittenTokens? = nil
+        var nativeHandoff: NativeSaveHandoff.Ticket? = nil
     }
 
     struct DiskBase: Equatable, Sendable {
@@ -32,11 +33,17 @@ import os
     @MainActor private var selectedEpisodeID: UUID?
     @MainActor private var openedToken: UUID?
     @MainActor @ObservationIgnored private var writtenTokens = WrittenTokens()
+    @MainActor @ObservationIgnored private var saveRegistration: NativeSaveHandoff.Registration?
     @MainActor let configuration: URLDocumentConfiguration?
     @MainActor private let documentURLOverride: URL?
     @MainActor private let coordinatorFactory: (@MainActor () -> NSFileCoordinator)?
 
     @MainActor private var diskURL: URL? { configuration?.fileURL ?? documentURLOverride }
+
+    @MainActor func observeSaveCoordination(at url: URL?) {
+        guard saveRegistration?.presenter.presentedItemURL != url else { return }
+        saveRegistration = url.map { NativeSaveHandoff.Registration(url: $0) }
+    }
 
     @MainActor private func makeFileCoordinator() -> NSFileCoordinator {
         if let configuration { return configuration.makeFileCoordinator() }
@@ -157,7 +164,7 @@ import os
                                                          original: snapshot.documentURL,
                                                          expecting: previous?.publicationToken ?? snapshot.openedToken,
                                                          publicationToken: snapshot.publicationToken,
-                                                         documentHandoff: true)
+                                                         documentHandoff: snapshot.nativeHandoff)
                 snapshot.writtenTokens?.record(snapshot.publicationToken)
             } catch let issue as ProjectPackageIO.Issue {
                 throw issue
@@ -184,7 +191,7 @@ import os
         let token = UUID()
         return Snapshot(package: try package.selecting(head: package.graph.project.headRevisionID, token: token),
                         publicationToken: token, openedToken: openedToken, documentURL: diskURL,
-                        writtenTokens: writtenTokens)
+                        writtenTokens: writtenTokens, nativeHandoff: saveRegistration?.presenter.ticket())
     }
 
     @MainActor func accept(_ candidate: ProjectPackage, undoManager: UndoManager) throws {

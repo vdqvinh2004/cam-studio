@@ -16,6 +16,9 @@ struct CamStudioApp: App {
     var body: some Scene {
         DocumentGroup { (document: StudioDocument) in
             ReviewView(document: document, settings: lifecycle.settings)
+                .onChange(of: document.configuration?.fileURL, initial: true) { _, url in
+                    document.observeSaveCoordination(at: url)
+                }
         } makeDocument: { configuration, _ in
             StudioDocument(configuration: configuration)
         }

@@ -248,7 +248,8 @@ package enum ProjectPackageReader {
     }
 
     package static func scan(_ root: Int32, afterEntry: ((Int32) throws -> Void)? = nil,
-                             pairedWith mirror: Int32? = nil) throws -> [String: Int] {
+                             pairedWith mirror: Int32? = nil,
+                             visitFile: ((String, stat) throws -> Void)? = nil) throws -> [String: Int] {
         var files: [String: Int] = [:]
         var budget = Budget()
         var directoryCount = 0
@@ -277,6 +278,7 @@ package enum ProjectPackageReader {
                     } else if info.st_nlink != 1 {
                         throw Issue.unsafeFile
                     }
+                    try visitFile?(path, info)
                     if let afterEntry {
                         try withRegularFile(at: name, in: fd, size: size) {
                             try afterEntry($0)

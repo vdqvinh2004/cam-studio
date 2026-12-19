@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import StudioCore
 import Testing
+import os
 @testable import CamStudio
 
 @Suite struct PackageIOTests {
@@ -625,7 +626,9 @@ import Testing
         try expectReopened(initial, at: original)
     }
 
-    enum NativeHandoffCase: String, CaseIterable { case paired, duplicate, thirdLink, wrongInode, symlink, extraLeaf, stale, rewrittenHistory }
+    enum NativeHandoffCase: String, CaseIterable {
+        case paired, duplicate, preexistingPair, expiredWitness, thirdLink, wrongInode, symlink, extraLeaf, stale, rewrittenHistory
+    }
 
     @Test(arguments: NativeHandoffCase.allCases)
     func nativeWriterChecksPopulatedAppKitReplacement(_ mode: NativeHandoffCase) async throws {
@@ -643,6 +646,15 @@ import Testing
             replacement = root.appending(path: "Original.camstudio.sb-01234567-Fixture")
         }
         let initial = try saveAndReopen(packageWithPhoto(), to: original)
+        let presenter = NativeSaveHandoff(url: original)
+        let reacquire = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+        func beginCoordination() {
+            presenter.relinquishPresentedItem(toWriter: { release in reacquire.withLock { $0 = release } })
+        }
+        if mode != .preexistingPair { beginCoordination() }
+        let initialTicket = presenter.ticket()
+        if mode == .expiredWitness { reacquire.withLock { $0 }?() }
+        defer { reacquire.withLock { $0 }?() }
         try fm.copyItem(at: original, to: replacement)
         let members = try #require(fm.enumerator(atPath: original.path)?.allObjects as? [String])
         for path in members {
@@ -662,6 +674,7 @@ import Testing
         } else if mode == .extraLeaf {
             try Data().write(to: replacement.appending(path: "unexpected"))
         }
+        if mode == .preexistingPair { beginCoordination() }
         let progress = ProgressManager(totalCount: 1)
         let token = mode == .stale ? UUID() : initial.graph.project.saveToken
         let next: ProjectPackage
@@ -676,8 +689,9 @@ import Testing
         } else {
             next = try appendingRevision(to: initial)
         }
+        let ticket = mode == .preexistingPair ? presenter.ticket() : initialTicket
         let snapshot = StudioDocument.Snapshot(package: next, publicationToken: UUID(), openedToken: token,
-                                               documentURL: original)
+                                               documentURL: original, nativeHandoff: ticket)
         if mode == .paired || mode == .duplicate {
             #expect(throws: ProjectPackageIO.Issue.unsafeFile) { try ProjectPackageIO.read(from: original) }
             try await StudioDocument.Writer().write(snapshot: snapshot, to: replacement, previous: nil,
@@ -685,6 +699,7 @@ import Testing
             try expectReopened(next.selecting(head: next.graph.project.headRevisionID, token: snapshot.publicationToken),
                                at: replacement)
             try expectReopened(initial, at: original)
+            #expect(ticket?.claim() == nil)
         } else {
             let live = original.appending(path: "manifest.json")
             let staged = replacement.appending(path: "manifest.json")

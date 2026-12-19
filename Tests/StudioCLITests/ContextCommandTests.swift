@@ -174,6 +174,8 @@ private func canonicalJSON(_ value: Any) throws -> Data {
             let envelope = ContextCommand.context([url.path])
             let wire = try #require(try jsonObject(envelope.encoded())["result"] as? [String: Any])
             #expect(wire["productName"] as? String == "Second Product")
+            let target = try #require(wire["target"] as? [String: Any])
+            #expect(target["saveToken"] as? String == fixture.package.graph.project.saveToken.uuidString)
             #expect(presenter.saveRequests == 0)
             #expect(try Data(contentsOf: saved) == original)
         }
