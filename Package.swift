@@ -28,7 +28,6 @@ let package = Package(
         .testTarget(name: "StudioLoudnessTests", dependencies: ["StudioLoudness"]),
         .testTarget(name: "StudioMediaTests", dependencies: ["StudioMedia"], exclude: ["Evidence", "Fixtures"]),
         .testTarget(name: "StudioProjectTests", dependencies: ["StudioProject", "StudioCore"]),
-        .testTarget(name: "StudioCLITests", dependencies: ["StudioCLI", "StudioProject"]),
         .testTarget(name: "CamStudioTests", dependencies: ["CamStudio"], exclude: ["Evidence"]),
         .testTarget(name: "StudioCLITests", dependencies: ["StudioCLI", "StudioProject", "StudioCore"]),
     ],
