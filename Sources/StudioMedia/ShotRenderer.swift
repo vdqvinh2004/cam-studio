@@ -11,7 +11,15 @@ public enum ShotRenderer {
 
     public enum Mode: Sendable { case photoAndNative, admittedVisuals }
     public enum Issue: Error, Equatable, Sendable {
-        case invalidFrame, invalidVisual, missingPhoto, generatedVisualNotSelected, graphicsUnavailable
+        case invalidFrame, invalidTime, invalidVisual, missingPhoto, generatedVisualNotSelected, graphicsUnavailable
+    }
+
+    /// Guarded preview output: the final graded 1080 x 1920 image plus the requested normalized
+    /// shot time and the zero-based frame sampled relative to the shot.
+    public struct PreviewFrame: Sendable {
+        public let image: CGImage
+        public let time: Double
+        public let frame: Int
     }
 
     public struct Prepared: Sendable {
@@ -49,6 +57,23 @@ public enum ShotRenderer {
 
         private func renderScene(_ state: SceneRenderer.Prepared, at frame: Int) throws -> CGImage {
             try state.render(at: sceneTime(at: frame))
+        }
+
+        /// Guarded one-frame preview for `render preview`: map the normalized shot time to the
+        /// nearest actual frame (ties toward later, single-frame shot uses 0), then draw through
+        /// the production shot clock and grade path.
+        public func previewFrame(time: Double = 0.5,
+                                 shotClock: SceneDeadline.ShotClock = SceneDeadline.ShotClock()) async throws -> PreviewFrame {
+            try Task.checkCancellation()
+            guard time.isFinite, (0...1).contains(time) else { throw Issue.invalidTime }
+            guard scene != nil else { throw Issue.invalidVisual }
+            let count = shot.range.end - shot.range.start
+            let relative = count <= 1 ? 0 : Int((time * Double(count - 1)).rounded())
+            let image = try await guardedSceneImage(at: shot.range.start + relative, shotClock: shotClock)
+            try Task.checkCancellation()
+            let graded = try graded(image)
+            try Task.checkCancellation()
+            return PreviewFrame(image: graded, time: time, frame: relative)
         }
 
         /// Production frame path: pre-draw cost gate and cooperative deadline/watchdog with the live clock.
