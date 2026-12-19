@@ -79,6 +79,44 @@ public enum ReviewAudio {
         }
     }
 
+    /// Resolve canonical Core cues through the verified catalog, validating closed tags, fixed gains,
+    /// canonical order, cut bounds and clip fit before any mixing.
+    public static func effectCues(_ cues: [SoundEffectCue], catalog: SoundEffectCatalog) throws -> [EffectCue] {
+        guard cues.count <= EpisodeAudio.maxCues else { throw Issue.timingConflict }
+        let order = Dictionary(uniqueKeysWithValues: SoundEffectTag.allCases.enumerated().map { ($1, $0) })
+        var previous: (start: Int, rank: Int)?
+        var digestByTag: [SoundEffectTag: String] = [:]
+        var resolved: [EffectCue] = []
+        resolved.reserveCapacity(cues.count)
+        for cue in cues {
+            guard let entry = catalog.entry(for: cue.tag), cue.assetDigest == entry.asset.asset.digest else {
+                throw Issue.wrongAsset
+            }
+            guard cue.gain.isFinite, abs(cue.gain - SoundEffectPlanner.gain(for: cue.tag)) <= 1e-9,
+                  cue.startSample >= 0, cue.startSample < sampleCount,
+                  entry.frames > 0, cue.startSample + entry.frames <= sampleCount else {
+                throw Issue.timingConflict
+            }
+            let rank = order[cue.tag] ?? 0
+            if let previous, cue.startSample < previous.start
+                || (cue.startSample == previous.start && rank < previous.rank) {
+                throw Issue.timingConflict
+            }
+            previous = (cue.startSample, rank)
+            if let existing = digestByTag[cue.tag], existing != cue.assetDigest { throw Issue.wrongAsset }
+            digestByTag[cue.tag] = cue.assetDigest
+            resolved.append(EffectCue(asset: entry.asset, startSample: cue.startSample, gain: Float(cue.gain)))
+        }
+        return resolved
+    }
+
+    public static func mix(edition: CutEdition, narration: MediaAdmission.Admitted,
+                           music: MediaAdmission.Admitted?, effects: [SoundEffectCue],
+                           catalog: SoundEffectCatalog) throws -> Mix {
+        try mix(edition: edition, narration: narration, music: music,
+                effects: try effectCues(effects, catalog: catalog))
+    }
+
     public static func mix(edition: CutEdition, narration: MediaAdmission.Admitted,
                            music: MediaAdmission.Admitted?, effects: [EffectCue] = []) throws -> Mix {
         try requireVoice(narration, for: edition)

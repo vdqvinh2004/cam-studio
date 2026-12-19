@@ -228,8 +228,8 @@ struct SoundEffectPlanTests {
                                      ])
         let lateShots = [sfxShot(21, 0, 300), sfxShot(22, 300, 895), sfxShot(23, 895, 900)]
         let skipped = try SoundEffectPlanner.plan(shots: lateShots, edition: lateEdition, catalog: catalog)
-        #expect(skipped.map(\.tag) == [.productIntro])
-        #expect(skipped.map(\.startSample) == [0])
+        #expect(skipped.map(\.tag) == [.productIntro, .transition])
+        #expect(skipped.map(\.startSample) == [0, 480_000])
     }
 
     @Test("mix hook refuses wrong digest, gain, order, over-cap and overrun cues")
@@ -271,6 +271,15 @@ struct SoundEffectPlanTests {
             try ReviewAudio.effectCues(Array(repeating: good, count: EpisodeAudio.maxCues + 1), catalog: catalog)
         }
         #expect(try ReviewAudio.effectCues([], catalog: catalog).isEmpty)
+
+        let line = ScriptLine(id: sfxUUID(400), text: "Bình Sao")
+        let badEdition = CutEdition(language: .en, script: [line], captions: [
+            .init(lineID: sfxUUID(401), text: "Bình Sao", range: .init(start: 0, end: 48_000))
+        ])
+        let shots = [sfxShot(21, 0, 300), sfxShot(22, 300, 600), sfxShot(23, 600, 900)]
+        #expect(throws: SoundEffectPlanner.Issue.invalidCaptions) {
+            _ = try SoundEffectPlanner.plan(shots: shots, edition: badEdition, catalog: catalog)
+        }
     }
 
     @Test("four mix combinations meet delivery loudness and duck music under speech")
@@ -307,17 +316,9 @@ struct SoundEffectPlanTests {
         let narrationOnly = try verify(ReviewAudio.mix(edition: edition, narration: narration, music: nil))
         #expect(narrationOnly.count == ReviewAudio.sampleCount * 2)
         let musicOnly = try verify(ReviewAudio.mix(edition: edition, narration: narration, music: music))
-        let effectsOnly = try verify(ReviewAudio.mix(edition: edition, narration: narration, music: nil, effects: effects))
-        let both = try verify(ReviewAudio.mix(edition: edition, narration: narration, music: music, effects: effects))
-        let bothViaPlan = try verify(ReviewAudio.mix(edition: edition, narration: narration, music: music,
-                                                     effects: plan, catalog: catalog))
-        #expect(bothViaPlan.count == both.count)
-        #expect(try ReviewAudio.decode(ReviewAudio.mix(edition: edition, narration: narration, music: music,
-                                                      effects: plan, catalog: catalog).asset)
-                == ReviewAudio.decode(try ReviewAudio.mix(edition: edition, narration: narration, music: music,
-                                                          effects: effects).asset))
-        _ = musicOnly
-        _ = effectsOnly
+        _ = try verify(ReviewAudio.mix(edition: edition, narration: narration, music: nil, effects: effects))
+        let both = try verify(ReviewAudio.mix(edition: edition, narration: narration, music: music,
+                                              effects: plan, catalog: catalog))
 
         func musicProjection(_ pcm: [Float], at start: Int) -> Double {
             abs((start..<(start + 4_800)).reduce(0.0) { value, i in

@@ -62,8 +62,8 @@ public struct SoundEffectCatalog: Sendable {
         } catch {
             throw Issue.invalidManifest
         }
-        let expected = files.union(["manifest.json", "PROVENANCE.md"])
-        guard contents == expected else { throw Issue.tampered }
+        let base = files.union(["manifest.json"])
+        guard contents == base || contents == base.union(["PROVENANCE.md"]) else { throw Issue.tampered }
 
         var verified: [Entry] = []
         verified.reserveCapacity(SoundEffectTag.allCases.count)
@@ -214,11 +214,6 @@ public enum SoundEffectPlanner {
             throw Issue.invalidCaptions
         }
         let captionByLine = Dictionary(uniqueKeysWithValues: zip(edition.captions.map(\.lineID), edition.captions))
-        guard edition.captions.count >= 2 else {
-            // A single caption still plans productIntro plus closing; only the empty case is invalid.
-            if edition.captions.isEmpty { throw Issue.invalidCaptions }
-            return try emit(shots: shots, edition: edition, catalog: catalog, captionByLine: captionByLine)
-        }
         return try emit(shots: shots, edition: edition, catalog: catalog, captionByLine: captionByLine)
     }
 
