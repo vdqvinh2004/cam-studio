@@ -57,7 +57,7 @@ write only their own evidence file (and fixtures where named); no `Sources/` cha
   a live call; record verdict, exact EN/VI wording and any needed contract edit in
   `specs/004-audio-production/evidence/R-04-score-consent.md`, and update only the consent section of
   [contracts/score-and-sfx.md](contracts/score-and-sfx.md) if confirmed (FR-006, FR-012).
-- [ ] T004 [P] (Media) Recording/caption timing spike: with synthetic WAV/AIFF line files and stored helper
+- [x] T004 [P] (Media) Recording/caption timing spike: with synthetic WAV/AIFF line files and stored helper
   `narration.wav`/`timing.json`, prove decode→48 kHz stereo frames→concatenation→`AudioSampleRange`→`ReviewAudio.captions`
   →SRT milliseconds, including wrong count, empty/short line, >30 s totals and Vietnamese text. Record exact
   fixture inputs, measured frames/ranges, expected SRT and chosen bounds in
