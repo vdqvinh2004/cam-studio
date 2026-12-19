@@ -51,6 +51,10 @@ package enum CLIDispatch {
             return ContextCommand.context(route.arguments)
         case "scene schema":
             return ContextCommand.schema(route.arguments)
+        case "scene validate":
+            return SceneCommands.validate(route.arguments)
+        case "scene lint":
+            return SceneCommands.lint(route.arguments)
         default:
             return .failure(.internalFailure)
         }
