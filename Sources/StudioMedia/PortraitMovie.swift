@@ -11,6 +11,8 @@ enum PortraitMovie {
     typealias Issue = ReviewExport.Issue
     static let fps = Int32(Episode.framesPerSecond)
     static let size = CGSize(width: ShotRenderer.width, height: ShotRenderer.height)
+    /// A local sample read should finish well under a second; a longer wait means the media server stalled.
+    static let readStallTimeout: Duration = .seconds(30)
     private static let outputSettings: [String: any Sendable] = [
         AVVideoCodecKey: AVVideoCodecType.h264,
         AVVideoWidthKey: ShotRenderer.width, AVVideoHeightKey: ShotRenderer.height,
@@ -271,26 +273,119 @@ enum PortraitMovie {
         }
     }
 
-    private final class FrameReader {
+    private final class FrameReader: @unchecked Sendable {
+        typealias Sample = CMReadySampleBuffer<CMSampleBuffer.DynamicContent>
         private let reader: AVAssetReader
-        private let provider: AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>>
+        private let output: AVAssetReaderTrackOutput
+        private let queue = DispatchQueue(label: "CamStudio.PortraitMovie.FrameReader")
+        private let stallTimeout: Duration
 
-        init(_ file: URL) async throws {
+        init(_ file: URL, stallTimeout: Duration = PortraitMovie.readStallTimeout) async throws {
             let asset = AVURLAsset(url: file)
-            let tracks = try await asset.loadTracks(withMediaType: .video)
-            guard tracks.count == 1, let track = tracks.first, try await track.load(.naturalSize) == size,
-                  try await track.load(.preferredTransform) == .identity else { throw Issue.decodeFailed }
-            reader = try AVAssetReader(asset: asset)
+            let tracks: [AVAssetTrack]
+            do { tracks = try await asset.loadTracks(withMediaType: .video) }
+            catch is CancellationError { throw CancellationError() }
+            catch { throw Issue.decodeFailed }
+            guard tracks.count == 1, let track = tracks.first else { throw Issue.decodeFailed }
+            let naturalSize: CGSize, transform: CGAffineTransform
+            do {
+                naturalSize = try await track.load(.naturalSize)
+                transform = try await track.load(.preferredTransform)
+            } catch is CancellationError { throw CancellationError() }
+            catch { throw Issue.decodeFailed }
+            guard naturalSize == size, transform == .identity else { throw Issue.decodeFailed }
+            let reader: AVAssetReader
+            do { reader = try AVAssetReader(asset: asset) }
+            catch { throw Issue.decodeFailed }
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
             guard reader.canAdd(output) else { throw Issue.decodeFailed }
-            provider = reader.outputProvider(for: output)
-            try reader.start()
+            reader.add(output)
+            do { try reader.start() }
+            catch { throw Issue.decodeFailed }
+            guard reader.status == .reading else { throw Issue.decodeFailed }
+            self.reader = reader
+            self.output = output
+            self.stallTimeout = stallTimeout
         }
 
         deinit { reader.cancelReading() }
 
-        func next() async throws -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent>? {
-            try await provider.next()
+        func next() async throws -> Sample? {
+            let reader = UncheckedSendable(value: reader)
+            let output = UncheckedSendable(value: output)
+            return try await PortraitMovie.boundedRead(queue: queue, stallTimeout: stallTimeout,
+                cancel: { reader.value.cancelReading() }) {
+                guard let sample = output.value.copyNextSampleBuffer() else {
+                    guard reader.value.status == .completed else { throw Issue.decodeFailed }
+                    return nil
+                }
+                guard reader.value.status == .reading || reader.value.status == .completed else {
+                    throw Issue.decodeFailed
+                }
+                return CMReadySampleBuffer(unsafeBuffer: sample)
+            }
+        }
+    }
+
+    /// Runs a blocking AVAssetReader read off the cooperative pool and fails at the deadline
+    /// (or on task cancellation) even if `copyNextSampleBuffer` never wakes.
+    static func boundedRead<Value: Sendable>(queue: DispatchQueue, stallTimeout: Duration,
+        cancel: @escaping @Sendable () -> Void,
+        read: @escaping @Sendable () throws -> Value) async throws -> Value {
+        try Task.checkCancellation()
+        let gate = ReadGate<Value>()
+        let deadline = ContinuousClock.now + stallTimeout
+        let timer = Task.detached(priority: .utility) {
+            do {
+                try await Task.sleep(until: deadline, clock: .continuous)
+                if gate.finish(.failure(Issue.decodeFailed)) { cancel() }
+            } catch {}
+        }
+        defer { timer.cancel() }
+        queue.async {
+            do { gate.finish(.success(try read())) }
+            catch { gate.finish(.failure(error)) }
+        }
+        let value = try await withTaskCancellationHandler {
+            try await gate.wait()
+        } onCancel: {
+            if gate.finish(.failure(CancellationError())) { cancel() }
+        }
+        try Task.checkCancellation()
+        return value
+    }
+
+    private final class ReadGate<Value: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Value, Error>?
+        private var result: Result<Value, Error>?
+
+        @discardableResult
+        func finish(_ result: Result<Value, Error>) -> Bool {
+            lock.lock()
+            guard self.result == nil else { lock.unlock(); return false }
+            if let continuation {
+                self.continuation = nil
+                lock.unlock()
+                continuation.resume(with: result)
+            } else {
+                self.result = result
+                lock.unlock()
+            }
+            return true
+        }
+
+        func wait() async throws -> Value {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.lock()
+                if let result {
+                    lock.unlock()
+                    continuation.resume(with: result)
+                } else {
+                    self.continuation = continuation
+                    lock.unlock()
+                }
+            }
         }
     }
 
@@ -483,7 +578,8 @@ enum PortraitMovie {
         return CMReadySampleBuffer(unsafeBuffer: sample)
     }
 
-    static func check(_ url: URL, frameCount: Int, hasAudio: Bool) async throws {
+    static func check(_ url: URL, frameCount: Int, hasAudio: Bool,
+                      stallTimeout: Duration = PortraitMovie.readStallTimeout) async throws {
         let bytes = try MediaAdmission.readRegularFile(url, byteLimit: ReviewExport.maximumMovieBytes)
         try LocalMovieBoxes.validate(bytes, trackCount: hasAudio ? 2 : 1)
         let asset = AVURLAsset(url: url)
@@ -507,7 +603,7 @@ enum PortraitMovie {
                   let stream = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
                   stream.mSampleRate == Double(ReviewAudio.sampleRate), stream.mChannelsPerFrame == 2 else { throw Issue.decodeFailed }
         }
-        let reader = try await FrameReader(url)
+        let reader = try await FrameReader(url, stallTimeout: stallTimeout)
         var count = 0
         while let sample = try await reader.next() {
             try Task.checkCancellation()
