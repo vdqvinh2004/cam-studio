@@ -13,14 +13,23 @@ struct ProviderTranscript: Sendable {
     let stderrSummary: String?
 }
 
+struct ProcessClock: Sendable {
+    let now: @Sendable () -> SuspendingClock.Instant
+
+    static let live = ProcessClock(now: { .now })
+}
+
 struct ProviderProcess: Sendable {
     static let killGrace: Duration = .seconds(1)
     let storage: URL
     private let confirmCleanup: @Sendable (pid_t) -> Bool
+    private let clock: ProcessClock
 
-    init(storage: URL, confirmCleanup: @escaping @Sendable (pid_t) -> Bool = { _ in true }) {
+    init(storage: URL, confirmCleanup: @escaping @Sendable (pid_t) -> Bool = { _ in true },
+         clock: ProcessClock = .live) {
         self.storage = storage
         self.confirmCleanup = confirmCleanup
+        self.clock = clock
     }
 
     func run(_ operation: ProviderOperation, consent: ProviderConsent, command: ProcessCommand,
@@ -63,8 +72,8 @@ struct ProviderProcess: Sendable {
         let stdin = Data(operation.prompt.utf8.prefix(65_537))
         guard !stdin.isEmpty, stdin.count <= 65_536 else { throw .invalidOutput }
         // Suspending clock excludes Mac sleep so a sleeping host neither consumes the provider deadline nor inflates duration.
-        let deadline = SuspendingClock.now.advanced(by: min(timeout ?? operation.route.capability.timeout,
-                                                             operation.route.capability.timeout))
+        let deadline = clock.now().advanced(by: min(timeout ?? operation.route.capability.timeout,
+                                                    operation.route.capability.timeout))
         let admission = try Admission(storage: storage)
         // close() alone keeps the flock while another thread's concurrent posix_spawn briefly shares the fd table.
         defer { flock(admission.fd, LOCK_UN); close(admission.fd) }
@@ -80,14 +89,14 @@ struct ProviderProcess: Sendable {
         guard command.executable.matchesCurrentFile(),
               command.native?.matchesRuntime(command.executable) != false else { throw .notCleared }
         guard !Task.isCancelled else { throw .cancelled }
-        guard SuspendingClock.now < deadline else { throw .timeout }
+        guard clock.now() < deadline else { throw .timeout }
         guard let boot = SystemProcess.bootSession(),
               admission.persistClaimed(attempt: attempt, boot: boot) else { throw .ownershipUncertain }
 
         let pid: pid_t
         do throws(ProviderFailure) {
             guard !Task.isCancelled else { throw .cancelled }
-            guard SuspendingClock.now < deadline else { throw .timeout }
+            guard clock.now() < deadline else { throw .timeout }
             pid = try pipes.spawn(command, in: scratch)
         } catch {
             // No child PID was returned; nothing can still own this admission.
@@ -96,7 +105,7 @@ struct ProviderProcess: Sendable {
         }
         // The spawn starts suspended: record its process group and leader start time before the provider can run.
         let stopUnrecorded = { () -> Bool in
-            let stopped = pipes.stopAndReap(pid)
+            let stopped = pipes.stopAndReap(pid, clock: clock)
             safeToRemoveScratch = stopped
             return stopped && admission.persistReleased()
         }
@@ -118,18 +127,18 @@ struct ProviderProcess: Sendable {
         spawned = true
         consent.reportSpawned()
         progress(.running)
-        let result = pipes.collect(pid, input: stdin, until: deadline, progress: progress)
-        guard pipes.stopAndReap(pid), confirmCleanup(pid) else {
+        let result = pipes.collect(pid, input: stdin, until: deadline, clock: clock, progress: progress)
+        guard pipes.stopAndReap(pid, clock: clock), confirmCleanup(pid) else {
             safeToRemoveScratch = false
             throw .unknownCompletion
         }
         guard admission.persistReleased() else { throw .ownershipUncertain }
         guard !Task.isCancelled else { throw .cancelled }
         let transcript = try result.get()
-        guard SuspendingClock.now < deadline else { throw .timeout }
+        guard clock.now() < deadline else { throw .timeout }
         let artifact = finish(transcript, scratch)
         guard !Task.isCancelled else { throw .cancelled }
-        guard SuspendingClock.now < deadline else { throw .timeout }
+        guard clock.now() < deadline else { throw .timeout }
         return try artifact.get()
     }
 }
@@ -685,12 +694,12 @@ private final class JobPipes {
         return pid
     }
 
-    func collect(_ pid: pid_t, input: Data, until deadline: SuspendingClock.Instant,
+    func collect(_ pid: pid_t, input: Data, until deadline: SuspendingClock.Instant, clock: ProcessClock,
                  progress: (ProviderProgress) -> Void) -> Result<ProviderTranscript, ProviderFailure> {
         var output = Data(), lineSize = 0, sent = 0
         var sawStderr = false
         var buffer = [UInt8](repeating: 0, count: 8192)
-        while !Task.isCancelled && SuspendingClock.now < deadline {
+        while !Task.isCancelled && clock.now() < deadline {
             let status = terminalStatus(pid)
             if case .failure = status { return .failure(.unknownCompletion) }
             if ends[2] == -1, ends[4] == -1, case .success(let exit?) = status {
@@ -737,13 +746,13 @@ private final class JobPipes {
         return .failure(Task.isCancelled ? .cancelled : .timeout)
     }
 
-    func stopAndReap(_ pid: pid_t) -> Bool {
+    func stopAndReap(_ pid: pid_t, clock: ProcessClock) -> Bool {
         closeEnd(1)
         // In production, each qualified runtime must prove that owned children cannot leave this group.
         guard pid > 1 else { return false }
-        let limit = SuspendingClock.now.advanced(by: ProviderProcess.killGrace)
+        let limit = clock.now().advanced(by: ProviderProcess.killGrace)
         var buffer = [UInt8](repeating: 0, count: 8192)
-        while SuspendingClock.now < limit {
+        while clock.now() < limit {
             for index in [2, 4] where ends[index] >= 0 {
                 if read(ends[index], &buffer, buffer.count) == 0 { closeEnd(index) }
             }

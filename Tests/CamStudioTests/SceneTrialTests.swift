@@ -111,10 +111,12 @@ struct SceneTrialRunner: Sendable {
     let output: URL
     let range: ClosedRange<Int>?
     let rerun: Bool
+    let clock: ProcessClock
 
     init(style: StyleRelease.Style, route: ProviderRoute, identity: ProviderCLIIdentity,
          authorization: ProviderAuthorization, authoring: SceneAuthoring, prompts: [String],
-         promptSetDigest: String, output: URL, range: ClosedRange<Int>? = nil, rerun: Bool = false) {
+         promptSetDigest: String, output: URL, range: ClosedRange<Int>? = nil, rerun: Bool = false,
+         clock: ProcessClock = .live) {
         self.style = style
         self.route = route
         self.identity = identity
@@ -125,6 +127,7 @@ struct SceneTrialRunner: Sendable {
         self.output = output
         self.range = range
         self.rerun = rerun
+        self.clock = clock
     }
 
     private static func inputs(for prompt: String) -> ScenePromptInputs {
@@ -268,7 +271,7 @@ struct SceneTrialRunner: Sendable {
                 operation = revise
             }
 
-            let started = SuspendingClock.now
+            let started = clock.now()
             let outcome: Result<SceneV1, ProviderFailure>
             switch purpose {
             case .sceneDraft:
@@ -280,7 +283,7 @@ struct SceneTrialRunner: Sendable {
             default:
                 outcome = .failure(.denied)
             }
-            let elapsed = started.duration(to: SuspendingClock.now)
+            let elapsed = started.duration(to: clock.now())
             let duration = Self.milliseconds(elapsed)
             durations.append(duration)
 
@@ -409,6 +412,26 @@ struct SceneTrialRunner: Sendable {
     }
 }
 
+private final class TrialProcessClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private let base = SuspendingClock.now
+    private var offset: Duration = .zero
+
+    var clock: ProcessClock {
+        ProcessClock(now: { [self] in lock.withLock { base.advanced(by: offset) } })
+    }
+
+    func advance(by duration: Duration) { lock.withLock { offset += duration } }
+}
+
+private final class TrialSignal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var signaled = false
+
+    var isSignaled: Bool { lock.withLock { signaled } }
+    func signal() { lock.withLock { signaled = true } }
+}
+
 @Suite("Scene trials (T073)")
 struct SceneTrialTests {
     private final class Sandbox {
@@ -433,10 +456,10 @@ struct SceneTrialTests {
         }
 
         func configure(route: ProviderRoute, child: URL, version: String = "0.179.0",
-                       timeout: Duration? = nil) throws
+                       timeout: Duration? = nil, clock: ProcessClock = .live) throws
             -> (authoring: SceneAuthoring, identity: ProviderCLIIdentity, authorization: ProviderAuthorization) {
             let inspected = try #require(ExecutableIdentity.inspect(child))
-            let process = ProviderProcess(storage: root)
+            let process = ProviderProcess(storage: root, clock: clock)
             let store = RuntimeQualificationStore(storage: root)
             let installation = RuntimeInstallation(executable: inspected, version: version, native: nil)
             #expect(store.record(installation, for: route))
@@ -682,6 +705,7 @@ struct SceneTrialTests {
     func timeoutContinuesWithNextPrompt() async throws {
         let sandbox = try Sandbox()
         let count = sandbox.path("calls")
+        let slowStarted = sandbox.path("slow-started")
         let route = try #require(ProviderRoute(provider: .codex, capability: .scene))
         let reply = sandbox.path("clean.jsonl")
         try Self.replyFile(reply, scene: SceneFixture.clean(style: .pixel))
@@ -690,26 +714,41 @@ struct SceneTrialTests {
             prompt=$(/bin/cat)
             printf 'x\\n' >> '\(count.path)'
             case "$prompt" in
-              *slow*) /bin/sleep 5 ;;
+              *slow*) : > '\(slowStarted.path)'; /bin/sleep 30 ;;
               *) /bin/cat '\(reply.path)' ;;
             esac
             """)
-        let configured = try sandbox.configure(route: route, child: child, timeout: .milliseconds(500))
+        let clock = TrialProcessClock()
+        let configured = try sandbox.configure(route: route, child: child, timeout: .milliseconds(500),
+                                               clock: clock.clock)
         let output = sandbox.path("evidence.json")
         let runner = SceneTrialRunner(style: .pixel, route: route, identity: configured.identity,
                                       authorization: configured.authorization, authoring: configured.authoring,
                                       prompts: ["slow prompt", "fast prompt"], promptSetDigest: "fixture-digest",
-                                      output: output)
-        let evidence = try await runner.run()
+                                      output: output, clock: clock.clock)
+        let finished = TrialSignal()
+        let invocation = Task {
+            defer { finished.signal() }
+            return try await runner.run()
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+        while !FileManager.default.fileExists(atPath: slowStarted.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(FileManager.default.fileExists(atPath: slowStarted.path))
+        #expect(!finished.isSignaled)
+        clock.advance(by: .milliseconds(500))
+        let evidence = try await invocation.value
         #expect(evidence.stopped == nil)
         #expect(evidence.firstTryValid == 1 && evidence.withinCapValid == 1 && evidence.totalCalls == 2)
         let slow = try #require(evidence.perPrompt.first)
         #expect(slow.attempted && slow.callsUsed == 1 && slow.stopped == "timeout")
         #expect(slow.refusalReasons == ["timeout"])
         #expect(slow.attempts.map(\.purpose) == ["sceneDraft"])
-        #expect(try #require(slow.durationsMs.first) <= 1_500)
+        #expect(slow.durationsMs == [500])
         let fast = try #require(evidence.perPrompt.last)
         #expect(fast.attempted && fast.firstTryValid && fast.withinCapValid && fast.callsUsed == 1)
+        #expect(fast.durationsMs == [0])
         #expect(try String(contentsOf: count, encoding: .utf8).split(separator: "\n").count == 2)
         #expect(try JSONDecoder().decode(SceneTrialEvidence.self, from: Data(contentsOf: output)) == evidence)
     }

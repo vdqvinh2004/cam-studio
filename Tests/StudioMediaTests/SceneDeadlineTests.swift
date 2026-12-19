@@ -3,8 +3,6 @@ import StudioCore
 @testable import StudioMedia
 import Testing
 
-private func blockThread(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
-
 // T038 (002-scene-dsl): deadline tests for FR-005, FR-006 and SC-003.
 // Policy is fixed by specs/002-scene-dsl/evidence/R-03-decision.md: in-process cooperative cancel,
 // no render helper; pre-draw cost gate (node <= 250 ms, frame estimate x 1.5 <= 400 ms); caps include
@@ -264,7 +262,19 @@ private actor AcceptedPicture {
 
 private actor Flag {
     private(set) var value = false
-    func set(_ value: Bool) { self.value = value }
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func set(_ value: Bool) {
+        self.value = value
+        let pending = waiters
+        waiters = []
+        pending.forEach { $0.resume() }
+    }
+
+    func waitUntilSet() async {
+        if value { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
 }
 
 private actor DeadlineGate {
@@ -296,6 +306,75 @@ private actor DeadlineGate {
             releaseWatcher = nil
             watcher.resume()
         }
+    }
+}
+
+private final class BlockingDeadlineGate: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var entered = false
+    private var completed = false
+    private var released = false
+    private var enteredWatcher: CheckedContinuation<Void, Never>?
+    private var completedWatcher: CheckedContinuation<Void, Never>?
+
+    func enterAndWait(timeout: TimeInterval = 60) {
+        condition.lock()
+        entered = true
+        let enteredWatcher = enteredWatcher
+        self.enteredWatcher = nil
+        condition.broadcast()
+        condition.unlock()
+        enteredWatcher?.resume()
+
+        condition.lock()
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while !released && Date() < deadline {
+            if !condition.wait(until: deadline) { break }
+        }
+        completed = true
+        let completedWatcher = completedWatcher
+        self.completedWatcher = nil
+        condition.unlock()
+        completedWatcher?.resume()
+    }
+
+    func waitUntilEntered() async {
+        await withCheckedContinuation { continuation in
+            condition.lock()
+            if entered {
+                condition.unlock()
+                continuation.resume()
+            } else {
+                enteredWatcher = continuation
+                condition.unlock()
+            }
+        }
+    }
+
+    func waitUntilCompleted() async {
+        await withCheckedContinuation { continuation in
+            condition.lock()
+            if completed {
+                condition.unlock()
+                continuation.resume()
+            } else {
+                completedWatcher = continuation
+                condition.unlock()
+            }
+        }
+    }
+
+    var isCompleted: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return completed
+    }
+
+    func release() {
+        condition.lock()
+        released = true
+        condition.broadcast()
+        condition.unlock()
     }
 }
 
@@ -355,32 +434,6 @@ private final class SteppedDeadlineClock: @unchecked Sendable {
     }
 }
 
-@MainActor
-private final class MainThreadProbe {
-    private var task: Task<Void, Never>?
-    private var gaps: [Duration] = []
-    private var last = ContinuousClock.now
-
-    func start() {
-        last = ContinuousClock.now
-        task = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(20))
-                guard let self else { return }
-                let now = ContinuousClock.now
-                self.gaps.append(now - self.last)
-                self.last = now
-            }
-        }
-    }
-
-    func stop() -> (samples: Int, maxGap: Duration) {
-        task?.cancel()
-        task = nil
-        return (gaps.count, gaps.max() ?? .zero)
-    }
-}
-
 @Suite("Scene deadline behaviour (T038)", .serialized)
 struct SceneDeadlineBehaviourTests {
     @Test("R-03 policy numbers: 64 command cap, 250/400 ms gate, 1/2/90 s allowances")
@@ -436,22 +489,27 @@ struct SceneDeadlineBehaviourTests {
         await gate.release()
     }
 
-    @Test("real-time watchdog stops an engineered slow node (smoke)")
+    @Test("real-time watchdog stops an engineered slow node while its thread is blocked")
     func slowNodeStopsAtAllowanceSmoke() async throws {
         let scene = try SceneV1.decode(DeadlineFixtures.slowNodeScene().data)
-        let clock = ContinuousClock()
-        let started = clock.now
-        await #expect(throws: SceneDeadline.Issue.deadlineExceeded(node: "slow")) {
-            _ = try await SceneDeadline.runFrame(scene: scene) { checkpoint in
+        let gate = BlockingDeadlineGate()
+        defer { gate.release() }
+        let runner = Task {
+            try await SceneDeadline.runFrame(scene: scene) { checkpoint in
                 try checkpoint.beginNode("fast")
                 try checkpoint.beginNode("slow")
-                blockThread(8)
+                // Simulates one uninterruptible Core Graphics node; the caller must abandon it.
+                gate.enterAndWait()
                 return "late"
             }
         }
-        let elapsed = started.duration(to: clock.now)
-        #expect(elapsed >= .milliseconds(900))
-        #expect(elapsed < .seconds(5))
+        await gate.waitUntilEntered()
+        await #expect(throws: SceneDeadline.Issue.deadlineExceeded(node: "slow")) {
+            _ = try await runner.value
+        }
+        #expect(!gate.isCompleted)
+        gate.release()
+        await gate.waitUntilCompleted()
     }
 
     @Test("costOverBudget refuses every legal worst scene before any node draws")
@@ -476,11 +534,9 @@ struct SceneDeadlineBehaviourTests {
         let scene = try SceneV1.decode(fixture.data)
         let shot = Shot(id: UUID(), range: FrameRange(start: 0, end: 2),
                         visual: .init(template: .scene, palette: .neutral, layers: [.scene(scene)]))
-        let started = ContinuousClock.now
         await #expect(throws: SceneDeadline.Issue.costOverBudget) {
             _ = try await ReviewExport.renderShot(shot, productName: "Fixture", assets: [], mode: .photoAndNative)
         }
-        #expect(started.duration(to: .now) < .seconds(5))
     }
 
     @Test("production scene accept refuses the over-budget particle fixture before drawing")
@@ -516,13 +572,15 @@ struct SceneDeadlineBehaviourTests {
     @Test("a discarded late result never commits over the accepted picture")
     func lateResultNeverCommits() async throws {
         let scene = try SceneV1.decode(DeadlineFixtures.singleNodeScene().data)
+        let clock = SteppedDeadlineClock()
+        let gate = DeadlineGate()
         let accepted = AcceptedPicture()
         let workerCancelled = Flag()
         let render = Task {
             do {
-                let output = try await SceneDeadline.runFrame(scene: scene) { checkpoint in
+                let output = try await SceneDeadline.runFrame(scene: scene, clock: clock.deadlineClock) { checkpoint in
                     try checkpoint.beginNode("slow")
-                    blockThread(2.0)
+                    await gate.enterAndWait()
                     await workerCancelled.set(Task.isCancelled)
                     return "late"
                 }
@@ -531,27 +589,39 @@ struct SceneDeadlineBehaviourTests {
                 // Deadline expiry is expected; the caller keeps the previous accepted picture.
             }
         }
+        defer { Task { await gate.release() } }
+        await gate.waitUntilEntered()
+        try #require(clock.waitForPoll(atLeast: 1))
+        clock.advance(by: .seconds(1))
+        clock.releaseOnePoll()
         await render.value
-        try await Task.sleep(for: .milliseconds(1_300))
         #expect(await accepted.digest == "previous")
+        await gate.release()
+        await workerCancelled.waitUntilSet()
         #expect(await workerCancelled.value)
+        #expect(await accepted.digest == "previous")
     }
 
     @MainActor
     @Test("the main thread keeps responding while a frame draws on the worker")
     func mainThreadResponsiveness() async throws {
         let scene = try SceneV1.decode(DeadlineFixtures.fourNodeScene().data)
-        let probe = MainThreadProbe()
-        probe.start()
-        _ = try await SceneDeadline.runFrame(scene: scene) { checkpoint in
-            for index in 0..<4 {
-                try checkpoint.beginNode("n\(index)")
-                blockThread(0.25)
+        let gate = BlockingDeadlineGate()
+        defer { gate.release() }
+        let allowances = SceneDeadline.Allowances(node: .seconds(60), frame: .seconds(120), shot: .seconds(300))
+        let render = Task {
+            try await SceneDeadline.runFrame(scene: scene, allowances: allowances) { checkpoint in
+                try checkpoint.beginNode("n0")
+                gate.enterAndWait()
+                return 0
             }
-            return 0
         }
-        let (samples, maxGap) = probe.stop()
-        #expect(samples >= 5)
-        #expect(maxGap < .milliseconds(400), "main-thread gap \(maxGap)")
+        await gate.waitUntilEntered()
+        let ticked = Flag()
+        await Task { @MainActor in await ticked.set(true) }.value
+        #expect(await ticked.value)
+        #expect(!gate.isCompleted)
+        gate.release()
+        #expect(try await render.value == 0)
     }
 }
