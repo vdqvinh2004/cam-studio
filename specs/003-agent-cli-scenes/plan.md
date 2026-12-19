@@ -22,17 +22,17 @@ Add an offline `camstudio` tool for agents working on existing SceneV1 shots, wi
 | Gate | At scope review | After design |
 |---|---|---|
 | I. Native macOS/CamKit | Keep Dock/document workflow | Native approval and conflict recovery, accessible EN/VI labels and keyboard flow. CLI and skill do not replace the UI. |
-| II. User-owned providers and bounded effects | No changes to app-initiated provider gates; constitution is silent on a bundled skill for a user-run agent | **Owner approval required before implementation** to make this boundary explicit. Local helper/broker make zero provider calls, don't run model text, and don't claim to control agent usage. |
+| II. User-owned providers and bounded effects | No changes to app-initiated provider gates | Constitution 2.2.0 distinguishes the user-run agent from app-initiated calls. Local helper/broker make zero provider calls, don't run model text, and don't claim to control agent usage. |
 | III. Rights-clean media | No new import, asset, provider or export | Existing admission remains authoritative; draft success confers no export clearance. |
-| IV. Portable packages, approved canon and scoped regeneration | One user-approved scene replacement; no canon change | Propose explicit cross-process confirmation and safe reconciliation language. Exact disk witness + validated atomic publish; no unrelated change or destructive merge. |
-| V. Evidence | Offline fixtures before live checks | Propose explicit CLI/agent evidence boundary. Fault, process, native and signed-build proof tracked separately. |
+| IV. Portable packages, approved canon and scoped regeneration | One user-approved scene replacement; no canon change | Constitution 2.2.0 requires exact in-app approval and safe reconciliation. Exact disk witness + validated atomic publish; no unrelated change or destructive merge. |
+| V. Evidence | Offline fixtures before live checks | Constitution 2.2.0 requires fixture proof and separate native and signed-build evidence. |
 | Platform and release | No independent CLI updater | Nested helper and skill travel with verified app release; preserve signature, pin and update activity gates. |
 
-No waiver: artifact review can proceed, but T001 blocks implementation until the owner approves and ratifies any necessary amendment separately. Pre-release compliance is rechecked in the final phase.
+T001 records the owner's approval and ratification of [Constitution 2.2.0](../../.specify/memory/constitution.md). T002/T003 remain implementation risk gates. Pre-release compliance is rechecked in the final phase.
 
-## Proposed constitution amendment — owner approval required
+## Constitution amendment 2.2.0 — approved text
 
-Proposed **2.2.0** (minor, adds rules for a new path; no existing gate removed). Do not edit the constitution as part of this feature spec. Text below appends to the named principles; existing text, including II(a)–(c) and provider/style release requirements, stays in force.
+The owner approved this text on 2026-12-19. Version **2.2.0** is a minor amendment for a new path; existing text, including II(a)–(c) and provider/style release requirements, stays in force.
 
 **Principle II — add:**
 
@@ -83,7 +83,7 @@ Package.swift                  # shared target and StudioCLI product; install he
 scripts/{build-app,release}.sh  # bundle, sign nested helper first, verify extracted app/helper/skill
 ```
 
-**Ownership**: Project lane owns `StudioProject` and its test files, app lane owns `Sources/CamStudio`, app tests, build/release manifests and scripts, Media owns `Sources/StudioMedia` and its tests, CLI owns `StudioCLI`, its tests and the skill. The extraction is an explicit one-writer join for moved app files and their test imports. No Providers/Core behavior work in this feature; share any existing private interfaces with minimal visibility changes. Use one shared catalog projection; app route logic remains unchanged. No source or constitution edits belong to this documentation task.
+**Ownership**: Project lane owns `StudioProject` and its test files, app lane owns `Sources/CamStudio`, app tests, build/release manifests and scripts, Media owns `Sources/StudioMedia` and its tests, CLI owns `StudioCLI`, its tests and the skill. The extraction is an explicit one-writer join for moved app files and their test imports. No Providers/Core behavior work in this feature; share any existing private interfaces with minimal visibility changes. Use one shared catalog projection; app route logic remains unchanged. Source work follows the lane tasks; governance changes are recorded separately under T001.
 
 ## Delivery and verification
 

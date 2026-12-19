@@ -15,7 +15,7 @@ description: "Implementation tasks for the SceneV1 agent CLI and skill"
 
 ## Phase 1: Setup and risk gates
 
-- [ ] T001 (Owner) Review and, if approved, ratify the [separate proposed amendment](plan.md#proposed-constitution-amendment--owner-approval-required) through normal governance in `.specify/memory/constitution.md`; record the decision in `specs/003-agent-cli-scenes/evidence/owner-gate.md`. Stop implementation if denied or pending (FR-005, FR-008, FR-010, FR-011).
+- [x] T001 (Owner) Ratify the [approved amendment](plan.md#constitution-amendment-220--approved-text) in `.specify/memory/constitution.md`; record the [owner decision](evidence/owner-gate.md) (FR-005, FR-008, FR-010, FR-011).
 - [ ] T002 [P] (App) After T001, prove the native dirty/clean baseline, undo/autosave and atomic-replacement notification behavior with synthetic `Document` fixtures in `Tests/CamStudioTests/ExternalBaselineSpikeTests.swift`; record pass/block in `specs/003-agent-cli-scenes/evidence/R-03-reload.md`. Do not implement a reload that manufactures a saved state (FR-007, FR-008, SC-005).
 - [ ] T003 [P] (Project) After T001, prove coordinated publication and the final grant/revocation ordering, including before-vs-after-rename error classification, in a local fixture; record the seam and failure cases in `specs/003-agent-cli-scenes/evidence/R-03-publication.md`. Do not assume the old `beforePublish` callback is the atomic gate (FR-005, FR-006, SC-003, SC-004).
 
