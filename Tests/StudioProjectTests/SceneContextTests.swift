@@ -147,7 +147,7 @@ import Testing
         try fixture.withSavedPackage { url in
             let manifest = url.appending(path: "manifest.json")
             let project = fixture.package.graph.project
-            let future = Project(formatVersion: Project.currentFormatVersion + 1, id: project.id,
+            let future = Project(formatVersion: Project.supportedFormatVersions.upperBound + 1, id: project.id,
                                  headRevisionID: project.headRevisionID, saveToken: project.saveToken, episodeIDs: project.episodeIDs)
             try JSONEncoder().encode(future).write(to: manifest)
             #expect(throws: SceneProjectContext.Issue.unsupportedPackage) {

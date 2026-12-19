@@ -418,7 +418,7 @@ private func previewArguments(package: URL, fixture: FlowFixture, shot: UUID, ou
             let manifest = packageURL.appending(path: "manifest.json")
             let original = try Data(contentsOf: manifest)
             let project = fixture.package.graph.project
-            let future = Project(formatVersion: Project.currentFormatVersion + 1, id: project.id,
+            let future = Project(formatVersion: Project.supportedFormatVersions.upperBound + 1, id: project.id,
                                  headRevisionID: project.headRevisionID, saveToken: project.saveToken,
                                  episodeIDs: project.episodeIDs)
             try JSONEncoder().encode(future).write(to: manifest)

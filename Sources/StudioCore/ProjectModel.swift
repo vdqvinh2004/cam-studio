@@ -2,7 +2,10 @@ import CryptoKit
 import Foundation
 
 public struct Project: Codable, Equatable, Sendable {
+    /// Default format for new audio-free packages; audio-bearing packages write `audioFormatVersion`.
     public static let currentFormatVersion = 1
+    public static let audioFormatVersion = 2
+    public static let supportedFormatVersions = 1...2
     public let formatVersion: Int
     public let id: UUID
     public let headRevisionID: UUID
@@ -197,7 +200,7 @@ public struct PackageGraph: Sendable {
     /// disk save token under file coordination. Moving the head for undo is not a history change.
     public func validate(extending previous: PackageGraph? = nil, checkingCancellation: Bool = false) throws {
         if checkingCancellation { try Task.checkCancellation() }
-        guard project.formatVersion == Project.currentFormatVersion else {
+        guard Project.supportedFormatVersions.contains(project.formatVersion) else {
             throw ProjectValidationError.unsupportedFormat(project.formatVersion)
         }
         let revisionsByID = try index(revisions, by: \.id, onDuplicate: .duplicateRevision)

@@ -94,11 +94,11 @@ fixtures. Red tests come first and fail for the intended reason.
 - [x] T009 (Core) After T005: implement `ScoreV1` closed decode/validation, canonical MIDI bounds and JSON schema
   text in `Sources/StudioCore/AudioScore.swift` and `Sources/StudioCore/AudioSchema.swift`; make T005 green
   (FR-007; `ScoreV1.version`, `tempo`, `tracks`, `notes` rows).
-- [ ] T010 (Core) After T006, T009: implement `EpisodeAudio`, `SoundEffectCue`/plan values, `Episode.audio`
+- [x] T010 (Core) After T006, T009: implement `EpisodeAudio`, `SoundEffectCue`/plan values, `Episode.audio`
   legacy-default decoding, `Episode.record` digest inclusion, and `CutPlan` validation/provenance checks in
   `Sources/StudioCore/AudioAssembly.swift` and `Sources/StudioCore/CutPlan.swift`; make T006 green (FR-007,
   FR-009, SC-002, SC-005). Do not implement the compatibility guard before T002 records it.
-- [ ] T011 (Core) After T007, T010: implement the new `setMusic`/`setSoundEffects` edit operations and
+- [x] T011 (Core) After T007, T010: implement the new `setMusic`/`setSoundEffects` edit operations and
   multi-target effect/narration scope resolution in `Sources/StudioCore/ScopedEdit.swift`; make T007 green
   (FR-010, SC-003). Keep existing grade/changeNarrator/replaceScene behavior unchanged.
 

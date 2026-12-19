@@ -2,10 +2,7 @@ import Foundation
 import StudioCore
 import Testing
 
-// T007 (004-audio-production). Existing graph/narrator scope regressions run now. Assertions for
-// `setMusic`/`setSoundEffects`, multi-target effect/narration scope and audio-scoped preservation are
-// compiled out with `AUDIO_SCOPED_EDIT` until T010/T011 add `Episode.audio`, `EpisodeAudio`,
-// `SoundEffectCue` and the new edit operations; T011 removes the flag and disabled traits.
+// T007 (004-audio-production). Audio edit scope, validation and preservation regressions.
 
 private struct ExistingNarratorScopeFixture {
     let head = UUID()
@@ -61,7 +58,6 @@ private struct ExistingNarratorScopeFixture {
     #expect(scope.preservedIDs.isDisjoint(with: scope.affectedIDs))
 }
 
-#if AUDIO_SCOPED_EDIT
 private struct AudioEditFixture {
     let head = UUID()
     let lineID = UUID()
@@ -381,4 +377,3 @@ struct AudioScopedEditTests {
         #expect(scope.preservedIDs.contains(.effect(digest: fixture.effect1.digest)))
     }
 }
-#endif

@@ -179,8 +179,9 @@ extension ProjectPackageReader {
                 $0.deletingLastPathComponent().resolvingSymlinksInPath() == target.deletingLastPathComponent().resolvingSymlinksInPath()
         } ?? false
         let manager = FileManager.default
-        try package.validate(checkingCancellation: true)
-        let next = try package.selecting(head: package.graph.project.headRevisionID, token: publicationToken)
+        let prepared = try package.preparingForWrite()
+        try prepared.validate(checkingCancellation: true)
+        let next = try prepared.selecting(head: prepared.graph.project.headRevisionID, token: publicationToken)
         // A killed writer can leave this private sibling. Only a live writer's rename publishes it.
         let parent = target.deletingLastPathComponent().resolvingSymlinksInPath()
         try Task.checkCancellation()
@@ -215,7 +216,14 @@ extension ProjectPackageReader {
                 previous = try readCoordinated(from: base, includingMedia: false)
             }
         }
-        try write(next, to: staging, base: base, previous: previous, onAssetWrite: onAssetWrite)
+        let finalNext: ProjectPackage
+        if let previous, previous.graph.project.formatVersion > next.graph.project.formatVersion {
+            finalNext = try next.withFormatVersion(previous.graph.project.formatVersion)
+            try finalNext.validate(extending: previous, checkingCancellation: true)
+        } else {
+            finalNext = next
+        }
+        try write(finalNext, to: staging, base: base, previous: previous, onAssetWrite: onAssetWrite)
         try Task.checkCancellation()
         try withDirectory(path: staging.path) { root in
             _ = try scan(root, afterEntry: { try performSync($0, F_FULLFSYNC, sync) })
@@ -258,14 +266,14 @@ extension ProjectPackageReader {
                 guard try manifest(in: live, pairedWith: mirror).saveToken == token else { throw Issue.saveConflict }
                 let previous = try read(in: live, includingMedia: false, pairedWith: mirror, scanned: files)
                 guard previous.graph.project.saveToken == token else { throw Issue.saveConflict }
-                try next.validate(extending: previous, checkingCancellation: true)
+                try finalNext.validate(extending: previous, checkingCancellation: true)
                 try publish(replacing: true, handoff: (live, mirror, base))
             }
-            return next
+            return finalNext
         }
         if let token {
             guard let base, let previous, try manifestCoordinated(at: base).saveToken == token else { throw Issue.saveConflict }
-            try next.validate(extending: previous, checkingCancellation: true)
+            try finalNext.validate(extending: previous, checkingCancellation: true)
         }
         try Task.checkCancellation()
 
@@ -277,7 +285,7 @@ extension ProjectPackageReader {
             }
         }
         try publish(replacing: targetExists)
-        return next
+        return finalNext
     }
 
     private static func write(_ snapshot: ProjectPackage, to root: URL, base: URL?,

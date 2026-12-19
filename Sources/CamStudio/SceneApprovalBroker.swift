@@ -356,7 +356,7 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
         }
 
         guard let (diskIdentity, diskProject) = try? Self.savedManifest(at: physicalPath),
-              diskProject.formatVersion == Project.currentFormatVersion else {
+              Project.supportedFormatVersions.contains(diskProject.formatVersion) else {
             return PrepareRace.failure(.staleBase)
         }
         guard diskProject.id == request.projectID else { return PrepareRace.failure(.confirmationInvalid) }

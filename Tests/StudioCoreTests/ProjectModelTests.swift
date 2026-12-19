@@ -25,11 +25,11 @@ private func fixture() -> (PackageGraph, EpisodeRecord, Asset) {
     try graph.validate()
 
     // Decoding untrusted JSON does not admit a graph; both read and write must validate it.
-    let newer = Project(formatVersion: 2, id: decoded.id, headRevisionID: decoded.headRevisionID,
+    let newer = Project(formatVersion: Project.audioFormatVersion + 1, id: decoded.id, headRevisionID: decoded.headRevisionID,
                         saveToken: decoded.saveToken, episodeIDs: decoded.episodeIDs)
     let candidate = PackageGraph(project: newer, revisions: graph.revisions, episodes: graph.episodes,
                                  canonRevisionIDs: graph.canonRevisionIDs, assets: graph.assets)
-    #expect(throws: ProjectValidationError.unsupportedFormat(2)) { try candidate.validate() }
+    #expect(throws: ProjectValidationError.unsupportedFormat(Project.audioFormatVersion + 1)) { try candidate.validate() }
 }
 
 @Test(arguments: ["formatVersion", "id", "headRevisionID", "saveToken", "episodeIDs"])

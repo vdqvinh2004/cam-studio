@@ -78,10 +78,12 @@ public enum SelectiveRender {
                 ? sceneValidation! : SceneValidator.validate(scene, context: sceneContext, mode: .draft)
             shots[i] = Shot(id: shotID, range: original.range, visual: replacement, renderAssetDigest: output.asset.digest,
                             sceneValidation: report)
+        case .setMusic, .setSoundEffects:
+            throw Issue.scopeChanged
         }
         try Task.checkCancellation()
         let candidate = Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID,
-                                shots: shots, editions: editions)
+                                shots: shots, editions: editions, audio: episode.audio)
         try intent.validateResult(candidate, against: episode, acceptedHead: acceptedHead, assets: records)
         let existing = assets.first(where: { $0.asset.digest == output.asset.digest })
         guard existing.map({ $0 == output }) != false else { throw Issue.scopeChanged }

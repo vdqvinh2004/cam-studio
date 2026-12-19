@@ -263,6 +263,7 @@ public struct CutEdition: Codable, Equatable, Sendable {
 public enum CutPlanError: Error, Equatable, Sendable {
     case invalidBrief, invalidFacts, unverifiedClaim, invalidTimeline, duplicateShot, invalidVisual
     case duplicateAsset, invalidEditions, incompleteEditions, invalidVoice, invalidCaptions, invalidMix
+    case invalidScore, invalidMusic, invalidEffects
     case unexpectedIdentity, unexpectedOutput
 }
 
@@ -288,13 +289,16 @@ public struct Episode: Codable, Equatable, Sendable {
     public let canonRevisionID: UUID
     public let shots: [Shot]
     public let editions: [CutEdition]
+    public let audio: EpisodeAudio?
 
-    public init(id: UUID, brief: ProductBrief, canonRevisionID: UUID, shots: [Shot] = [], editions: [CutEdition] = []) {
+    public init(id: UUID, brief: ProductBrief, canonRevisionID: UUID, shots: [Shot] = [], editions: [CutEdition] = [],
+                audio: EpisodeAudio? = nil) {
         self.id = id
         self.brief = brief
         self.canonRevisionID = canonRevisionID
         self.shots = shots
         self.editions = editions
+        self.audio = audio
     }
 
     package static func decodePackageJSON(_ data: Data, maxBytes: Int) throws -> Self {
@@ -427,9 +431,14 @@ public struct Episode: Codable, Equatable, Sendable {
                 }
             } + [shot.renderAssetDigest].compactMap { $0 }
         }
-        let audio = editions.flatMap { [$0.voice?.assetDigest, $0.mixAssetDigest].compactMap { $0 } }
+        var audioDigests = editions.flatMap { [$0.voice?.assetDigest, $0.mixAssetDigest].compactMap { $0 } }
+        if let audio {
+            if let score = audio.scoreAssetDigest { audioDigests.append(score) }
+            if let music = audio.musicAssetDigest { audioDigests.append(music) }
+            audioDigests.append(contentsOf: audio.effectCues.map(\.assetDigest))
+        }
         return .init(reference: .init(episodeID: id, revisionID: revisionID), canonRevisionID: canonRevisionID,
-                     assetDigests: Set(visuals + audio).sorted())
+                     assetDigests: Set(visuals + audioDigests).sorted())
     }
 
     /// A provider can plan but not choose accepted identities or bind completed outputs.
@@ -452,6 +461,9 @@ public struct Episode: Codable, Equatable, Sendable {
         }
         if let i = shots.firstIndex(where: { $0.renderAssetDigest != nil }) {
             throw .init(.unexpectedOutput, "$.shots[\(i)].renderAssetDigest", "rendered outputs are not allowed in plans")
+        }
+        if audio != nil {
+            throw .init(.unexpectedOutput, "$.audio", "audio bindings are not allowed in plans")
         }
         for (i, edition) in editions.enumerated() {
             let path = "$.editions[\(i)]"
@@ -516,6 +528,9 @@ public struct Episode: Codable, Equatable, Sendable {
             guard assetsByDigest.updateValue(asset, forKey: asset.digest) == nil else {
                 throw .init(.duplicateAsset, "$.selectedAssets[\(i)].digest", "duplicate asset digest")
             }
+        }
+        if let audio {
+            try audio.validate(assets: assetsByDigest, path: "$.audio")
         }
         if requirePairedScriptLines {
             try validatePairedScriptLineIDs(in: editions)

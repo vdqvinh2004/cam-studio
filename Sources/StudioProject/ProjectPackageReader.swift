@@ -25,6 +25,10 @@ package struct ProjectPackage: Sendable {
     package func validate(extending previous: Self? = nil, checkingCancellation: Bool = false) throws {
         if checkingCancellation { try Task.checkCancellation() }
         try graph.validate(extending: previous?.graph, checkingCancellation: checkingCancellation)
+        if graph.project.formatVersion == Project.currentFormatVersion,
+           episodes.values.contains(where: { $0.audio != nil }) {
+            throw ProjectValidationError.unsupportedFormat(graph.project.formatVersion)
+        }
         if checkingCancellation { try Task.checkCancellation() }
         try graph.validateCanon(canon, extending: previous?.canon ?? [], checkingCancellation: checkingCancellation)
         guard episodes.count == graph.episodes.count else { throw ProjectPackageReader.Issue.invalidLayout }
@@ -52,10 +56,34 @@ package struct ProjectPackage: Sendable {
         guard let revision = graph.revisions.first(where: { $0.id == head }) else {
             throw ProjectValidationError.missingHead
         }
-        let project = Project(id: graph.project.id, headRevisionID: head, saveToken: token ?? graph.project.saveToken,
+        let project = Project(formatVersion: graph.project.formatVersion, id: graph.project.id, headRevisionID: head,
+                              saveToken: token ?? graph.project.saveToken,
                               episodeIDs: revision.snapshot.episodes.map(\.episodeID))
         return Self(graph: PackageGraph(project: project, revisions: graph.revisions, episodes: graph.episodes,
                                        canonRevisionIDs: graph.canonRevisionIDs, assets: graph.assets), media: media, episodes: episodes, canon: canon)
+    }
+
+    package func withFormatVersion(_ version: Int) throws -> Self {
+        guard Project.supportedFormatVersions.contains(version) else {
+            throw ProjectValidationError.unsupportedFormat(version)
+        }
+        guard version != graph.project.formatVersion else { return self }
+        let project = graph.project
+        let updated = Project(formatVersion: version, id: project.id, headRevisionID: project.headRevisionID,
+                              saveToken: project.saveToken, episodeIDs: project.episodeIDs)
+        return Self(graph: PackageGraph(project: updated, revisions: graph.revisions, episodes: graph.episodes,
+                                       canonRevisionIDs: graph.canonRevisionIDs, assets: graph.assets),
+                    media: media, episodes: episodes, canon: canon)
+    }
+
+    package func preparingForWrite() throws -> Self {
+        guard Project.supportedFormatVersions.contains(graph.project.formatVersion) else {
+            throw ProjectValidationError.unsupportedFormat(graph.project.formatVersion)
+        }
+        let version = graph.project.formatVersion == Project.currentFormatVersion
+            && episodes.values.contains(where: { $0.audio != nil })
+            ? Project.audioFormatVersion : graph.project.formatVersion
+        return try withFormatVersion(version)
     }
 }
 
@@ -82,7 +110,7 @@ extension ProjectPackage {
             }
             if changed {
                 updated[reference] = Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID,
-                                             shots: shots, editions: episode.editions)
+                                             shots: shots, editions: episode.editions, audio: episode.audio)
             }
         }
         episodes = updated
@@ -169,7 +197,7 @@ package enum ProjectPackageReader {
             try decoder.decode(type, from: contents(at: path, in: root, sizes: files, pairedWith: mirror))
         }
         let project = try decode(Project.self, "manifest.json")
-        guard project.formatVersion == Project.currentFormatVersion else {
+        guard Project.supportedFormatVersions.contains(project.formatVersion) else {
             throw Issue.unsupportedVersion
         }
         let assets = try decode([Asset].self, "assets/manifest.json")
@@ -201,6 +229,10 @@ package enum ProjectPackageReader {
             default: continue
             }
             consumed.insert(path)
+        }
+        if project.formatVersion == Project.currentFormatVersion,
+           episodes.values.contains(where: { $0.audio != nil }) {
+            throw Issue.unsupportedVersion
         }
         let graph = PackageGraph(project: project, revisions: revisions.sorted { $0.id < $1.id },
                                  episodes: episodes.map { $0.value.record(revisionID: $0.key.revisionID) },

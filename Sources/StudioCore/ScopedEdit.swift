@@ -5,6 +5,8 @@ public enum EditOperation: Codable, Equatable, Sendable {
     case changeNarrator(language: EditionLanguage, voice: VoiceBinding)
     /// Replaces the target shot's picture with a scene, preserving its range, palette, grade and media identity.
     case replaceScene(shotID: UUID, scene: SceneV1)
+    case setMusic(scoreAssetDigest: String?, musicAssetDigest: String?)
+    case setSoundEffects(enabled: Bool)
 }
 
 /// Untrusted proposal. A scope is always resolved locally against the accepted cut.
@@ -20,34 +22,46 @@ public struct EditIntent: Codable, Equatable, Sendable {
     }
 
     public func scope(in episode: Episode, acceptedHead: UUID, assets: [Asset], effectDigests: [String] = []) throws -> EditScope {
-        let target = try target(in: episode, acceptedHead: acceptedHead, assets: assets)
+        let targets = try targets(in: episode, acceptedHead: acceptedHead, assets: assets, effectDigests: effectDigests)
         var dependencies = try ArtifactGraph.review(episode, effectDigests: effectDigests).dependencies
         if case let .replaceScene(shotID, scene) = operation {
             let photos = Set(scene.nodes.compactMap { $0.kind == .image ? $0.assetDigest : nil }.map(ArtifactID.photo))
             for photo in photos { dependencies[photo] = dependencies[photo] ?? [] }
             dependencies[.shotRender(shotID: shotID)] = photos
         }
-        return try ArtifactGraph(dependencies: dependencies).scope(target: target)
+        return try ArtifactGraph(dependencies: dependencies).scope(targets: targets)
     }
 
     /// New asset inputs introduced by an edit that the accepted episode's record cannot list yet.
     public var prospectiveInputAssetDigests: Set<String> {
-        if case let .replaceScene(_, scene) = operation {
+        switch operation {
+        case let .replaceScene(_, scene):
             return Set(scene.nodes.compactMap { $0.kind == .image ? $0.assetDigest : nil })
+        case let .setMusic(scoreAssetDigest, musicAssetDigest):
+            return Set([scoreAssetDigest, musicAssetDigest].compactMap { $0 })
+        default:
+            return []
         }
-        return []
     }
 
     /// Validates the requested change and preserved values. The app also checks the attempt epoch and disk save token,
     /// validates the candidate cut and assets, and publishes only the matching staged result.
     public func validateResult(_ result: Episode, against episode: Episode, acceptedHead: UUID, assets: [Asset]) throws {
-        _ = try target(in: episode, acceptedHead: acceptedHead, assets: assets)
+        let effectDigests: [String]
+        if case .setSoundEffects(true) = operation {
+            effectDigests = result.audio?.effectCues.map(\.assetDigest) ?? []
+        } else {
+            effectDigests = []
+        }
+        _ = try targets(in: episode, acceptedHead: acceptedHead, assets: assets, effectDigests: effectDigests)
         guard result.id == episode.id, result.brief == episode.brief, result.canonRevisionID == episode.canonRevisionID,
               result.shots.map(\.id) == episode.shots.map(\.id),
               result.editions.map(\.language) == episode.editions.map(\.language) else { throw ScopedEditError.changedPreservedInputs }
         switch operation {
         case let .gradeScene(shotID, grade):
-            guard result.editions == episode.editions else { throw ScopedEditError.changedPreservedInputs }
+            guard result.audio == episode.audio, result.editions == episode.editions else {
+                throw ScopedEditError.changedPreservedInputs
+            }
             for (before, after) in zip(episode.shots, result.shots) {
                 if before.id == shotID {
                     let visual = before.visual
@@ -58,14 +72,16 @@ public struct EditIntent: Codable, Equatable, Sendable {
                 } else if before != after { throw ScopedEditError.changedPreservedInputs }
             }
         case let .changeNarrator(language, voice):
-            guard result.shots == episode.shots else { throw ScopedEditError.changedPreservedInputs }
+            guard result.shots == episode.shots, result.audio == episode.audio else { throw ScopedEditError.changedPreservedInputs }
             for (before, after) in zip(episode.editions, result.editions) {
                 if before.language == language {
                     guard before.script == after.script, after.voice == voice else { throw ScopedEditError.changedPreservedInputs }
                 } else if before != after { throw ScopedEditError.changedPreservedInputs }
             }
         case let .replaceScene(shotID, scene):
-            guard result.editions == episode.editions else { throw ScopedEditError.changedPreservedInputs }
+            guard result.editions == episode.editions, result.audio == episode.audio else {
+                throw ScopedEditError.changedPreservedInputs
+            }
             for (before, after) in zip(episode.shots, result.shots) {
                 if before.id == shotID {
                     guard after.range == before.range, after.visual == sceneVisual(for: before, scene: scene) else {
@@ -73,10 +89,37 @@ public struct EditIntent: Codable, Equatable, Sendable {
                     }
                 } else if before != after { throw ScopedEditError.changedPreservedInputs }
             }
+        case let .setMusic(scoreAssetDigest, musicAssetDigest):
+            guard result.shots == episode.shots else { throw ScopedEditError.changedPreservedInputs }
+            for (before, after) in zip(episode.editions, result.editions) {
+                guard before.language == after.language, before.script == after.script, before.voice == after.voice,
+                      before.captions == after.captions else { throw ScopedEditError.changedPreservedInputs }
+            }
+            let base = episode.audio ?? EpisodeAudio()
+            let expected = EpisodeAudio(scoreAssetDigest: scoreAssetDigest, musicAssetDigest: musicAssetDigest,
+                                        soundEffectsEnabled: base.soundEffectsEnabled, effectCues: base.effectCues)
+            if result.audio != expected {
+                let removedToAbsent = scoreAssetDigest == nil && musicAssetDigest == nil
+                    && !base.soundEffectsEnabled && base.effectCues.isEmpty && result.audio == nil
+                guard removedToAbsent else { throw ScopedEditError.changedPreservedInputs }
+            }
+        case let .setSoundEffects(enabled):
+            guard result.shots == episode.shots else { throw ScopedEditError.changedPreservedInputs }
+            for (before, after) in zip(episode.editions, result.editions) {
+                guard before.language == after.language, before.script == after.script, before.voice == after.voice,
+                      before.captions == after.captions else { throw ScopedEditError.changedPreservedInputs }
+            }
+            let base = episode.audio ?? EpisodeAudio()
+            guard let updated = result.audio, updated.scoreAssetDigest == base.scoreAssetDigest,
+                  updated.musicAssetDigest == base.musicAssetDigest, updated.soundEffectsEnabled == enabled else {
+                throw ScopedEditError.changedPreservedInputs
+            }
+            if !enabled { guard updated.effectCues.isEmpty else { throw ScopedEditError.changedPreservedInputs } }
+            else { guard !updated.effectCues.isEmpty else { throw ScopedEditError.changedPreservedInputs } }
         }
     }
 
-    private func target(in episode: Episode, acceptedHead: UUID, assets: [Asset]) throws -> ArtifactID {
+    private func targets(in episode: Episode, acceptedHead: UUID, assets: [Asset], effectDigests: [String]) throws -> Set<ArtifactID> {
         guard baseRevisionID == acceptedHead else { throw ScopedEditError.staleBase }
         guard episodeID == episode.id else { throw ScopedEditError.invalidTarget }
         switch operation {
@@ -84,7 +127,7 @@ public struct EditIntent: Codable, Equatable, Sendable {
             let matches = episode.shots.filter { $0.id == shotID }
             guard matches.count == 1, let shot = matches.first else { throw ScopedEditError.invalidTarget }
             guard shot.visual.grade != grade else { throw ScopedEditError.noChange }
-            return .shotRender(shotID: shotID)
+            return [.shotRender(shotID: shotID)]
         case let .changeNarrator(language, voice):
             let matches = episode.editions.filter { $0.language == language }
             guard matches.count == 1, let edition = matches.first else { throw ScopedEditError.invalidTarget }
@@ -92,12 +135,84 @@ public struct EditIntent: Codable, Equatable, Sendable {
             let matchingAssets = assets.filter { $0.digest == voice.assetDigest }
             guard matchingAssets.count == 1, (try? voice.validate(asset: matchingAssets.first)) != nil
             else { throw ScopedEditError.invalidVoice }
-            return .narration(language: language)
+            return [.narration(language: language)]
         case let .replaceScene(shotID, scene):
             let matches = episode.shots.filter { $0.id == shotID }
             guard matches.count == 1, let shot = matches.first else { throw ScopedEditError.invalidTarget }
             guard shot.visual != sceneVisual(for: shot, scene: scene) else { throw ScopedEditError.noChange }
-            return .shotRender(shotID: shotID)
+            return [.shotRender(shotID: shotID)]
+        case let .setMusic(scoreAssetDigest, musicAssetDigest):
+            guard (scoreAssetDigest == nil) == (musicAssetDigest == nil) else { throw ScopedEditError.invalidMusic }
+            let currentScore = episode.audio?.scoreAssetDigest
+            let currentMusic = episode.audio?.musicAssetDigest
+            if scoreAssetDigest == currentScore && musicAssetDigest == currentMusic {
+                throw ScopedEditError.noChange
+            }
+            if let scoreAssetDigest, let musicAssetDigest {
+                guard assets.filter({ $0.digest == scoreAssetDigest }).count == 1,
+                      let score = assets.first(where: { $0.digest == scoreAssetDigest }),
+                      score.kind == .score, score.format == .mid, score.isExportable,
+                      Self.isAllowedScoreOrigin(score.provenance.origin) else {
+                    throw ScopedEditError.invalidMusic
+                }
+                guard assets.filter({ $0.digest == musicAssetDigest }).count == 1,
+                      let music = assets.first(where: { $0.digest == musicAssetDigest }),
+                      music.kind == .music, music.format == .wav, music.isExportable,
+                      Self.isAllowedMusicOrigin(music.provenance.origin) else {
+                    throw ScopedEditError.invalidMusic
+                }
+                var targets = Set<ArtifactID>()
+                if scoreAssetDigest != currentScore { targets.insert(.score) }
+                if musicAssetDigest != currentMusic { targets.insert(.music) }
+                guard !targets.isEmpty else { throw ScopedEditError.noChange }
+                return targets
+            }
+            var targets = Set<ArtifactID>()
+            if currentScore != nil { targets.insert(.score) }
+            if currentMusic != nil { targets.insert(.music) }
+            guard !targets.isEmpty else { throw ScopedEditError.noChange }
+            return targets
+        case let .setSoundEffects(enabled):
+            let currentEnabled = episode.audio?.soundEffectsEnabled ?? false
+            let currentCues = episode.audio?.effectCues.map(\.assetDigest) ?? []
+            if enabled {
+                guard !effectDigests.isEmpty, effectDigests.count <= EpisodeAudio.maxCues else {
+                    throw ScopedEditError.invalidEffects
+                }
+                for digest in effectDigests {
+                    guard assets.filter({ $0.digest == digest }).count == 1,
+                          let effect = assets.first(where: { $0.digest == digest }),
+                          effect.kind == .effect, effect.format == .wav || effect.format == .aiff,
+                          effect.isExportable else {
+                        throw ScopedEditError.invalidEffects
+                    }
+                }
+                if currentEnabled && currentCues == effectDigests { throw ScopedEditError.noChange }
+                var targets = Set<ArtifactID>()
+                for digest in currentCues { targets.insert(.effect(digest: digest)) }
+                for digest in effectDigests { targets.insert(.effect(digest: digest)) }
+                return targets
+            } else {
+                guard currentEnabled else { throw ScopedEditError.noChange }
+                guard !currentCues.isEmpty, currentCues.count <= EpisodeAudio.maxCues else {
+                    throw ScopedEditError.invalidEffects
+                }
+                return Set(currentCues.map { ArtifactID.effect(digest: $0) })
+            }
+        }
+    }
+
+    private static func isAllowedScoreOrigin(_ origin: Asset.Provenance.Origin) -> Bool {
+        switch origin {
+        case .rendered, .generated: true
+        default: false
+        }
+    }
+
+    private static func isAllowedMusicOrigin(_ origin: Asset.Provenance.Origin) -> Bool {
+        switch origin {
+        case .rendered, .pack: true
+        default: false
         }
     }
 
@@ -137,7 +252,8 @@ public struct EditScope: Equatable, Sendable {
 }
 
 public enum ScopedEditError: Error, Equatable, Sendable {
-    case staleBase, invalidTarget, noChange, invalidVoice, invalidGraph, invalidFingerprintInput, changedPreservedInputs
+    case staleBase, invalidTarget, noChange, invalidVoice, invalidMusic, invalidEffects
+    case invalidGraph, invalidFingerprintInput, changedPreservedInputs
 }
 
 public struct ArtifactGraph: Sendable {
@@ -172,7 +288,9 @@ public struct ArtifactGraph: Sendable {
         guard shotIDs.count == episode.shots.count, Set(episode.editions.map(\.language)).count == episode.editions.count
         else { throw ScopedEditError.invalidGraph }
         var dependencies: [ArtifactID: Set<ArtifactID>] = [.score: [], .music: [.score], .visualPreview: shotIDs]
-        let effectIDs = Set(effectDigests.map { ArtifactID.effect(digest: $0) })
+        var allEffectDigests = Set(effectDigests)
+        if let audio = episode.audio { allEffectDigests.formUnion(audio.effectCues.map(\.assetDigest)) }
+        let effectIDs = Set(allEffectDigests.map { ArtifactID.effect(digest: $0) })
         for effect in effectIDs { dependencies[effect] = [] }
         for shot in episode.shots {
             var photos: Set<ArtifactID> = []
@@ -210,13 +328,18 @@ public struct ArtifactGraph: Sendable {
     }
 
     public func scope(target: ArtifactID) throws -> EditScope {
-        guard dependencies[target] != nil else { throw ScopedEditError.invalidTarget }
-        var affected: Set<ArtifactID> = [target]
-        var pending = [target]
+        try scope(targets: [target])
+    }
+
+    public func scope(targets: Set<ArtifactID>) throws -> EditScope {
+        guard !targets.isEmpty else { throw ScopedEditError.invalidTarget }
+        for target in targets where dependencies[target] == nil { throw ScopedEditError.invalidTarget }
+        var affected = targets
+        var pending = Array(targets)
         while let current = pending.popLast() {
             for child in downstream[current, default: []] where affected.insert(child).inserted { pending.append(child) }
         }
-        return .init(targetIDs: [target], dependentIDs: affected.subtracting([target]),
+        return .init(targetIDs: targets, dependentIDs: affected.subtracting(targets),
                      preservedIDs: Set(dependencies.keys).subtracting(affected))
     }
 

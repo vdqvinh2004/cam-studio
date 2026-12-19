@@ -121,7 +121,7 @@ import os
     }
 
     @MainActor private func recognizesSavedProject(_ project: Project) -> Bool {
-        project.formatVersion == Project.currentFormatVersion && project.id == package.graph.project.id
+        Project.supportedFormatVersions.contains(project.formatVersion) && project.id == package.graph.project.id
             && (project.saveToken == openedToken || writtenTokens.contains(project.saveToken))
     }
 
@@ -142,7 +142,7 @@ import os
                 MainActor.assumeIsolated {
                     guard error == nil, intent.url == witness.url, expectedURL == witness.url,
                           let disk = try? ProjectPackageIO.manifestCoordinated(at: intent.url),
-                          disk.id == projectID, disk.formatVersion == Project.currentFormatVersion,
+                          disk.id == projectID, Project.supportedFormatVersions.contains(disk.formatVersion),
                           disk.saveToken == witness.token else {
                         completion.resume(throwing: ProjectPackageIO.Issue.saveConflict)
                         return
@@ -220,6 +220,7 @@ import os
     }
 
     @MainActor func accept(_ candidate: ProjectPackage, undoManager: UndoManager) throws {
+        let candidate = try candidate.preparingForWrite()
         try candidate.validate(extending: package)
         let head = candidate.graph.project.headRevisionID
         guard candidate.graph.revisions.first(where: { $0.id == head })?.parentID == package.graph.project.headRevisionID,

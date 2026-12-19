@@ -41,8 +41,9 @@ import os
         try withPackageDirectory { directory in
             let url = directory.appending(path: "Review.camstudio")
             let saved = try saveAndReopen(.empty(), to: url).graph.project
-            let manifest = Project(formatVersion: 2, id: saved.id, headRevisionID: saved.headRevisionID,
-                                   saveToken: saved.saveToken, episodeIDs: saved.episodeIDs)
+            let manifest = Project(formatVersion: Project.supportedFormatVersions.upperBound + 1, id: saved.id,
+                                   headRevisionID: saved.headRevisionID, saveToken: saved.saveToken,
+                                   episodeIDs: saved.episodeIDs)
             try JSONEncoder().encode(manifest).write(to: url.appending(path: "manifest.json"))
             #expect(throws: ProjectPackageIO.Issue.unsupportedVersion) {
                 try ProjectPackageIO.read(from: url)

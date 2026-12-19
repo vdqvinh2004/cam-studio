@@ -2,10 +2,7 @@ import Foundation
 import StudioCore
 import Testing
 
-// T006 (004-audio-production). Fixture integrity and legacy-format checks run now. API assertions for
-// `EpisodeAudio`, `SoundEffectCue`, `Episode.audio`, audio validation and format-2 package validation are
-// compiled out with `AUDIO_ASSEMBLY` until T009/T010 add the types and compatibility guard; T010 removes the
-// flag and the disabled traits.
+// T006 (004-audio-production). Fixture integrity, legacy-format checks, audio values and package formats.
 
 private enum AudioAssemblyFixtures {
     static let root = URL(fileURLWithPath: #filePath)
@@ -127,7 +124,6 @@ struct AudioAssemblyFixtureTests {
     }
 }
 
-#if AUDIO_ASSEMBLY
 private extension AudioAssemblyFixtures {
     static func audio(_ file: String) throws -> EpisodeAudio {
         try JSONDecoder().decode(EpisodeAudio.self, from: data(file))
@@ -219,7 +215,8 @@ struct AudioAssemblyTests {
         ]
         for entry in manifest.cases where !entry.valid && entry.decodeError != true {
             let audio = try AudioAssemblyFixtures.audio(entry.file)
-            let expected = try #require(expectedErrors[try #require(entry.error)], "\(entry.file)")
+            let errorKey = try #require(entry.error, "\(entry.file)")
+            let expected = try #require(expectedErrors[errorKey], "\(entry.file)")
             let error = #expect(throws: CutPlanError.self) {
                 try fixture.episode(audio: audio).validateCompleted(expectedBrief: fixture.brief, assets: assets)
             }
@@ -375,4 +372,3 @@ private struct AudioEpisodeFixture {
                        shots: shots, editions: editions, audio: audio)
     }
 }
-#endif

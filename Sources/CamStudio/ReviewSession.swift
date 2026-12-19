@@ -457,7 +457,8 @@ struct ReviewProviderClient: Sendable {
         shots[index] = Shot(id: shot.id, range: shot.range, visual: .init(template: .photoMotion, palette: shot.visual.palette,
                            layers: [.photo(.init(assetDigest: asset.digest, illustrative: true))] + layers,
                            keyframes: shot.visual.keyframes, grade: shot.visual.grade))
-        return Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID, shots: shots, editions: episode.editions)
+        return Episode(id: episode.id, brief: episode.brief, canonRevisionID: episode.canonRevisionID, shots: shots,
+                       editions: episode.editions, audio: episode.audio)
     }
 
     // MARK: Scene shot generation
