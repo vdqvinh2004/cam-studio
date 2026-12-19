@@ -72,7 +72,7 @@ dependent work.
 Freeze Core audio values, score schema and scope graph first; all other lanes build against these types and
 fixtures. Red tests come first and fail for the intended reason.
 
-- [ ] T005 [P] (Core) Create the score fixture corpus (valid scores plus at least 20 single-defect JSON/object
+- [x] T005 [P] (Core) Create the score fixture corpus (valid scores plus at least 20 single-defect JSON/object
   cases: wrong version, missing/extra/unknown key, bad tempo, empty/too many tracks, bad program, empty/too many
   notes, invalid tick order/range, bad pitch/velocity, over 512 events, over 16 simultaneous notes, over 30 s,
   truncated/oversize, duplicate keys) and `ScoreSchemaTests` asserting exact closed-schema refusal reasons and
@@ -91,7 +91,7 @@ fixtures. Red tests come first and fail for the intended reason.
   cleared SFX catalog/clips with valid manifest hashes, and fixture score/pack expectation data under
   `Tests/StudioMediaTests/Fixtures/Audio/`; verify tests/loaders use only fixtures and no download, real user data
   or live call (FR-002, FR-003, FR-007, FR-008, SC-001, SC-002).
-- [ ] T009 (Core) After T005: implement `ScoreV1` closed decode/validation, canonical MIDI bounds and JSON schema
+- [x] T009 (Core) After T005: implement `ScoreV1` closed decode/validation, canonical MIDI bounds and JSON schema
   text in `Sources/StudioCore/AudioScore.swift` and `Sources/StudioCore/AudioSchema.swift`; make T005 green
   (FR-007; `ScoreV1.version`, `tempo`, `tracks`, `notes` rows).
 - [ ] T010 (Core) After T006, T009: implement `EpisodeAudio`, `SoundEffectCue`/plan values, `Episode.audio`

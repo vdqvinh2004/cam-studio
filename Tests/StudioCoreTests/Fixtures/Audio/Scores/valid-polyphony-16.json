@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "tempo": 120,
+  "tracks": [
+    {
+      "program": 0,
+      "notes": [
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 60,
+          "velocity": 90
+        },
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 61,
+          "velocity": 90
+        },
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 62,
+          "velocity": 90
+        },
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 63,
+          "velocity": 90
+        }
+      ]
+    },
+    {
+      "program": 32,
+      "notes": [
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 60,
+          "velocity": 90
+        },
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 61,
+          "velocity": 90
+        },
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 62,
+          "velocity": 90
+        },
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 63,
+          "velocity": 90
+        }
+      ]
+    },
+    {
+      "program": 48,
+      "notes": [
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 60,
+          "velocity": 90
+        },
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 61,
+          "velocity": 90
+        },
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 62,
+          "velocity": 90
+        },
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 63,
+          "velocity": 90
+        }
+      ]
+    },
+    {
+      "program": 73,
+      "notes": [
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 60,
+          "velocity": 90
+        },
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 61,
+          "velocity": 90
+        },
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 62,
+          "velocity": 90
+        },
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 63,
+          "velocity": 90
+        }
+      ]
+    }
+  ]
+}

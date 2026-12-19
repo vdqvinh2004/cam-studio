@@ -1,0 +1,281 @@
+{
+  "maxInputBytes": 65536,
+  "maxMIDIBytes": 8192,
+  "minMIDIBytes": 14,
+  "maxEvents": 512,
+  "maxSimultaneousNotes": 16,
+  "minTempo": 40,
+  "maxTempo": 240,
+  "minTracks": 1,
+  "maxTracks": 4,
+  "minNotesPerTrack": 1,
+  "maxNotesPerTrack": 255,
+  "cases": [
+    {
+      "file": "valid-single-note.json",
+      "valid": true,
+      "description": "Contract example score."
+    },
+    {
+      "file": "valid-boundaries.json",
+      "valid": true,
+      "description": "Tempo 40 and field min/max boundaries across four tracks."
+    },
+    {
+      "file": "valid-two-tracks.json",
+      "valid": true,
+      "description": "Two tracks with sequential notes spanning the 30 s window."
+    },
+    {
+      "file": "valid-adjacent-same-pitch.json",
+      "valid": true,
+      "description": "Adjacent notes on the same pitch may end and start on the same tick."
+    },
+    {
+      "file": "valid-polyphony-16.json",
+      "valid": true,
+      "description": "Exactly 16 simultaneous notes across four tracks."
+    },
+    {
+      "file": "valid-max-notes.json",
+      "valid": true,
+      "description": "One track with the maximum 255 notes (511 events)."
+    },
+    {
+      "file": "valid-max-events.json",
+      "valid": true,
+      "description": "Four tracks with exactly 512 total events."
+    },
+    {
+      "file": "defect-version-2.json",
+      "valid": false,
+      "reason": "unsupportedVersion",
+      "path": "version",
+      "description": "Wrong version 2."
+    },
+    {
+      "file": "defect-missing-tempo.json",
+      "valid": false,
+      "reason": "missingKey",
+      "path": "tempo",
+      "description": "Missing tempo key."
+    },
+    {
+      "file": "defect-missing-note-velocity.json",
+      "valid": false,
+      "reason": "missingKey",
+      "path": "tracks[0].notes[0].velocity",
+      "description": "Missing note velocity key."
+    },
+    {
+      "file": "defect-extra-top-key.json",
+      "valid": false,
+      "reason": "unknownKey",
+      "path": "extra",
+      "description": "Unknown top-level key."
+    },
+    {
+      "file": "defect-extra-track-key.json",
+      "valid": false,
+      "reason": "unknownKey",
+      "path": "tracks[0].extra",
+      "description": "Unknown track key."
+    },
+    {
+      "file": "defect-extra-note-key.json",
+      "valid": false,
+      "reason": "unknownKey",
+      "path": "tracks[0].notes[0].extra",
+      "description": "Unknown note key."
+    },
+    {
+      "file": "defect-bad-tempo-type.json",
+      "valid": false,
+      "reason": "badType",
+      "path": "tempo",
+      "description": "Tempo is a string."
+    },
+    {
+      "file": "defect-bad-tempo-decimal.json",
+      "valid": false,
+      "reason": "badType",
+      "path": "tempo",
+      "description": "Tempo is not an integer."
+    },
+    {
+      "file": "defect-tempo-low.json",
+      "valid": false,
+      "reason": "badTempo",
+      "path": "tempo",
+      "description": "Tempo below 40 BPM."
+    },
+    {
+      "file": "defect-tempo-high.json",
+      "valid": false,
+      "reason": "badTempo",
+      "path": "tempo",
+      "description": "Tempo above 240 BPM."
+    },
+    {
+      "file": "defect-empty-tracks.json",
+      "valid": false,
+      "reason": "badTrackCount",
+      "path": "tracks",
+      "description": "No tracks."
+    },
+    {
+      "file": "defect-too-many-tracks.json",
+      "valid": false,
+      "reason": "badTrackCount",
+      "path": "tracks",
+      "description": "Five tracks."
+    },
+    {
+      "file": "defect-bad-tracks-type.json",
+      "valid": false,
+      "reason": "badType",
+      "path": "tracks",
+      "description": "Tracks is an object."
+    },
+    {
+      "file": "defect-program-negative.json",
+      "valid": false,
+      "reason": "badProgram",
+      "path": "tracks[0].program",
+      "description": "Program below 0."
+    },
+    {
+      "file": "defect-program-high.json",
+      "valid": false,
+      "reason": "badProgram",
+      "path": "tracks[0].program",
+      "description": "Program above 127."
+    },
+    {
+      "file": "defect-empty-notes.json",
+      "valid": false,
+      "reason": "badNoteCount",
+      "path": "tracks[0].notes",
+      "description": "No notes in track."
+    },
+    {
+      "file": "defect-note-start-negative.json",
+      "valid": false,
+      "reason": "tickOutOfRange",
+      "path": "tracks[0].notes[0].startTick",
+      "description": "Negative start tick."
+    },
+    {
+      "file": "defect-tick-order-equal.json",
+      "valid": false,
+      "reason": "badTickOrder",
+      "path": "tracks[0].notes[0].endTick",
+      "description": "Zero-length note."
+    },
+    {
+      "file": "defect-tick-order-reversed.json",
+      "valid": false,
+      "reason": "badTickOrder",
+      "path": "tracks[0].notes[0].endTick",
+      "description": "End tick before start tick."
+    },
+    {
+      "file": "defect-over-30s.json",
+      "valid": false,
+      "reason": "overThirtySeconds",
+      "path": "tracks[0].notes[0].endTick",
+      "description": "End tick beyond 30 seconds at 120 BPM."
+    },
+    {
+      "file": "defect-pitch-negative.json",
+      "valid": false,
+      "reason": "badPitch",
+      "path": "tracks[0].notes[0].pitch",
+      "description": "Pitch below 0."
+    },
+    {
+      "file": "defect-pitch-high.json",
+      "valid": false,
+      "reason": "badPitch",
+      "path": "tracks[0].notes[0].pitch",
+      "description": "Pitch above 127."
+    },
+    {
+      "file": "defect-velocity-zero.json",
+      "valid": false,
+      "reason": "badVelocity",
+      "path": "tracks[0].notes[0].velocity",
+      "description": "Velocity 0."
+    },
+    {
+      "file": "defect-velocity-high.json",
+      "valid": false,
+      "reason": "badVelocity",
+      "path": "tracks[0].notes[0].velocity",
+      "description": "Velocity above 127."
+    },
+    {
+      "file": "defect-too-many-notes.json",
+      "valid": false,
+      "reason": "badNoteCount",
+      "path": "tracks[0].notes",
+      "description": "256 notes in one track."
+    },
+    {
+      "file": "defect-over-512-events.json",
+      "valid": false,
+      "reason": "tooManyEvents",
+      "path": "tracks",
+      "description": "514 total events across two legal tracks."
+    },
+    {
+      "file": "defect-too-many-simultaneous.json",
+      "valid": false,
+      "reason": "tooManySimultaneousNotes",
+      "path": "tracks",
+      "description": "17 simultaneous active notes."
+    },
+    {
+      "file": "defect-overlapping-note.json",
+      "valid": false,
+      "reason": "overlappingNote",
+      "path": "tracks[0].notes[1]",
+      "description": "Overlapping active note on the same channel and pitch."
+    },
+    {
+      "file": "defect-raw-truncated.json",
+      "valid": false,
+      "reason": "invalidJSON",
+      "path": "",
+      "description": "Truncated JSON."
+    },
+    {
+      "file": "defect-raw-trailing.json",
+      "valid": false,
+      "reason": "invalidJSON",
+      "path": "",
+      "description": "Trailing second JSON value."
+    },
+    {
+      "file": "defect-raw-duplicate-key.json",
+      "valid": false,
+      "reason": "duplicateKey",
+      "path": "tempo",
+      "description": "Duplicate tempo key."
+    },
+    {
+      "file": "defect-raw-nonfinite.json",
+      "valid": false,
+      "reason": "badNumber",
+      "path": "tempo",
+      "description": "Non-finite numeric literal."
+    },
+    {
+      "file": "defect-raw-oversize.json",
+      "valid": false,
+      "reason": "inputTooLarge",
+      "path": "",
+      "description": "Raw JSON above the 64 KiB input cap."
+    }
+  ]
+}

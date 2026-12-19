@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "tempo": 96,
+  "tracks": [
+    {
+      "program": 0,
+      "notes": [
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 60,
+          "velocity": 80
+        },
+        {
+          "startTick": 480,
+          "endTick": 960,
+          "pitch": 64,
+          "velocity": 84
+        },
+        {
+          "startTick": 960,
+          "endTick": 1440,
+          "pitch": 67,
+          "velocity": 88
+        }
+      ]
+    },
+    {
+      "program": 32,
+      "notes": [
+        {
+          "startTick": 0,
+          "endTick": 1440,
+          "pitch": 36,
+          "velocity": 70
+        },
+        {
+          "startTick": 1440,
+          "endTick": 2880,
+          "pitch": 43,
+          "velocity": 72
+        },
+        {
+          "startTick": 2880,
+          "endTick": 4320,
+          "pitch": 48,
+          "velocity": 74
+        }
+      ]
+    }
+  ]
+}
