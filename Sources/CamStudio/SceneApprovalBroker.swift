@@ -500,11 +500,8 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
     private func runApply(_ application: SceneApprovalApplication, prepared: Prepared,
                           transport: any SceneApprovalTransport) async -> ApplyRace {
         return await withTaskGroup(of: ApplyRace.self) { group in
-            group.addTask { @MainActor in
-                guard await transport.isConnected(), !Task.isCancelled else { return .cancelled }
-                guard ContinuousClock.now < application.deadline else { return .expired }
-                if let issue = self.currentIssue(prepared) { return .result(.failure(issue)) }
-                return .result(await self.apply(application))
+            group.addTask {
+                await self.applyIfCurrent(application, prepared: prepared, transport: transport)
             }
             group.addTask {
                 await Self.waitForDisconnect(transport)
@@ -527,6 +524,14 @@ enum SceneApprovalApplyResult: Equatable, Sendable {
             }
             return first
         }
+    }
+
+    private func applyIfCurrent(_ application: SceneApprovalApplication, prepared: Prepared,
+                                transport: any SceneApprovalTransport) async -> ApplyRace {
+        guard await transport.isConnected(), !Task.isCancelled else { return .cancelled }
+        guard ContinuousClock.now < application.deadline else { return .expired }
+        if let issue = currentIssue(prepared) { return .result(.failure(issue)) }
+        return .result(await apply(application))
     }
 
     nonisolated private static func waitForDisconnect(_ transport: any SceneApprovalTransport) async {
