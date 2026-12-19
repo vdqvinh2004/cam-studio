@@ -97,10 +97,21 @@ import os
         let project: Project
         do { project = try await ProjectPackageIO.observedManifest(at: url, coordinator: coordinator) }
         catch { throw ProjectPackageIO.Issue.saveConflict }
-        guard diskURL == url, project.formatVersion == Project.currentFormatVersion,
-              project.id == package.graph.project.id,
-              project.saveToken == openedToken || writtenTokens.contains(project.saveToken) else { throw ProjectPackageIO.Issue.saveConflict }
+        guard diskURL == url, recognizesSavedProject(project) else { throw ProjectPackageIO.Issue.saveConflict }
         return DiskBase(url: url, token: project.saveToken)
+    }
+
+    /// The broker supplies a manifest read through its checked descriptor. Querying this witness
+    /// has no file-presenter side effects and cannot turn a draft into saved state.
+    @MainActor func recognizesSavedProject(_ project: Project, atPhysicalPath path: String) -> Bool {
+        guard let url = diskURL, let physical = realpath(url.path, nil) else { return false }
+        defer { free(physical) }
+        return String(validatingCString: physical) == path && recognizesSavedProject(project)
+    }
+
+    @MainActor private func recognizesSavedProject(_ project: Project) -> Bool {
+        project.formatVersion == Project.currentFormatVersion && project.id == package.graph.project.id
+            && (project.saveToken == openedToken || writtenTokens.contains(project.saveToken))
     }
 
     @MainActor func commit(checking witness: DiskBase?, _ accept: @escaping @MainActor () throws -> Void) async throws {

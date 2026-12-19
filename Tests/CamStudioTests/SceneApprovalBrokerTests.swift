@@ -30,7 +30,7 @@ import Testing
     let secondEpisodeID: UUID?
 
     static func make(twoEpisodes: Bool = false) async throws -> Self {
-        let root = FileManager.default.temporaryDirectory.appending(path: "BrokerTests-\(UUID())", directoryHint: .isDirectory)
+        let root = URL(filePath: "/private/tmp", directoryHint: .isDirectory).appending(path: "BrokerTests-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         let url = root.appending(path: "Fixture.camstudio")
         let base = try exportFixturePackage()
@@ -60,8 +60,10 @@ import Testing
 
     func request(scene: SceneV1 = BrokerFixture.scene()) throws -> SceneApprovalRequestMessage {
         let bytes = scene.canonicalBytes
+        let physical = try #require(realpath(url.path, nil))
+        defer { free(physical) }
         return SceneApprovalRequestMessage(
-            requestID: UUID(), packagePath: url.path, projectID: saved.graph.project.id,
+            requestID: UUID(), packagePath: String(cString: physical), projectID: saved.graph.project.id,
             episodeID: episode.id, shotID: shot.id, baseRevisionID: saved.graph.project.headRevisionID,
             saveToken: saved.graph.project.saveToken, sceneDigest: Asset.sha256(of: bytes),
             sceneBase64: bytes.base64EncodedString())
@@ -295,6 +297,33 @@ private func isGrant(_ message: SceneApprovalServerMessage) -> Bool {
 // MARK: - Tests
 
 @Suite(.serialized) @MainActor struct SceneApprovalBrokerTests {
+    @Test func localConnectionReceivesTerminalDenialThroughTheSharedProtocol() async throws {
+        let fixture = try await BrokerTestFixture.make()
+        defer { fixture.clean() }
+        let parent = URL(filePath: "/private/tmp").appending(path: "cs-broker-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let endpoint = SceneApprovalEndpoint(directory: parent.appending(path: "broker"))
+        let listener = try SceneApprovalListener(endpoint: endpoint)
+        let documents = BrokerDocuments(fixture)
+        let broker = SceneApprovalBroker(documents: { documents.list }, reviewer: { _ in .decline },
+                                         apply: { _ in .failure(.internalFailure) }, activity: StudioActivity())
+        let server = Task { await StyleRelease.$override.withValue([.review: true]) { await broker.serve(listener) } }
+        defer { server.cancel() }
+        let until = ContinuousClock.now + .seconds(5)
+        let client = try await endpoint.connect(until: until)
+        let request = try fixture.request()
+        try await client.send(SceneApprovalProtocol.encode(.request(request)), until: until)
+        let frame = try #require(try await client.receive(until: until))
+        let message = try SceneApprovalProtocol.decodeServer(frame)
+        #expect(message == .result(.init(requestID: request.requestID, result: .failure(.confirmationDenied))))
+        #expect(try await client.receive(until: until) == nil)
+        await client.close()
+        server.cancel()
+        await server.value
+    }
+
     @Test func declineDeniesWithoutGrantOrApply() async throws {
         try await StyleRelease.$override.withValue([.review: true]) {
             let fixture = try await BrokerTestFixture.make()

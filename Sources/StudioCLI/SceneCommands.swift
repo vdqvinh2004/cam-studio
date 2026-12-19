@@ -12,7 +12,7 @@ package enum SceneCommands {
         let sceneSource: String
     }
 
-    private struct Failure: Error {
+    struct Failure: Error {
         let code: CommandCode
 
         init(_ code: CommandCode) { self.code = code }
@@ -115,7 +115,7 @@ package enum SceneCommands {
         return Parsed(packagePath: packagePath, episodeID: episodeID, shotID: shotID, sceneSource: sceneSource)
     }
 
-    private static func code(for issue: SceneProjectContext.Issue) -> CommandCode {
+    static func code(for issue: SceneProjectContext.Issue) -> CommandCode {
         switch issue {
         case .unsupportedPackage: .unsupportedPackage
         case .invalidPackage: .invalidPackage
@@ -125,7 +125,7 @@ package enum SceneCommands {
         }
     }
 
-    private static func failure(for issue: CLIPath.Issue) -> Envelope {
+    static func failure(for issue: CLIPath.Issue) -> Envelope {
         switch issue {
         case .unsafePath: .failure(.unsafePath)
         case .invalidInput: .failure(.invalidInput)
@@ -138,7 +138,7 @@ package enum SceneCommands {
         }
     }
 
-    private static func candidateFailure(_ report: ValidationReport) -> Envelope {
+    static func candidateFailure(_ report: ValidationReport) -> Envelope {
         if report.issues.count == 1, report.issues.first?.reason == .styleNotReleased {
             return .failure(.styleUnavailable, issues: report.issues)
         }
@@ -147,7 +147,7 @@ package enum SceneCommands {
 
     /// Opens the supplied package path without following symlinks, checks local stability and
     /// rechecks the path identity after the coordinated read.
-    private static func withValidatedPackage<T>(_ path: String, deadline: CLIPath.Deadline,
+    static func withValidatedPackage<T>(_ path: String, deadline: CLIPath.Deadline,
                                                 _ body: (URL, Int32) throws -> T) throws -> T {
         guard !path.isEmpty, !path.utf8.contains(0), !path.hasSuffix("/") else {
             throw Failure(.unsafePath)
