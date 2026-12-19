@@ -85,16 +85,27 @@ import Testing
         return (process.terminationStatus, text)
     }
 
+    private func committedPromptLines(_ style: StyleRelease.Style) throws -> [String] {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appending(path: "scripts/scene-trial/prompts/\(style.rawValue).txt"))
+        return String(decoding: data, as: UTF8.self).components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
     private func writeTrialEvidence(style: StyleRelease.Style, route: String,
                                     firstTryValid: Int, withinCapValid: Int,
                                     to url: URL) throws {
-        let entries: [[String: Any]] = (0..<20).map { index in
-            ["index": index + 1, "prompt": "prompt \(index + 1)", "attempted": true,
+        let lines = try committedPromptLines(style)
+        let entries: [[String: Any]] = lines.indices.map { index in
+            ["index": index + 1, "prompt": lines[index], "attempted": true,
              "firstTryValid": index < firstTryValid, "withinCapValid": index < withinCapValid,
              "callsUsed": 1, "durationsMs": [1], "refusalReasons": []]
         }
-        let evidence: [String: Any] = ["style": style.rawValue, "route": route, "prompts": 20,
-                                       "perPrompt": entries]
+        let evidence: [String: Any] = ["style": style.rawValue, "route": route,
+                                       "promptSetDigest": style.committedPromptDigest,
+                                       "prompts": lines.count, "perPrompt": entries]
         try JSONSerialization.data(withJSONObject: evidence, options: [.sortedKeys]).write(to: url)
     }
 
@@ -141,13 +152,15 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let evidence = root.appending(path: "evidence.json")
         let output = root.appending(path: "record.json")
-        let entries: [[String: Any]] = (0..<20).map { index in
-            ["index": index + 1, "prompt": "prompt \(index + 1)", "attempted": index != 19,
+        let lines = try committedPromptLines(.pixel)
+        let entries: [[String: Any]] = lines.indices.map { index in
+            ["index": index + 1, "prompt": lines[index], "attempted": index != 19,
              "firstTryValid": index < 19, "withinCapValid": index < 19,
              "callsUsed": 1, "durationsMs": [1], "refusalReasons": []]
         }
         let payload: [String: Any] = ["style": StyleRelease.Style.pixel.rawValue, "route": "claude",
-                                      "prompts": 20, "perPrompt": entries]
+                                      "promptSetDigest": StyleRelease.Style.pixel.committedPromptDigest,
+                                      "prompts": lines.count, "perPrompt": entries]
         try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]).write(to: evidence)
         let (status, log) = try runTrialSummary(evidence: evidence, output: output)
         #expect(status == 0, "\(log)")
@@ -157,6 +170,68 @@ import Testing
         #expect(object["afterFollowUpsValid"] as? Int == 19)
         #expect(object["released"] as? Bool == false, "\(log)")
         #expect(StyleRelease.decode(data).first?.released == false)
+    }
+
+    @Test func trialSummaryRefusesMismatchedDigestAndInvalidPromptIndices() throws {
+        let sandbox = FileManager.default.temporaryDirectory.appending(path: "SceneStyleRelease-\(UUID())",
+                                                                     directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: sandbox) }
+        let lines = try committedPromptLines(.pixel)
+        let evidence = sandbox.appending(path: "evidence.json")
+        let output = sandbox.appending(path: "record.json")
+
+        func basePayload() -> [String: Any] {
+            let entries: [[String: Any]] = lines.indices.map { index in
+                ["index": index + 1, "prompt": lines[index], "attempted": true,
+                 "firstTryValid": true, "withinCapValid": true, "callsUsed": 1,
+                 "durationsMs": [1], "refusalReasons": []]
+            }
+            return ["style": StyleRelease.Style.pixel.rawValue, "route": "claude",
+                    "promptSetDigest": StyleRelease.Style.pixel.committedPromptDigest,
+                    "prompts": lines.count, "perPrompt": entries]
+        }
+
+        func checkRefusal(_ label: String, _ payload: [String: Any], expects expected: String) throws {
+            try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]).write(to: evidence)
+            try? FileManager.default.removeItem(at: output)
+            let (status, log) = try runTrialSummary(evidence: evidence, output: output)
+            #expect(status != 0, "\(label): \(log)")
+            #expect(log.contains("SCENE_TRIAL_SUMMARY_FAIL"), "\(label): \(log)")
+            #expect(log.contains(expected), "\(label): \(log)")
+            #expect(!FileManager.default.fileExists(atPath: output.path), "\(label)")
+        }
+
+        var staleDigest = basePayload()
+        staleDigest["promptSetDigest"] = "stale-old-digest"
+        try checkRefusal("stale digest", staleDigest, expects: "promptSetDigest")
+        var missingDigest = basePayload()
+        missingDigest.removeValue(forKey: "promptSetDigest")
+        try checkRefusal("missing digest", missingDigest, expects: "promptSetDigest")
+        var duplicateIndex = basePayload()
+        var entries = duplicateIndex["perPrompt"] as! [[String: Any]]
+        entries[lines.count - 1]["index"] = 1
+        duplicateIndex["perPrompt"] = entries
+        try checkRefusal("duplicate index", duplicateIndex, expects: "duplicate")
+        var missingIndex = basePayload()
+        entries = missingIndex["perPrompt"] as! [[String: Any]]
+        entries.removeLast()
+        missingIndex["prompts"] = entries.count
+        missingIndex["perPrompt"] = entries
+        try checkRefusal("missing index", missingIndex, expects: "missing")
+        var outOfRange = basePayload()
+        entries = outOfRange["perPrompt"] as! [[String: Any]]
+        entries[lines.count - 1]["index"] = lines.count + 1
+        outOfRange["perPrompt"] = entries
+        try checkRefusal("out-of-range index", outOfRange, expects: "out-of-range")
+        let counterexample: [String: Any] = [
+            "style": StyleRelease.Style.pixel.rawValue, "route": "claude", "prompts": lines.count,
+            "perPrompt": lines.indices.map { index in
+                ["index": index + 1, "prompt": lines[index], "attempted": true,
+                 "firstTryValid": true, "withinCapValid": true] as [String: Any]
+            },
+        ]
+        try checkRefusal("missing digest counterexample", counterexample, expects: "promptSetDigest")
     }
 
     @Test func shippedBundleContainsTheCheckedStyleCatalog() throws {

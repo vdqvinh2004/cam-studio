@@ -40,6 +40,18 @@ if style not in {"pixel", "flat", "motion", "review"}:
 if route not in {"claude", "codex"}:
     fail(f"ineligible route in evidence: {route!r}")
 
+prompt_file = root / "scripts/scene-trial/prompts" / f"{style}.txt"
+try:
+    prompt_bytes = prompt_file.read_bytes()
+    digest = hashlib.sha256(prompt_bytes).hexdigest()
+    prompt_lines = [line.strip() for line in prompt_bytes.decode("utf-8").splitlines() if line.strip()]
+except (OSError, UnicodeError) as error:
+    fail(f"cannot read committed prompt set: {error}")
+
+evidence_digest = data.get("promptSetDigest")
+if not isinstance(evidence_digest, str) or evidence_digest != digest:
+    fail(f"evidence promptSetDigest {evidence_digest!r} does not match committed {style} prompt set {digest}")
+
 records = data.get("perPrompt")
 if not isinstance(records, list):
     for key in ("results", "promptResults"):
@@ -52,13 +64,22 @@ prompts = len(records)
 declared = data.get("prompts")
 if declared is not None and declared != prompts:
     fail(f"evidence prompts mismatch: declared {declared!r}, found {prompts}")
+if prompts != len(prompt_lines):
+    fail(f"evidence has {prompts} prompt records; missing indices from committed {len(prompt_lines)}-prompt set")
 
+seen = set()
 first_try = 0
 within_cap = 0
 all_attempted = True
-for index, item in enumerate(records):
+for position, item in enumerate(records):
     if not isinstance(item, dict):
-        fail(f"perPrompt[{index}] is not an object")
+        fail(f"perPrompt[{position}] is not an object")
+    index = item.get("index")
+    if isinstance(index, bool) or not isinstance(index, int) or not 1 <= index <= len(prompt_lines):
+        fail(f"perPrompt[{position}] has out-of-range prompt index: {index!r}")
+    if index in seen:
+        fail(f"duplicate prompt index in evidence: {index}")
+    seen.add(index)
     if item.get("attempted") is not True:
         all_attempted = False
         continue
@@ -66,12 +87,8 @@ for index, item in enumerate(records):
         first_try += 1
     if item.get("withinCapValid") is True:
         within_cap += 1
-
-prompt_file = root / "scripts/scene-trial/prompts" / f"{style}.txt"
-try:
-    digest = hashlib.sha256(prompt_file.read_bytes()).hexdigest()
-except OSError as error:
-    fail(f"cannot read committed prompt set: {error}")
+if seen != set(range(1, len(prompt_lines) + 1)):
+    fail(f"missing prompt indices in evidence: {sorted(set(range(1, len(prompt_lines) + 1)) - seen)}")
 
 released = (
     all_attempted

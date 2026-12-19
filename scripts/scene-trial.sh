@@ -67,22 +67,94 @@ if [ -n "$batch" ]; then
     run_count=$batch_count
     range="$start-$end"
     if [ "$rerun" -eq 0 ] && [ -f "$output" ]; then
-        run_count=$(python3 - "$output" "$start" "$end" <<'PY'
+        run_count=$(python3 - "$output" "$start" "$end" "$style" "$route" "$prompts_file" <<'PY'
+import hashlib
 import json
 import sys
 
-path, start, end = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+path, start, end, style, route, prompts_path = sys.argv[1:7]
+start, end = int(start), int(end)
+
+def reject(message):
+    print(f"existing evidence {path}: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+def is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+try:
+    prompt_bytes = open(prompts_path, "rb").read()
+    prompt_text = prompt_bytes.decode("utf-8")
+except (OSError, UnicodeError) as error:
+    reject(f"cannot read committed prompt set: {error}")
+prompt_lines = [line.strip() for line in prompt_text.splitlines() if line.strip()]
+digest = hashlib.sha256(prompt_bytes).hexdigest()
+
 try:
     data = json.load(open(path, encoding="utf-8"))
 except (OSError, ValueError) as error:
-    print(f"cannot read existing evidence {path}: {error}", file=sys.stderr)
-    raise SystemExit(1)
-records = data.get("perPrompt") if isinstance(data, dict) else None
-if not isinstance(records, list):
-    print(f"existing evidence has no perPrompt list: {path}", file=sys.stderr)
-    raise SystemExit(1)
-attempted = {item.get("index") for item in records
-             if isinstance(item, dict) and item.get("attempted") is True}
+    reject(f"cannot parse JSON: {error}")
+if not isinstance(data, dict):
+    reject("not a JSON object")
+if data.get("style") != style:
+    reject(f"style does not match requested {style}")
+if data.get("route") != route:
+    reject(f"route does not match requested {route}")
+if data.get("promptSetDigest") != digest:
+    reject("promptSetDigest does not match the committed prompt set")
+if not is_int(data.get("prompts")) or data["prompts"] != len(prompt_lines):
+    reject(f"prompts does not match the {len(prompt_lines)}-prompt committed set")
+for key in ("firstTryValid", "withinCapValid", "totalCalls"):
+    if not is_int(data.get(key)):
+        reject(f"{key} must be an integer")
+if data.get("stopped") is not None and not isinstance(data.get("stopped"), str):
+    reject("stopped must be a string or null")
+records = data.get("perPrompt")
+if not isinstance(records, list) or len(records) != len(prompt_lines):
+    reject("perPrompt must contain one record per committed prompt")
+seen = set()
+for position, item in enumerate(records):
+    if not isinstance(item, dict):
+        reject(f"perPrompt[{position}] is not an object")
+    index = item.get("index")
+    if not is_int(index) or index < 1 or index > len(prompt_lines):
+        reject(f"perPrompt[{position}] has an out-of-range index: {index!r}")
+    if index in seen:
+        reject(f"duplicate prompt index: {index}")
+    seen.add(index)
+    if item.get("prompt") != prompt_lines[index - 1]:
+        reject(f"perPrompt[{position}] prompt does not match committed prompt {index}")
+    for key in ("attempted", "firstTryValid", "withinCapValid"):
+        if not isinstance(item.get(key), bool):
+            reject(f"perPrompt[{position}].{key} must be a boolean")
+    if not is_int(item.get("callsUsed")):
+        reject(f"perPrompt[{position}].callsUsed must be an integer")
+    durations = item.get("durationsMs")
+    if not isinstance(durations, list) or any(not is_int(value) for value in durations):
+        reject(f"perPrompt[{position}].durationsMs must be a list of integers")
+    reasons = item.get("refusalReasons")
+    if not isinstance(reasons, list) or any(not isinstance(value, str) for value in reasons):
+        reject(f"perPrompt[{position}].refusalReasons must be a list of strings")
+    if item.get("stopped") is not None and not isinstance(item.get("stopped"), str):
+        reject(f"perPrompt[{position}].stopped must be a string or null")
+    attempts = item.get("attempts")
+    if not isinstance(attempts, list):
+        reject(f"perPrompt[{position}].attempts must be a list")
+    for attempt_position, attempt in enumerate(attempts):
+        if not isinstance(attempt, dict):
+            reject(f"perPrompt[{position}].attempts[{attempt_position}] is not an object")
+        if not isinstance(attempt.get("purpose"), str):
+            reject(f"perPrompt[{position}].attempts[{attempt_position}].purpose must be a string")
+        if not is_int(attempt.get("durationMs")):
+            reject(f"perPrompt[{position}].attempts[{attempt_position}].durationMs must be an integer")
+        if not isinstance(attempt.get("valid"), bool):
+            reject(f"perPrompt[{position}].attempts[{attempt_position}].valid must be a boolean")
+        attempt_reasons = attempt.get("refusalReasons")
+        if not isinstance(attempt_reasons, list) or any(not isinstance(value, str) for value in attempt_reasons):
+            reject(f"perPrompt[{position}].attempts[{attempt_position}].refusalReasons must be a list of strings")
+if seen != set(range(1, len(prompt_lines) + 1)):
+    reject("perPrompt has missing prompt indices")
+attempted = {item["index"] for item in records if item["attempted"]}
 print(sum(1 for index in range(start, end + 1) if index not in attempted))
 PY
 ) || { printf >&2 'Cannot read existing evidence: %s\n' "$output"; exit 1; }

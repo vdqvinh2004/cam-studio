@@ -800,16 +800,19 @@ struct SceneTrialTests {
         let evidence = sandbox.path("trial.json")
         let childCount = sandbox.path("calls")
         let fake = try sandbox.writeScript("fake-cli", "#!/bin/sh\nprintf 'x\\n' >> '\(childCount.path)'\n")
+        let promptFile = try SceneTrialPromptFile.load(
+            root.appending(path: "scripts/scene-trial/prompts/pixel.txt"))
 
         func writeEvidence(attempted: (Int) -> Bool) throws {
-            let entries: [[String: Any]] = (1...20).map { index in
-                ["index": index, "prompt": "prompt \(index)", "attempted": attempted(index),
+            let entries: [[String: Any]] = promptFile.lines.indices.map { offset in
+                ["index": offset + 1, "prompt": promptFile.lines[offset], "attempted": attempted(offset + 1),
                  "firstTryValid": false, "withinCapValid": false, "callsUsed": 0, "durationsMs": [],
                  "refusalReasons": [], "attempts": []]
             }
-            let payload: [String: Any] = ["style": "pixel", "route": "codex", "promptSetDigest": "digest",
-                                          "prompts": 20, "firstTryValid": 0, "withinCapValid": 0,
-                                          "totalCalls": 0, "perPrompt": entries]
+            let payload: [String: Any] = ["style": "pixel", "route": "codex",
+                                          "promptSetDigest": promptFile.digest,
+                                          "prompts": promptFile.lines.count, "firstTryValid": 0,
+                                          "withinCapValid": 0, "totalCalls": 0, "perPrompt": entries]
             try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]).write(to: evidence)
         }
 
@@ -854,6 +857,118 @@ struct SceneTrialTests {
         #expect(nothingText.contains("Batch prompt count: 0"))
         #expect(nothingText.contains("Total call count: up to 0 calls"))
         #expect(nothingText.contains("Nothing to run; no provider calls were made."))
+        #expect(!FileManager.default.fileExists(atPath: childCount.path))
+    }
+
+    @Test("scene-trial.sh --batch refuses mismatched or malformed evidence even when all prompts are attempted")
+    func scriptBatchRefusesInvalidExistingEvidence() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let sandbox = try Sandbox()
+        let evidence = sandbox.path("trial.json")
+        let childCount = sandbox.path("calls")
+        let fake = try sandbox.writeScript("fake-cli", "#!/bin/sh\nprintf 'x\\n' >> '\(childCount.path)'\n")
+        let promptFile = try SceneTrialPromptFile.load(
+            root.appending(path: "scripts/scene-trial/prompts/pixel.txt"))
+
+        func basePayload() -> [String: Any] {
+            let entries: [[String: Any]] = promptFile.lines.indices.map { offset in
+                ["index": offset + 1, "prompt": promptFile.lines[offset], "attempted": true,
+                 "firstTryValid": true, "withinCapValid": true, "callsUsed": 1, "durationsMs": [1],
+                 "refusalReasons": [], "attempts": []]
+            }
+            return ["style": "pixel", "route": "codex", "promptSetDigest": promptFile.digest,
+                    "prompts": promptFile.lines.count, "firstTryValid": promptFile.lines.count,
+                    "withinCapValid": promptFile.lines.count, "totalCalls": promptFile.lines.count,
+                    "perPrompt": entries]
+        }
+
+        func run(payload: [String: Any]? = nil, raw: Data? = nil) throws -> (Int32, String) {
+            let data: Data
+            if let raw {
+                data = raw
+            } else {
+                data = try JSONSerialization.data(withJSONObject: payload!, options: [.sortedKeys])
+            }
+            try data.write(to: evidence)
+            let process = Process()
+            process.executableURL = URL(filePath: "/bin/sh")
+            process.arguments = [root.appending(path: "scripts/scene-trial.sh").path,
+                                 "pixel", "codex", "--batch", "1"]
+            var environment = ProcessInfo.processInfo.environment
+            environment["CAMSTUDIO_SCENE_TRIAL_FAKE_CHILD"] = fake.path
+            environment["CAMSTUDIO_SCENE_TRIAL_OUTPUT"] = evidence.path
+            process.environment = environment
+            let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
+            process.standardInput = stdin
+            process.standardOutput = stdout
+            process.standardError = stderr
+            try process.run()
+            try stdin.fileHandleForWriting.close()
+            process.waitUntilExit()
+            let text = String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                + String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            return (process.terminationStatus, text)
+        }
+
+        let (validStatus, validText) = try run(payload: basePayload())
+        #expect(validStatus == 0, "\(validText)")
+        #expect(validText.contains("Batch prompt count: 0"))
+        #expect(validText.contains("Nothing to run; no provider calls were made."))
+
+        var cases: [(label: String, payload: [String: Any], expected: String)] = []
+        var styleMismatch = basePayload()
+        styleMismatch["style"] = "flat"
+        cases.append(("style mismatch", styleMismatch, "style"))
+        var routeMismatch = basePayload()
+        routeMismatch["route"] = "claude"
+        cases.append(("route mismatch", routeMismatch, "route"))
+        var digestMismatch = basePayload()
+        digestMismatch["promptSetDigest"] = "stale-old-digest"
+        cases.append(("digest mismatch", digestMismatch, "promptSetDigest"))
+        var promptMismatch = basePayload()
+        var entries = promptMismatch["perPrompt"] as! [[String: Any]]
+        entries[0]["prompt"] = "wrong prompt"
+        promptMismatch["perPrompt"] = entries
+        cases.append(("prompt mismatch", promptMismatch, "prompt"))
+        var duplicateIndex = basePayload()
+        entries = duplicateIndex["perPrompt"] as! [[String: Any]]
+        entries[19]["index"] = 1
+        duplicateIndex["perPrompt"] = entries
+        cases.append(("duplicate index", duplicateIndex, "duplicate"))
+        var outOfRange = basePayload()
+        entries = outOfRange["perPrompt"] as! [[String: Any]]
+        entries[19]["index"] = promptFile.lines.count + 1
+        outOfRange["perPrompt"] = entries
+        cases.append(("out-of-range index", outOfRange, "out-of-range"))
+        var missingIndex = basePayload()
+        entries = missingIndex["perPrompt"] as! [[String: Any]]
+        entries.removeLast()
+        missingIndex["prompts"] = entries.count
+        missingIndex["perPrompt"] = entries
+        cases.append(("missing index", missingIndex, "prompt"))
+        var malformedRecord = basePayload()
+        entries = malformedRecord["perPrompt"] as! [[String: Any]]
+        entries[0].removeValue(forKey: "callsUsed")
+        malformedRecord["perPrompt"] = entries
+        cases.append(("malformed record", malformedRecord, "callsUsed"))
+        let counterexample: [String: Any] = [
+            "style": "flat", "route": "claude", "promptSetDigest": "stale", "prompts": 20,
+            "perPrompt": (1...5).map { ["index": $0, "prompt": "wrong", "attempted": true] as [String: Any] },
+        ]
+        cases.append(("review counterexample", counterexample, "existing evidence"))
+
+        for item in cases {
+            let (status, text) = try run(payload: item.payload)
+            #expect(status != 0, "\(item.label): \(text)")
+            #expect(text.contains(item.expected), "\(item.label): \(text)")
+            #expect(!text.contains("Batch prompt count"), "\(item.label): \(text)")
+            #expect(!text.contains("Nothing to run"), "\(item.label): \(text)")
+            #expect(!FileManager.default.fileExists(atPath: childCount.path), "\(item.label)")
+        }
+        let (jsonStatus, jsonText) = try run(raw: Data("not json".utf8))
+        #expect(jsonStatus != 0, "\(jsonText)")
+        #expect(jsonText.contains("existing evidence"), "\(jsonText)")
         #expect(!FileManager.default.fileExists(atPath: childCount.path))
     }
 
