@@ -347,14 +347,14 @@ import Testing
 
     @Test func packageFailuresExplainRecoveryInBothLanguages() {
         CamLanguage.$override.withValue(false) {
-            #expect(ProjectPackageIO.Issue.saveConflict.errorDescription ==
-                    "This project changed on disk. Reopen it before saving again.")
+            let saveConflict: any Error = ProjectPackageIO.Issue.saveConflict
+            #expect(saveConflict.localizedDescription == "This project changed on disk. Reopen it before saving again.")
             #expect(ProjectPackageIO.Issue.unsupportedVersion.errorDescription ==
                     "This package was created by a newer version of CamStudio. Update CamStudio to open it.")
         }
         CamLanguage.$override.withValue(true) {
-            #expect(ProjectPackageIO.Issue.saveConflict.errorDescription ==
-                    "Dự án này đã thay đổi trên đĩa. Hãy mở lại dự án trước khi lưu lần nữa.")
+            let saveConflict: any Error = ProjectPackageIO.Issue.saveConflict
+            #expect(saveConflict.localizedDescription == "Dự án này đã thay đổi trên đĩa. Hãy mở lại dự án trước khi lưu lần nữa.")
             #expect(ProjectPackageIO.Issue.unsupportedVersion.errorDescription ==
                     "Gói dự án này được tạo bởi phiên bản CamStudio mới hơn. Hãy cập nhật CamStudio để mở gói này.")
         }
