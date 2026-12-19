@@ -429,7 +429,24 @@
     "CamStudio could not verify provider request ownership storage. Requests remain blocked.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"CamStudio không thể xác minh kho lưu trữ quyền sở hữu yêu cầu nhà cung cấp. Các yêu cầu mới vẫn bị chặn."}}}},
     "No stuck request was found. Provider requests are not blocked.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Không tìm thấy yêu cầu bị kẹt. Các yêu cầu tới nhà cung cấp không bị chặn."}}}},
     "Stuck request cleared. The old process has stopped and provider requests can continue.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đã xóa yêu cầu bị kẹt. Tiến trình cũ đã dừng và các yêu cầu tới nhà cung cấp có thể tiếp tục."}}}},
-    "A provider request is currently running. Wait for it to finish, then check again.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Một yêu cầu tới nhà cung cấp đang chạy. Hãy đợi yêu cầu đó kết thúc rồi kiểm tra lại."}}}}
+    "A provider request is currently running. Wait for it to finish, then check again.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Một yêu cầu tới nhà cung cấp đang chạy. Hãy đợi yêu cầu đó kết thúc rồi kiểm tra lại."}}}},
+    "Approve scene change?": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Duyệt thay đổi cảnh?"}}}},
+    "Exact target": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Mục tiêu chính xác"}}}},
+    "Project": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Dự án"}}}},
+    "Shot": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Cảnh quay"}}}},
+    "Package path": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đường dẫn gói"}}}},
+    "One shot only": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Chỉ một cảnh quay"}}}},
+    "Approving changes only the selected shot. Other shots, episodes, projects and exports stay unchanged.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Duyệt chỉ thay đổi cảnh quay đã chọn. Các cảnh quay, tập, dự án và xuất khác giữ nguyên."}}}},
+    "Effect": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Hiệu lực"}}}},
+    "Replaces only the selected shot with the proposed scene.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Chỉ thay thế cảnh quay đã chọn bằng cảnh được đề xuất."}}}},
+    "App-rendered preview of the proposed scene at time 0.5": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Bản xem trước do ứng dụng tạo cho cảnh đề xuất tại thời điểm 0.5"}}}},
+    "Approve Once": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Duyệt một lần"}}}},
+    "Approve scene change once": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Duyệt thay đổi cảnh này một lần"}}}},
+    "Decline scene change": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Từ chối thay đổi cảnh"}}}},
+    "Preparing the app preview…": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Đang chuẩn bị bản xem trước của ứng dụng…"}}}},
+    "The app could not prepare a preview for this candidate. Approval is unavailable.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Ứng dụng không thể chuẩn bị bản xem trước cho đề xuất này. Không thể duyệt."}}}},
+    "Review expired. Decline this request and try again.": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Hết hạn xem xét. Hãy từ chối yêu cầu này và thử lại."}}}},
+    "Scene change approval": {"localizations":{"vi":{"stringUnit":{"state":"translated","value":"Duyệt thay đổi cảnh"}}}}
   },
   "version": "1.0"
 }
