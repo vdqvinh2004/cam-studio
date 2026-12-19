@@ -67,12 +67,12 @@ public struct ProviderOutputDiagnostic: Equatable, Sendable, CustomStringConvert
 }
 
 public enum ProviderPurpose: Sendable {
-    case plan, edit, still, qualification, characterPropose
+    case plan, edit, still, qualification, characterPropose, scoreCompose
     case sceneDraft, sceneRepair, sceneRevise, sceneQualification
 
     var capability: ProviderCapability {
         switch self {
-        case .plan, .edit, .qualification, .characterPropose: .text
+        case .plan, .edit, .qualification, .characterPropose, .scoreCompose: .text
         case .still: .still
         case .sceneDraft, .sceneRepair, .sceneRevise, .sceneQualification: .scene
         }

@@ -153,7 +153,7 @@ publish nothing. **Independent Test**: Fixture edition + stored score reply/fake
 catalog; inspect MIDI/music/cues/mixes/exports/loudness; repeat missing pack/unsupported program/route loss/decline/
 invalid score/over-cap plan.
 
-- [ ] T018 [P] [US2] (Providers) Add `ScoreCompositionTests` with fake child and stored replies: stdin payload/
+- [x] T018 [P] [US2] (Providers) Add `ScoreCompositionTests` with fake child and stored replies: stdin payload/
   schema/bounds, exactly one call cap, consent data/route/cap disclosure, no attachments/tools, decline/cancel
   sends nothing, route loss/qualification loss/timeout/unknownCompletion/truncated/fence/prose/unknown-key/
   over-limit refusal, and no reuse of another purpose's consent in
@@ -168,7 +168,7 @@ invalid score/over-cap plan.
   offer/install/unsupported program, SFX toggle deterministic plan, both edition mixes/readiness/export offline,
   route missing/declined/uncertain/invalid score publishes nothing, in `Tests/CamStudioTests/MusicSfxFlowTests.swift`
   (FR-006, FR-007, FR-008, FR-011, SC-002, SC-004).
-- [ ] T021 [P] [US2] (Providers) After T018, T009: implement the `scoreCompose` operation over the existing text
+- [x] T021 [P] [US2] (Providers) After T018, T009: implement the `scoreCompose` operation over the existing text
   runner using Core's closed schema/validation, add `ProviderPurpose.scoreCompose` text capability/cap-1 admission
   and exact consent fields in `Sources/StudioProviders/ScoreComposition.swift` and
   `Sources/StudioProviders/ProviderRoute.swift`; make T018 green (FR-006, FR-007; [score contract](contracts/score-and-sfx.md)).
