@@ -11,7 +11,7 @@ SPECIFY_FEATURE_DIRECTORY=specs/003-agent-cli-scenes \
   .specify/scripts/bash/check-prerequisites.sh --json --require-spec --require-tasks --include-tasks
 ```
 
-Expect this directory and `spec.md`, `plan.md`, `research.md`, `data-model.md`, `contracts/`, `quickstart.md` and `tasks.md`. The constitution amendment remains a separate owner decision.
+Expect this directory and `research.md`, `data-model.md`, `contracts/`, `quickstart.md` and `tasks.md` in `AVAILABLE_DOCS`; the script also requires `spec.md` and `plan.md`. See the [separate owner decision](evidence/owner-gate.md) for Constitution 2.2.0.
 
 ## 1. Offline authoring loop (US1)
 

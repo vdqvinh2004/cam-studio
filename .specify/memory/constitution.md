@@ -33,6 +33,16 @@ concurrency and input/output; drain streams separately, cancel and reap owned wo
 retry an uncertain billable outcome automatically. Require terminal success and schema plus domain
 validation before accepting outputs. Model output is data, never executable code.
 
+The three-part provider call gate and runtime qualification apply to all provider calls initiated by
+CamStudio, including its one-click workflow. CamStudio MAY also ship a local deterministic CLI and an
+opt-in skill for an agent the user starts and controls separately. That CLI, the skill installer and
+the app's agent-facing bridge MUST NOT launch, configure, authenticate, proxy or schedule agents or
+vendor CLIs, contact vendors or handle provider credentials. They MUST NOT execute model-authored text.
+The trust boundary is bounded, strictly validated local input. Before sharing project context, the
+skill MUST disclose that the user's agent can send it to its vendor and use the user's plan quota.
+CamStudio does not qualify, meter or sandbox that external agent. A skill instruction or an agent's
+consent prompt is not CamStudio authorization.
+
 ### III. Rights-Clean Media and Honest Exports
 
 Each shipped or downloaded dependency, model, voice, and asset MUST have exact-version provenance
@@ -55,6 +65,14 @@ validated current results as a new revision. Cancelled, failed or late results n
 last good revision. Protect existing documents against corrupt or unsupported packages, interrupted
 saves, and stale work across windows.
 
+Any CLI-requested package mutation MUST require explicit, short-lived, single-use user approval in the
+open matching document, bound to the exact operation, inputs, scope and current saved state. Publish
+atomically through the shared package validation and history checks; rejected, stale or cancelled work
+MUST NOT overwrite accepted data. An open document MUST reconcile valid external publications when
+clean and idle; it MUST preserve unsaved edits and let active render/export work finish, showing a
+conflict rather than overwriting or discarding local state. An unconfirmed publication MUST NOT trigger
+a silent retry.
+
 ### V. Testable Claims and Evidence
 
 Every feature MUST define verifiable success and failure cases. Prove document round-trips,
@@ -63,6 +81,11 @@ local fixtures before any live qualification. Synthetic evidence does not prove 
 voice quality, signed release behavior, or native UX. Before release, record real Mac export and
 resource measurements, EN/VI quality checks, and native UI results for both appearances and
 languages, keyboard, accessibility and supported window states. Mark anything unverified as such.
+
+For agent-facing commands, qualify the machine contract, refusal paths, single-use approval,
+concurrent writes, interrupted publication and reload with local fixtures before any live trial.
+Report native UX and signed helper verification separately. Offline fixtures do not qualify an agent,
+establish vendor entitlement, or prove external-agent quality or usage limits.
 
 ## Platform and Release
 
@@ -108,4 +131,12 @@ Calls beyond the shown cap, calls on another route or vendor, and calls carrying
 approval. Single-call operations (for example 001's one text call) are a batch of one and need no change.
 Scene generation uses a cap of 3 calls per shot request (feature 002, OD-2).
 
-**Version**: 2.1.0 | **Ratified**: 2026-12-17 | **Last Amended**: 2026-12-18
+**Amendment 2.2.0 (owner decision 2026-12-19)**: Added rules to Principles II, IV and V for a local CLI
+and opt-in skill alongside one-click generation, as scoped by owner decisions 7–10. This minor
+amendment clarifies who owns provider effects and requires exact in-app authorization, safe package
+publication and reconciliation, and separate offline, native and signed-helper evidence. It governs
+[feature 003's contracts, notice and qualification](../../specs/003-agent-cli-scenes/plan.md); existing
+provider and style-release gates remain in force. No package migration or provider re-qualification
+is implied. Later live trials, export support and style-policy changes require separate approval.
+
+**Version**: 2.2.0 | **Ratified**: 2026-12-17 | **Last Amended**: 2026-12-19

@@ -22,4 +22,4 @@
 - [x] Acceptance criteria distinguish ordinary failure from uncertainty after publication.
 - [x] Design may proceed; implementation and release are not approved by this checklist.
 
-The [proposed constitution amendment](../plan.md#proposed-constitution-amendment--owner-approval-required) is a separate governance gate, not a spec waiver.
+The [owner ratified Constitution 2.2.0](../evidence/owner-gate.md). That closes the governance gate, not the implementation or release verification gates.

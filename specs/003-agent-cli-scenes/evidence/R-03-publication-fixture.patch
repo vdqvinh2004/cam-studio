@@ -1,0 +1,234 @@
+diff --git a/Sources/CamStudio/ProjectPackageIO.swift b/Sources/CamStudio/ProjectPackageIO.swift
+index bb9f97e..faeb387 100644
+--- a/Sources/CamStudio/ProjectPackageIO.swift
++++ b/Sources/CamStudio/ProjectPackageIO.swift
+@@ -2,6 +2,7 @@ import Darwin
+ import Foundation
+ import StudioCore
+ import StudioMedia
++import os
+
+ struct ProjectPackage: Sendable {
+     let graph: PackageGraph
+@@ -160,6 +161,28 @@ enum ProjectPackageIO {
+
+     typealias Sync = (Int32, Int32) throws -> Void
+
++    // T003 fixture only: admission starts with a live, already redeemed request.
++    final class SpikePublicationPermit: Sendable {
++        enum Refusal: Error { case notLive }
++        private let live = OSAllocatedUnfairLock(initialState: true)
++
++        @discardableResult func revoke() -> Bool {
++            live.withLock { state in
++                let wasLive = state
++                state = false
++                return wasLive
++            }
++        }
++
++        func publish(_ rename: @Sendable () throws -> Void) throws {
++            try live.withLock { state in
++                guard state else { throw Refusal.notLive }
++                state = false
++                try rename()
++            }
++        }
++    }
++
+     /// Process-local cache of parent-volume F_FULLFSYNC support, keyed by `statfs.f_fsid`.
+     final class VolumeProbeCache: @unchecked Sendable {
+         struct VolumeID: Hashable {
+@@ -228,7 +251,7 @@ enum ProjectPackageIO {
+
+     @discardableResult
+     static func save(_ package: ProjectPackage, to url: URL, expecting token: UUID?,
+-                     beforePublish: () throws -> Void = {},
++                     beforePublish: () throws -> Void = {}, permit: SpikePublicationPermit? = nil,
+                      onAssetWrite: ((String) throws -> Void)? = nil,
+                      sync: @escaping Sync = syncDescriptor,
+                      volumeCache: VolumeProbeCache = .shared) throws -> ProjectPackage {
+@@ -238,7 +261,7 @@ enum ProjectPackageIO {
+         coordinator.coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { url in
+             result = Result {
+                 try saveCoordinated(package, to: url, original: url, expecting: token, publicationToken: UUID(),
+-                                    beforePublish: beforePublish, onAssetWrite: onAssetWrite, sync: sync,
++                                    beforePublish: beforePublish, permit: permit, onAssetWrite: onAssetWrite, sync: sync,
+                                     volumeCache: volumeCache)
+             }
+         }
+@@ -323,7 +346,7 @@ enum ProjectPackageIO {
+     /// after `renameatx_np` succeeds the new package is visible and cancellation cannot roll the save back.
+     static func saveCoordinated(_ package: ProjectPackage, to destination: URL, original: URL?, expecting token: UUID?,
+                                 publicationToken: UUID, beforePublish: () throws -> Void = {},
+-                                onAssetWrite: ((String) throws -> Void)? = nil,
++                                permit: SpikePublicationPermit? = nil, onAssetWrite: ((String) throws -> Void)? = nil,
+                                 sync: @escaping Sync = syncDescriptor,
+                                 volumeCache: VolumeProbeCache = .shared) throws -> ProjectPackage {
+         try Task.checkCancellation()
+@@ -379,10 +402,13 @@ enum ProjectPackageIO {
+         try withDirectory(path: parent.path) { fd in
+             // This is the final cancellation check. After renameatx_np succeeds the new package is
+             // published and cancellation can no longer roll the save back.
+-            try Task.checkCancellation()
+-            guard renameatx_np(fd, staging.lastPathComponent, fd, target.lastPathComponent, flags) == 0 else {
+-                throw posixError()
++            @Sendable func rename() throws {
++                try Task.checkCancellation()
++                guard renameatx_np(fd, staging.lastPathComponent, fd, target.lastPathComponent, flags) == 0 else {
++                    throw posixError()
++                }
+             }
++            if let permit { try permit.publish(rename) } else { try rename() }
+             do {
+                 try sync(fd, F_FULLFSYNC)
+             } catch {
+diff --git a/Tests/CamStudioTests/PackageIOTests.swift b/Tests/CamStudioTests/PackageIOTests.swift
+index 73db0e0..b8e9346 100644
+--- a/Tests/CamStudioTests/PackageIOTests.swift
++++ b/Tests/CamStudioTests/PackageIOTests.swift
+@@ -3,6 +3,7 @@ import Darwin
+ import Foundation
+ import StudioCore
+ import Testing
++import os
+ @testable import CamStudio
+
+ @Suite struct PackageIOTests {
+@@ -647,6 +648,136 @@ import Testing
+     }
+ }
+
++@Suite(.serialized) struct PublicationGateSpikeTests {
++    private static func wait(_ signal: DispatchSemaphore) throws {
++        try #require(signal.wait(timeout: .now() + 5) == .success)
++    }
++
++    @Test(arguments: [false, true])
++    func revocationAfterEarlyCheckRequiresFinalGate(useFinalGate: Bool) throws {
++        try withPackageDirectory { directory in
++            let url = directory.appending(path: "Approval.camstudio")
++            let original = try saveAndReopen(packageWithPhoto(), to: url)
++            let next = try appendingRevision(to: original)
++            let permit = ProjectPackageIO.SpikePublicationPermit()
++            let manifest = url.appending(path: "manifest.json")
++            let originalBytes = try Data(contentsOf: manifest)
++
++            func save() throws -> ProjectPackage {
++                try ProjectPackageIO.save(next, to: url, expecting: original.graph.project.saveToken,
++                                          beforePublish: {
++                                              let disk = try Data(contentsOf: manifest)
++                                              #expect(disk == originalBytes)
++                                              #expect(permit.revoke())
++                                          }, permit: useFinalGate ? permit : nil)
++            }
++            if useFinalGate {
++                #expect(throws: ProjectPackageIO.SpikePublicationPermit.Refusal.notLive) { try save() }
++                #expect(try Data(contentsOf: manifest) == originalBytes)
++                try expectReopened(original, at: url)
++            } else {
++                // Negative control: the old hook did run and revocation won before rename, but rename still ran.
++                let published = try save()
++                #expect(published.graph.project.headRevisionID == next.graph.project.headRevisionID)
++                try expectReopened(published, at: url)
++            }
++            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == [url.lastPathComponent])
++        }
++    }
++
++    @Test(.timeLimit(.minutes(1)))
++    func coordinatedWritersWithOneBaseHaveOneWinner() async throws {
++        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
++        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let url = directory.appending(path: "Race.camstudio")
++        let original = try saveAndReopen(packageWithPhoto(), to: url)
++        let token = original.graph.project.saveToken
++        let winner = try appendingRevision(to: original)
++        let loser = try appendingRevision(to: original)
++        let winnerPermit = ProjectPackageIO.SpikePublicationPermit()
++        let loserPermit = ProjectPackageIO.SpikePublicationPermit()
++        let staged = DispatchSemaphore(value: 0)
++        let contenderStarted = DispatchSemaphore(value: 0)
++        let loserReachedStage = OSAllocatedUnfairLock(initialState: false)
++        let first = Task.detached {
++            try ProjectPackageIO.save(winner, to: url, expecting: token, beforePublish: {
++                staged.signal()
++                try #require(contenderStarted.wait(timeout: .now() + 5) == .success)
++                #expect(!loserReachedStage.withLock { $0 })
++            }, permit: winnerPermit)
++        }
++        let second = Task.detached {
++            do {
++                try Self.wait(staged)
++                contenderStarted.signal()
++                _ = try ProjectPackageIO.save(loser, to: url, expecting: token, beforePublish: {
++                    loserReachedStage.withLock { $0 = true }
++                    let actual = try ProjectPackageIO.manifestCoordinated(at: url)
++                    #expect(actual.headRevisionID == winner.graph.project.headRevisionID)
++                }, permit: loserPermit)
++                return false
++            } catch ProjectPackageIO.Issue.saveConflict {
++                return true
++            }
++        }
++        let firstResult = await first.result
++        let secondResult = await second.result
++        let published = try firstResult.get()
++        #expect(try secondResult.get())
++        #expect(loserReachedStage.withLock { $0 })
++        #expect(loserPermit.revoke(), "stale base must refuse before the final gate")
++        #expect(!winnerPermit.revoke(), "the winner used its permit")
++        #expect(published.graph.project.headRevisionID == winner.graph.project.headRevisionID)
++        #expect(published.graph.revisions.count == original.graph.revisions.count + 1)
++        try expectReopened(published, at: url)
++    }
++
++    @Test(arguments: [false, true])
++    func revocationAfterSwapDoesNotRollBack(faultAfterRename: Bool) throws {
++        try withPackageDirectory { directory in
++            let parent = directory.resolvingSymlinksInPath()
++            let url = parent.appending(path: "AfterSwap.camstudio")
++            let original = try saveAndReopen(packageWithPhoto(), to: url)
++            let next = try appendingRevision(to: original)
++            let permit = ProjectPackageIO.SpikePublicationPermit()
++            let parentInode = try inode(at: parent.path)
++            let finishedRevocation = DispatchSemaphore(value: 0)
++            let revoked = OSAllocatedUnfairLock(initialState: Bool?.none)
++            let cache = ProjectPackageIO.VolumeProbeCache()
++            let sync: ProjectPackageIO.Sync = { fd, cmd in
++                if try inode(of: fd) == parentInode,
++                   try ProjectPackageIO.manifestCoordinated(at: url).headRevisionID == next.graph.project.headRevisionID {
++                    DispatchQueue.global().async {
++                        let won = permit.revoke()
++                        revoked.withLock { $0 = won }
++                        finishedRevocation.signal()
++                    }
++                    try #require(finishedRevocation.wait(timeout: .now() + 5) == .success)
++                    if faultAfterRename { throw POSIXError(.EIO) }
++                }
++                guard fcntl(fd, cmd) != -1 else { throw POSIXError(.EIO) }
++            }
++            func save() throws -> ProjectPackage {
++                try ProjectPackageIO.save(next, to: url, expecting: original.graph.project.saveToken,
++                                          permit: permit, sync: sync, volumeCache: cache)
++            }
++            if faultAfterRename {
++                #expect(throws: ProjectPackageIO.Issue.saveDurabilityUnconfirmed) { try save() }
++                let stage = try #require(FileManager.default.contentsOfDirectory(atPath: parent.path)
++                    .first { $0.hasPrefix(".camstudio-") && $0.hasSuffix(".tmp") })
++                try expectReopened(original, at: parent.appending(path: stage))
++            } else {
++                try expectReopened(save(), at: url)
++            }
++            #expect(revoked.withLock { $0 } == false)
++            let disk = try ProjectPackageIO.read(from: url)
++            #expect(disk.graph.project.saveToken != original.graph.project.saveToken)
++            try expectReopened(next.selecting(head: next.graph.project.headRevisionID, token: disk.graph.project.saveToken), at: url)
++        }
++    }
++}
++
+ private func inode(at path: String) throws -> ino_t {
+     var info = stat()
+     try #require(lstat(path, &info) == 0)
