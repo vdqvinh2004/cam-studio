@@ -1,0 +1,7 @@
+# T002 — Native external-baseline spike
+
+- Dispatch `task_629da024301d`; `specs/003-agent-cli-scenes/tasks.md` T002 (FR-007, FR-008, SC-005) and `contracts/app-reload.md`. Owner approved amendment 2.2.0; coordinator authorized test-only work before ratification lands and requires T001 on `origin/main` before final push.
+- Done: baseline foreground `swift build` passed at `9140b2a`; added the probe and the two-swap `NSFilePresenter` test (`swift test --filter ExternalBaselineSpikeTests` passed). The native fixture uses a SwiftUI `DocumentGroup` and actual `StudioDocument` I/O; it is not built by ordinary SwiftPM. First run caught same-turn clean flags after an undo-registered edit. Second run confirmed dirty state on the next turn and clean Undo/dirty Redo.
+- Next: read the second run's `receipt.txt` (staging path in `/private/tmp/camstudio-T002-dir`, launch PID in `launch.json`); finish native autosave and replacement/revert experiments. Stage a fresh disposable bundle with `/private/tmp/camstudio-T002-stage.sh`, confirm Cua PID executable path, and quit only that PID. Record pass/block in `evidence/R-03-reload.md`, tick T002, rebase and run foreground `swift build` and full `swift test` then land on `main`.
+- Decisions/open questions: check `NSDocument.isDocumentEdited` and `hasUnautosavedChanges` against actual writer previous tokens. Never manually mark the framework state clean. `.forReplacing` publication must not silently replace a dirty document. No production reload changes.
+- Provider calls: 0.
