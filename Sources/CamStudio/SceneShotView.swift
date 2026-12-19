@@ -68,6 +68,7 @@ extension SceneRefusalReason {
 enum SceneFailure: Equatable, Sendable {
     case refused([ValidationReport.Issue])
     case failed
+    case blocked
     case cancelled
     case staleHead
     case noChange
@@ -97,6 +98,8 @@ enum SceneFailure: Equatable, Sendable {
                                  vi: reasons.map { $0.reasonText.vi }.joined(separator: "\n"))
         case .failed:
             return SceneLocalization.localized("The scene could not be generated. The shot is unchanged.")
+        case .blocked:
+            return SceneLocalization.localized("Provider completion could not be verified. Requests remain blocked until ownership is resolved.")
         case .cancelled:
             return SceneLocalization.localized("Scene generation was cancelled. The shot is unchanged.")
         case .staleHead:
@@ -117,6 +120,8 @@ enum SceneFailure: Equatable, Sendable {
                                  vi: reasons.map { $0.recoveryText.vi }.joined(separator: "\n"))
         case .failed:
             return SceneLocalization.localized("Check the provider route in Settings > Providers, then try again.")
+        case .blocked:
+            return SceneLocalization.localized("Check for Stuck Request to verify that the old provider process has stopped.")
         case .cancelled:
             return SceneLocalization.localized("Start a new scene request when you are ready.")
         case .staleHead:
@@ -200,6 +205,7 @@ private enum SceneLocalization {
     private(set) var acceptedScene: SceneV1?
     private(set) var findings: [Finding] = []
     private(set) var candidate: Candidate?
+    private(set) var stuckCheckResult: ProviderAdmissionRecovery?
     private(set) var failure: SceneFailure?
     private(set) var acceptanceTicket: UUID?
     var isAccepting: Bool { acceptanceTicket != nil }
@@ -394,6 +400,7 @@ private enum SceneLocalization {
         guard phase != .loading, !attempt.isTerminal, let approval,
               let claim = approval.claimCall(shotID: shotID, baseRevisionID: acceptedHead, authorization: authorization) else { return nil }
         failure = nil
+        stuckCheckResult = nil
         let ticket = claim.operation.id
         let snapshot = Snapshot(previewScene: previewScene, acceptedScene: acceptedScene,
                                 findings: findings, candidate: candidate, phase: phase)
@@ -410,6 +417,12 @@ private enum SceneLocalization {
         }
         runTask = task
         return task
+    }
+
+    func recordStuckCheck(_ result: ProviderAdmissionRecovery) {
+        guard failure == .blocked else { return }
+        stuckCheckResult = result
+        if result == .clear || result == .recovered { failure = nil }
     }
 
     /// Runs the optional repair/revise call only when the batch still offers one inside its three-call cap.
@@ -450,6 +463,7 @@ private enum SceneLocalization {
             restore(snapshot)
             switch error {
             case is CancellationError: failure = .cancelled
+            case let provider as ProviderFailure where provider.isOwnershipBlocked: failure = .blocked
             case let decode as SceneDecodeError: failure = .refused([.init(reason: decode.reason, path: decode.path)])
             default: failure = .failed
             }
@@ -527,6 +541,7 @@ struct SceneShotView: View {
     let onFollowUp: () -> Void
     let onRestoreFocus: () -> Void
     let resolveText: (SceneTextSlot, EditionLanguage) -> String
+    let onCheckStuckRequest: () async -> ProviderAdmissionRecovery
     @FocusState private var cancelFocused: Bool
     @AccessibilityFocusState(for: .voiceOver) private var cancelVoiceOverFocused: Bool
 
@@ -537,7 +552,8 @@ struct SceneShotView: View {
          onAccept: @escaping (SceneV1) -> Void = { _ in },
          onFollowUp: @escaping () -> Void = {},
          onRestoreFocus: @escaping () -> Void = {},
-         resolveText: @escaping (SceneTextSlot, EditionLanguage) -> String = SceneShotView.defaultSlotText) {
+         resolveText: @escaping (SceneTextSlot, EditionLanguage) -> String = SceneShotView.defaultSlotText,
+         onCheckStuckRequest: @escaping () async -> ProviderAdmissionRecovery = { .blocked(.storageUnverified) }) {
         self.model = model
         self.language = language
         self.characters = characters
@@ -547,6 +563,7 @@ struct SceneShotView: View {
         self.onFollowUp = onFollowUp
         self.onRestoreFocus = onRestoreFocus
         self.resolveText = resolveText
+        self.onCheckStuckRequest = onCheckStuckRequest
     }
 
     nonisolated static func defaultSlotText(_ slot: SceneTextSlot, _ language: EditionLanguage) -> String {
@@ -623,11 +640,16 @@ struct SceneShotView: View {
 
     var failureCard: FailureCard? {
         guard let failure = model.failure else { return nil }
-        return FailureCard(identifier: Self.failureIdentifier,
-                           reason: failure.reasonText[language],
-                           recovery: failure.recoveryText[language],
-                           accessibilityLabel: failureAccessibilityLabel(failure))
+        let messageLanguage: EditionLanguage = failure == .blocked ? (CamLanguage.isVietnamese ? .vi : .en) : language
+        let reason = failure.reasonText[messageLanguage]
+        let recovery = failure.recoveryText[messageLanguage]
+        return FailureCard(identifier: Self.failureIdentifier, reason: reason, recovery: recovery,
+                           accessibilityLabel: recovery.isEmpty ? reason : "\(reason) \(recovery)")
     }
+
+    var showsStuckCheck: Bool { model.failure == .blocked }
+    var stuckCheckButtonTitle: String { studioText("Check for Stuck Request") }
+    var stuckCheckResultText: String? { model.stuckCheckResult.map(providerAdmissionResultText) }
 
     var body: some View {
         GroupBox {
@@ -803,9 +825,21 @@ struct SceneShotView: View {
                     .accessibilityLabel(studioText("Refusal details"))
                     .accessibilityIdentifier("camstudio.sceneShot.failureDetails")
                 }
+                if showsStuckCheck {
+                    Button(stuckCheckButtonTitle) {
+                        Task { model.recordStuckCheck(await onCheckStuckRequest()) }
+                    }
+                    .accessibilityIdentifier("camstudio.sceneShot.checkStuck")
+                }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("camstudio.sceneShot.failureGroup")
+        }
+        if (model.failure == nil || showsStuckCheck), let text = stuckCheckResultText {
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("camstudio.sceneShot.checkStuckResult")
         }
     }
 
@@ -824,12 +858,6 @@ struct SceneShotView: View {
         let detail = issueDetail(issue)
         let reason = issue.reason.reasonText[language]
         return detail.isEmpty ? reason : String(format: studioText("%@: %@"), reason, detail)
-    }
-
-    private func failureAccessibilityLabel(_ failure: SceneFailure) -> String {
-        let reason = failure.reasonText[language]
-        let recovery = failure.recoveryText[language]
-        return recovery.isEmpty ? reason : "\(reason) \(recovery)"
     }
 
     func acceptScene() {

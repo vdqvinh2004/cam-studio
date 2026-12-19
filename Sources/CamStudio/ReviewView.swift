@@ -97,7 +97,8 @@ struct ReviewView: View {
                           onRestoreFocus: {
                               sceneReturnFocus = true
                               sceneReturnVoiceOverFocus = true
-                          })
+                          },
+                          onCheckStuckRequest: { await settings.providers.checkForStuckRequest() })
         }
         if let issue = sceneEntry.issue {
             Text(issue.message)

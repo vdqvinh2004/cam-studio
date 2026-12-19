@@ -1,3 +1,4 @@
+import CamKit
 import CoreGraphics
 import Foundation
 import StudioCore
@@ -310,6 +311,34 @@ private enum FailureStateFixture {
         #expect(failedModel.attempt.outcome == .failed)
         #expect(failedModel.failure?.recoveryText.en.isEmpty == false)
         #expect(failedModel.failure?.recoveryText.vi.isEmpty == false)
+
+        let blockedModel = approvedModel()
+        let blockedTask = try #require(blockedModel.runCall(acceptedHead: blockedModel.baseRevisionID, authorization: authorization) { _ in
+            throw ProviderFailure.ownershipUncertain
+        })
+        await blockedTask.value
+        #expect(blockedModel.failure == .blocked)
+        #expect(blockedModel.failure?.reasonText.en.isEmpty == false)
+        #expect(blockedModel.failure?.reasonText.vi.isEmpty == false)
+        #expect(blockedModel.failure?.recoveryText.en == "Check for Stuck Request to verify that the old provider process has stopped.")
+        #expect(blockedModel.failure?.recoveryText.vi != blockedModel.failure?.recoveryText.en)
+        blockedModel.recordStuckCheck(.blocked(.liveProcess))
+        let blockedView = SceneShotView(model: blockedModel, language: .en)
+        #expect(blockedView.showsStuckCheck)
+        CamLanguage.$override.withValue(false) {
+            #expect(blockedView.failureCard?.reason == blockedModel.failure?.reasonText.en)
+            #expect(blockedView.stuckCheckButtonTitle == "Check for Stuck Request")
+            #expect(blockedView.stuckCheckResultText?.contains("still running") == true)
+        }
+        CamLanguage.$override.withValue(true) {
+            #expect(blockedView.failureCard?.reason == blockedModel.failure?.reasonText.vi)
+            #expect(blockedView.stuckCheckButtonTitle == "Kiểm tra yêu cầu bị kẹt")
+            #expect(blockedView.stuckCheckResultText?.isEmpty == false)
+        }
+        blockedModel.recordStuckCheck(.recovered)
+        #expect(!blockedView.showsStuckCheck)
+        #expect(blockedView.failureCard == nil)
+        #expect(blockedView.stuckCheckResultText?.isEmpty == false)
 
         let decodeModel = approvedModel()
         let decodeTask = try #require(decodeModel.runCall(acceptedHead: decodeModel.baseRevisionID, authorization: authorization) { _ in
