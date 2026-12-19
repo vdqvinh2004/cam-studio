@@ -29,6 +29,7 @@ let package = Package(
         .testTarget(name: "StudioMediaTests", dependencies: ["StudioMedia"], exclude: ["Evidence", "Fixtures"]),
         .testTarget(name: "StudioProjectTests", dependencies: ["StudioProject", "StudioCore"]),
         .testTarget(name: "CamStudioTests", dependencies: ["CamStudio"], exclude: ["Evidence"]),
+        .testTarget(name: "StudioCLITests", dependencies: ["StudioCLI", "StudioProject", "StudioCore"]),
     ],
     swiftLanguageModes: [.v6]
 )
