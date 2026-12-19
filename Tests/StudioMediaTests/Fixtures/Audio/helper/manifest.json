@@ -1,0 +1,46 @@
+{
+  "fixture": "stored qualified-helper narration output",
+  "narrationFile": "narration.wav",
+  "timingFile": "timing.json",
+  "narration": {
+    "file": "narration.wav",
+    "format": "wav",
+    "sampleRate": 48000,
+    "channels": 1,
+    "frames": 60000,
+    "bytes": 120044,
+    "sha256": "db3b9ab02718e2a6c6590e05bd585f0f00e7b5df982590c1db10c45552f118fc"
+  },
+  "decodedStereoFrames": 60000,
+  "script": [
+    {
+      "id": "44444444-4444-4444-4444-444444444444",
+      "text": "Xin chào, đây là Bình Sao."
+    },
+    {
+      "id": "55555555-5555-5555-5555-555555555555",
+      "text": "Cảm ơn bạn đã lắng nghe."
+    }
+  ],
+  "expectedRanges": [
+    [
+      0,
+      24000
+    ],
+    [
+      24000,
+      60000
+    ]
+  ],
+  "expectedSRT": "1\n00:00:00,000 --> 00:00:00,500\nXin chào, đây là Bình Sao.\n\n2\n00:00:00,500 --> 00:00:01,250\nCảm ơn bạn đã lắng nghe.\n\n",
+  "provenance": {
+    "origin": "preset",
+    "engine": "VieNeu-TTS v3 Turbo",
+    "modelRevision": "fixture-rev",
+    "preset": "en-female",
+    "source": "Verified VieNeu preset pack",
+    "rights": "Apache-2.0 preset output"
+  },
+  "maxBytes": 6000000,
+  "unqualifiedByDefault": true
+}

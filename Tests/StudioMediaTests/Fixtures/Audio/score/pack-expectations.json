@@ -1,0 +1,28 @@
+{
+  "expectedChannels": 2,
+  "expectedMIDIBytes": 90,
+  "expectedMIDISha256": "b6b87825e955d82002e3afe0389747319d52f6e983ebb481b6c5215003694a9c",
+  "expectedMusicFrames": 1440000,
+  "expectedSampleRate": 48000,
+  "fullBankPrograms": [
+    0,
+    127
+  ],
+  "packBytes": 148398306,
+  "packFileName": "FluidR3_GM.sf2",
+  "packLicence": "MIT (Frank Wen)",
+  "packName": "FluidR3 GM 3.1",
+  "packSha256": "74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0",
+  "packSource": "https://sources.debian.org/data/main/f/fluid-soundfont/3.1-5.3/FluidR3_GM.sf2",
+  "storedReplySha256": "f2197304e607bea4de1beb3d9f47d96dd48d2129e168de3174c589dfb0aa7e5a",
+  "subsetBytes": 15610848,
+  "subsetPrograms": [
+    0,
+    32,
+    48,
+    73
+  ],
+  "subsetSha256": "f9b15ac2ca4acc50a418250db8ccb41aca13df4a54adb735f2bdab5444b9be4a",
+  "subsetTerms": "MIT (Frank Wen)",
+  "unsupportedSubsetProgram": 1
+}

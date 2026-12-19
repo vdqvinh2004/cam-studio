@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "tempo": 120,
+  "tracks": [
+    {
+      "program": 0,
+      "notes": [
+        {
+          "startTick": 0,
+          "endTick": 480,
+          "pitch": 60,
+          "velocity": 96
+        },
+        {
+          "startTick": 480,
+          "endTick": 960,
+          "pitch": 64,
+          "velocity": 88
+        }
+      ]
+    },
+    {
+      "program": 32,
+      "notes": [
+        {
+          "startTick": 0,
+          "endTick": 1920,
+          "pitch": 36,
+          "velocity": 80
+        }
+      ]
+    }
+  ]
+}

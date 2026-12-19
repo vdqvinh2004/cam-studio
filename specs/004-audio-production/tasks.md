@@ -82,11 +82,11 @@ fixtures. Red tests come first and fail for the intended reason.
   validation rules and legacy packages decoding `audio == nil`, in `Tests/StudioCoreTests/AudioAssemblyTests.swift`
   with fixtures under `Tests/StudioCoreTests/Fixtures/Audio/` (FR-009, SC-005; `Episode.audio`,
   `EpisodeAudio.scoreAssetDigest`, `.musicAssetDigest`, `.soundEffectsEnabled`, `.effectCues`, `SoundEffectCue`).
-- [ ] T007 [P] (Core) Create `AudioScopedEditTests` for the three audio edit operations: target/dependent/preserved
+- [x] T007 [P] (Core) Create `AudioScopedEditTests` for the three audio edit operations: target/dependent/preserved
   artifact sets, first-binding narrator permitted only when voice is nil, music replace/remove, SFX toggle, stale
   base/no-change/invalid voice/invalid music/over-cap cases, in `Tests/StudioCoreTests/AudioScopedEditTests.swift`
   (FR-010, SC-003).
-- [ ] T008 [P] (Media) Add the committed media fixture corpus: short synthetic WAV (48 kHz) and AIFF line
+- [x] T008 [P] (Media) Add the committed media fixture corpus: short synthetic WAV (48 kHz) and AIFF line
   recordings (including a Vietnamese line pair), stored qualified-helper `narration.wav`/`timing.json`, fixture
   cleared SFX catalog/clips with valid manifest hashes, and fixture score/pack expectation data under
   `Tests/StudioMediaTests/Fixtures/Audio/`; verify tests/loaders use only fixtures and no download, real user data

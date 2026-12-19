@@ -1,0 +1,84 @@
+{
+  "fixture": "synthetic per-line recordings",
+  "rights": "CamStudio test-owned synthetic tones; no real user recordings",
+  "sampleRate": 48000,
+  "maxBytesPerFile": 33554432,
+  "maxTotalFrames": 1440000,
+  "minLineFrames": 48,
+  "editions": [
+    {
+      "language": "en",
+      "totalFrames": 30000,
+      "lines": [
+        {
+          "text": "Welcome to Bình Sao.",
+          "file": "en-line1.wav",
+          "format": "wav",
+          "sampleRate": 48000,
+          "channels": 1,
+          "frames": 12000,
+          "bytes": 24044,
+          "sha256": "7e0288002d8ed52b67ac6bce633a5fad1851fdc5d1f4a9f64e06d6a5e53f2009",
+          "range": [
+            0,
+            12000
+          ],
+          "toneHz": 440.0
+        },
+        {
+          "text": "Pin dùng cả ngày, sạc nhanh.",
+          "file": "en-line2.aiff",
+          "format": "aiff",
+          "sampleRate": 48000,
+          "channels": 2,
+          "frames": 18000,
+          "bytes": 72054,
+          "sha256": "8dea4d57b06a01b7e229fc5b30f5048ca3671b7fdf9a91fc19b08892dd80e67b",
+          "range": [
+            12000,
+            30000
+          ],
+          "toneHz": 550.0
+        }
+      ],
+      "expectedSRT": "1\n00:00:00,000 --> 00:00:00,250\nWelcome to Bình Sao.\n\n2\n00:00:00,250 --> 00:00:00,625\nPin dùng cả ngày, sạc nhanh.\n\n"
+    },
+    {
+      "language": "vi",
+      "totalFrames": 60000,
+      "lines": [
+        {
+          "text": "Xin chào, đây là Bình Sao.",
+          "file": "vi-line1.wav",
+          "format": "wav",
+          "sampleRate": 48000,
+          "channels": 1,
+          "frames": 24000,
+          "bytes": 48044,
+          "sha256": "4174208d35054fcf0a46f4091b9c8343f462921a76b35939bcba402955eee81b",
+          "range": [
+            0,
+            24000
+          ],
+          "toneHz": 660.0
+        },
+        {
+          "text": "Cảm ơn bạn đã lắng nghe.",
+          "file": "vi-line2.aiff",
+          "format": "aiff",
+          "sampleRate": 48000,
+          "channels": 2,
+          "frames": 36000,
+          "bytes": 144054,
+          "sha256": "852ba4fdc31adc6c33c58a6cdd448533b571746b988328c75d52d65c96ff8686",
+          "range": [
+            24000,
+            60000
+          ],
+          "toneHz": 770.0
+        }
+      ],
+      "expectedSRT": "1\n00:00:00,000 --> 00:00:00,500\nXin chào, đây là Bình Sao.\n\n2\n00:00:00,500 --> 00:00:01,250\nCảm ơn bạn đã lắng nghe.\n\n"
+    }
+  ]
+}
