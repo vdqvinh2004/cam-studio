@@ -156,7 +156,8 @@ import os
                 _ = try ProjectPackageIO.saveCoordinated(snapshot.package, to: destination,
                                                          original: snapshot.documentURL,
                                                          expecting: previous?.publicationToken ?? snapshot.openedToken,
-                                                         publicationToken: snapshot.publicationToken)
+                                                         publicationToken: snapshot.publicationToken,
+                                                         documentHandoff: true)
                 snapshot.writtenTokens?.record(snapshot.publicationToken)
             } catch let issue as ProjectPackageIO.Issue {
                 throw issue

@@ -216,14 +216,16 @@ enum ProjectPackageIO {
     }
 
     static func manifestCoordinated(at url: URL) throws -> Project {
-        try withDirectory(path: url.path) { fd in
-            var info = stat()
-            guard fstatat(fd, "manifest.json", &info, AT_SYMLINK_NOFOLLOW) == 0,
-                  info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
-                  (1...4096).contains(info.st_size) else { throw Issue.saveConflict }
-            let data = try contents(at: "manifest.json", in: fd, sizes: ["manifest.json": Int(info.st_size)])
-            return try JSONDecoder().decode(Project.self, from: data)
-        }
+        try withDirectory(path: url.path) { try manifest(in: $0) }
+    }
+
+    private static func manifest(in root: Int32, pairedWith mirror: Int32? = nil) throws -> Project {
+        var info = stat()
+        guard fstatat(root, "manifest.json", &info, AT_SYMLINK_NOFOLLOW) == 0,
+              info.st_mode & S_IFMT == S_IFREG, mirror != nil || info.st_nlink == 1,
+              (1...4096).contains(info.st_size) else { throw Issue.saveConflict }
+        let data = try contents(at: "manifest.json", in: root, sizes: ["manifest.json": Int(info.st_size)], pairedWith: mirror)
+        return try JSONDecoder().decode(Project.self, from: data)
     }
 
     @discardableResult
@@ -252,11 +254,16 @@ enum ProjectPackageIO {
     }
 
     private static func readCoordinated(from url: URL, includingMedia: Bool) throws -> ProjectPackage {
-        try withDirectory(path: url.path) { root in
-            let files = try scan(root)
+        try withDirectory(path: url.path) { try read(in: $0, includingMedia: includingMedia) }
+    }
+
+    private static func read(in root: Int32, includingMedia: Bool, pairedWith mirror: Int32? = nil,
+                             scanned: [String: Int]? = nil) throws -> ProjectPackage {
+        do {
+            let files = try scanned ?? scan(root, pairedWith: mirror)
             let decoder = JSONDecoder()
             func decode<T: Decodable>(_ type: T.Type, _ path: String) throws -> T {
-                try decoder.decode(type, from: contents(at: path, in: root, sizes: files))
+                try decoder.decode(type, from: contents(at: path, in: root, sizes: files, pairedWith: mirror))
             }
             let project = try decode(Project.self, "manifest.json")
             guard project.formatVersion == Project.currentFormatVersion else {
@@ -273,7 +280,7 @@ enum ProjectPackageIO {
                     guard path == canonPath(file.id) else { throw Issue.invalidLayout }
                     canon.append(file)
                 case "episodes":
-                    let data = try contents(at: path, in: root, sizes: files)
+                    let data = try contents(at: path, in: root, sizes: files, pairedWith: mirror)
                     let episode: Episode
                     do {
                         episode = try Episode.decodePackageJSON(data, maxBytes: jsonLimit)
@@ -308,7 +315,7 @@ enum ProjectPackageIO {
             var media: [String: Data] = [:]
             for asset in assets {
                 let path = try asset.relativePath()
-                let bytes = try contents(at: path, in: root, sizes: files)
+                let bytes = try contents(at: path, in: root, sizes: files, pairedWith: mirror)
                 try validateMedia(asset, bytes: bytes)
                 media[asset.digest] = bytes
                 consumed.insert(path)
@@ -325,10 +332,15 @@ enum ProjectPackageIO {
                                 publicationToken: UUID, beforePublish: () throws -> Void = {},
                                 onAssetWrite: ((String) throws -> Void)? = nil,
                                 sync: @escaping Sync = syncDescriptor,
-                                volumeCache: VolumeProbeCache = .shared) throws -> ProjectPackage {
+                                volumeCache: VolumeProbeCache = .shared,
+                                documentHandoff: Bool = false) throws -> ProjectPackage {
         try Task.checkCancellation()
         let target = destination.standardizedFileURL
         let base = original?.standardizedFileURL
+        let sameLocation = base.map {
+            $0.lastPathComponent == target.lastPathComponent &&
+                $0.deletingLastPathComponent().resolvingSymlinksInPath() == target.deletingLastPathComponent().resolvingSymlinksInPath()
+        } ?? false
         let manager = FileManager.default
         try package.validate(checkingCancellation: true)
         let next = try package.selecting(head: package.graph.project.headRevisionID, token: publicationToken)
@@ -349,8 +361,18 @@ enum ProjectPackageIO {
         var discardStaging = true
         defer { if discardStaging { try? manager.removeItem(at: staging) } }
         var previous: ProjectPackage?
-        if token != nil, let base, try entryExists(at: base) {
-            previous = try readCoordinated(from: base, includingMedia: false)
+        var handoff: URL?
+        if let token, let base, try entryExists(at: base) {
+            if documentHandoff, !sameLocation, try entryExists(at: target),
+               try withDirectory(path: target.path, { try !directoryIsEmpty($0) }) {
+                previous = try withDocumentHandoff(base: base, target: target) { live, mirror, files in
+                    guard try manifest(in: live, pairedWith: mirror).saveToken == token else { throw Issue.saveConflict }
+                    return try read(in: live, includingMedia: false, pairedWith: mirror, scanned: files)
+                }
+                handoff = target
+            } else {
+                previous = try readCoordinated(from: base, includingMedia: false)
+            }
         }
         try write(next, to: staging, base: base, previous: previous, onAssetWrite: onAssetWrite)
         try Task.checkCancellation()
@@ -358,39 +380,56 @@ enum ProjectPackageIO {
         try Task.checkCancellation()
         try beforePublish()
 
+        func publish(replacing targetExists: Bool, handoff: (live: Int32, mirror: Int32, base: URL)? = nil) throws {
+            let flags = targetExists ? UInt32(RENAME_SWAP) : UInt32(RENAME_EXCL)
+            try withDirectory(path: parent.path) { fd in
+                // Both names must still refer to the verified AppKit handoff directories.
+                if let handoff {
+                    var pinned = stat(), named = stat()
+                    guard fstat(handoff.mirror, &pinned) == 0,
+                          fstatat(fd, target.lastPathComponent, &named, AT_SYMLINK_NOFOLLOW) == 0,
+                          pinned.st_dev == named.st_dev, pinned.st_ino == named.st_ino,
+                          fstat(handoff.live, &pinned) == 0, lstat(handoff.base.path, &named) == 0,
+                          pinned.st_dev == named.st_dev, pinned.st_ino == named.st_ino else { throw Issue.saveConflict }
+                }
+                try Task.checkCancellation()
+                guard renameatx_np(fd, staging.lastPathComponent, fd, target.lastPathComponent, flags) == 0 else {
+                    throw posixError()
+                }
+                do {
+                    try sync(fd, F_FULLFSYNC)
+                } catch {
+                    // Keep a swapped-out live package on uncertainty, not AppKit's linked aliases.
+                    discardStaging = handoff != nil
+                    throw Issue.saveDurabilityUnconfirmed
+                }
+            }
+        }
+
         // Compare after staging, under SwiftUI's (or the standalone caller's) write coordination.
-        if let token, let base {
-            guard try manifestCoordinated(at: base).saveToken == token else { throw Issue.saveConflict }
-            guard let previous else { throw Issue.saveConflict }
+        if let token, let base, let handoff {
+            try withDocumentHandoff(base: base, target: handoff) { live, mirror, files in
+                guard try manifest(in: live, pairedWith: mirror).saveToken == token else { throw Issue.saveConflict }
+                try next.validate(extending: read(in: live, includingMedia: false, pairedWith: mirror, scanned: files),
+                                  checkingCancellation: true)
+                try publish(replacing: true, handoff: (live, mirror, base))
+            }
+            return next
+        }
+        if let token {
+            guard let base, let previous, try manifestCoordinated(at: base).saveToken == token else { throw Issue.saveConflict }
             try next.validate(extending: previous, checkingCancellation: true)
-        } else if token != nil {
-            throw Issue.saveConflict
         }
         try Task.checkCancellation()
 
         let targetExists = try entryExists(at: target)
-        if targetExists && !(target == base && token != nil) {
+        if targetExists && !(sameLocation && token != nil) {
             // SwiftUI may hand the writer an empty replacement directory, not the live document URL.
-            guard target != base, try withDirectory(path: target.path, { try directoryIsEmpty($0) }) else {
+            guard !sameLocation, try withDirectory(path: target.path, { try directoryIsEmpty($0) }) else {
                 throw Issue.saveConflict
             }
         }
-        let flags = targetExists ? UInt32(RENAME_SWAP) : UInt32(RENAME_EXCL)
-        try withDirectory(path: parent.path) { fd in
-            // This is the final cancellation check. After renameatx_np succeeds the new package is
-            // published and cancellation can no longer roll the save back.
-            try Task.checkCancellation()
-            guard renameatx_np(fd, staging.lastPathComponent, fd, target.lastPathComponent, flags) == 0 else {
-                throw posixError()
-            }
-            do {
-                try sync(fd, F_FULLFSYNC)
-            } catch {
-                // The new name is already visible. Keep any swapped-out package rather than claiming rollback.
-                discardStaging = false
-                throw Issue.saveDurabilityUnconfirmed
-            }
-        }
+        try publish(replacing: targetExists)
         return next
     }
 
@@ -475,7 +514,23 @@ enum ProjectPackageIO {
         }
     }
 
-    private static func scan(_ root: Int32, sync: Sync? = nil) throws -> [String: Int] {
+    // AppKit can supply a populated temporary destination. Both aliases must be the only links
+    // to the same inode at the same relative path. Normal reads and standalone saves never accept it.
+    private static func withDocumentHandoff<T>(base: URL, target: URL,
+                                                _ body: (Int32, Int32, [String: Int]) throws -> T) throws -> T {
+        try withDirectory(path: base.path) { live in
+            try withDirectory(path: target.path) { mirror in
+                var left = stat(), right = stat()
+                guard fstat(live, &left) == 0, fstat(mirror, &right) == 0,
+                      left.st_dev == right.st_dev, left.st_ino != right.st_ino else { throw Issue.unsafeFile }
+                let files = try scan(live, pairedWith: mirror)
+                guard try scan(mirror, pairedWith: live) == files else { throw Issue.saveConflict }
+                return try body(live, mirror, files)
+            }
+        }
+    }
+
+    private static func scan(_ root: Int32, sync: Sync? = nil, pairedWith mirror: Int32? = nil) throws -> [String: Int] {
         var files: [String: Int] = [:]
         var budget = Budget()
         var directoryCount = 0
@@ -495,11 +550,15 @@ enum ProjectPackageIO {
                     guard allowedDirectory(components) else { throw Issue.invalidLayout }
                     try withDirectory(path: name, parent: fd) { try visit($0, parts: components) }
                 case S_IFREG:
-                    guard info.st_nlink == 1 else { throw Issue.unsafeFile }
                     guard allowedFile(components) else { throw Issue.invalidLayout }
                     guard let size = Int(exactly: info.st_size) else { throw Issue.boundsExceeded }
                     try budget.add(size: size, path: path)
                     files[path] = size
+                    if let mirror {
+                        try checkPairedLeaf(info, path: path, in: mirror)
+                    } else if info.st_nlink != 1 {
+                        throw Issue.unsafeFile
+                    }
                     if let sync {
                         try withRegularFile(at: name, in: fd, size: size) {
                             try performSync($0, F_FULLFSYNC, sync)
@@ -551,9 +610,9 @@ enum ProjectPackageIO {
         "episodes/\(ref.episodeID.uuidString.lowercased())/\(ref.revisionID.uuidString.lowercased()).json"
     }
 
-    private static func contents(at path: String, in root: Int32, sizes: [String: Int]) throws -> Data {
+    private static func contents(at path: String, in root: Int32, sizes: [String: Int], pairedWith mirror: Int32? = nil) throws -> Data {
         guard let size = sizes[path] else { throw Issue.invalidLayout }
-        return try withRegularFile(at: path, in: root, size: size) { fd in
+        return try withRegularFile(at: path, in: root, size: size, pairedWith: mirror) { fd in
             let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
             let data = try handle.read(upToCount: size + 1) ?? Data()
             guard data.count == size else { throw Issue.unsafeFile }
@@ -561,8 +620,25 @@ enum ProjectPackageIO {
         }
     }
 
-    private static func withRegularFile<T>(at path: String, in root: Int32, size: Int,
+    private static func withRegularFile<T>(at path: String, in root: Int32, size: Int, pairedWith mirror: Int32? = nil,
                                            _ body: (Int32) throws -> T) throws -> T {
+        try withLeaf(at: path, in: root) { fd, info in
+            guard info.st_size == size else { throw Issue.unsafeFile }
+            if let mirror { try checkPairedLeaf(info, path: path, in: mirror) }
+            else if info.st_nlink != 1 { throw Issue.unsafeFile }
+            return try body(fd)
+        }
+    }
+
+    private static func checkPairedLeaf(_ info: stat, path: String, in mirror: Int32) throws {
+        guard info.st_nlink == 2 else { throw Issue.unsafeFile }
+        try withLeaf(at: path, in: mirror) { _, other in
+            guard other.st_nlink == 2, other.st_dev == info.st_dev, other.st_ino == info.st_ino,
+                  other.st_size == info.st_size else { throw Issue.unsafeFile }
+        }
+    }
+
+    private static func withLeaf<T>(at path: String, in root: Int32, _ body: (Int32, stat) throws -> T) throws -> T {
         let parts = path.split(separator: "/").map(String.init)
         func openLeaf(_ parent: Int32, _ i: Int) throws -> T {
             if i < parts.count - 1 {
@@ -572,9 +648,8 @@ enum ProjectPackageIO {
             guard fd >= 0 else { throw posixError() }
             defer { close(fd) }
             var info = stat()
-            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
-                  info.st_size == size else { throw Issue.unsafeFile }
-            return try body(fd)
+            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw Issue.unsafeFile }
+            return try body(fd, info)
         }
         return try openLeaf(root, 0)
     }

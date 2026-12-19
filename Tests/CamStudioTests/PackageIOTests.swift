@@ -625,6 +625,80 @@ import Testing
         try expectReopened(initial, at: original)
     }
 
+    enum NativeHandoffCase: String, CaseIterable { case paired, duplicate, thirdLink, wrongInode, symlink, extraLeaf, stale, rewrittenHistory }
+
+    @Test(arguments: NativeHandoffCase.allCases)
+    func nativeWriterChecksPopulatedAppKitReplacement(_ mode: NativeHandoffCase) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        let original = root.appending(path: "Original.camstudio")
+        let replacement: URL
+        if mode == .duplicate {
+            let directory = root.appending(path: "TemporaryItems", directoryHint: .isDirectory)
+            try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+            replacement = directory.appending(path: "Unsaved AppKit Document.camstudio")
+        } else {
+            replacement = root.appending(path: "Original.camstudio.sb-01234567-Fixture")
+        }
+        let initial = try saveAndReopen(packageWithPhoto(), to: original)
+        try fm.copyItem(at: original, to: replacement)
+        let members = try #require(fm.enumerator(atPath: original.path)?.allObjects as? [String])
+        for path in members {
+            let source = original.appending(path: path)
+            guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
+            let mirror = replacement.appending(path: path)
+            if mode == .wrongInode, path == "manifest.json" { continue }
+            try fm.removeItem(at: mirror)
+            if mode == .symlink, path == "manifest.json" {
+                try fm.createSymbolicLink(at: mirror, withDestinationURL: source)
+            } else {
+                try fm.linkItem(at: source, to: mirror)
+            }
+        }
+        if mode == .thirdLink {
+            try fm.linkItem(at: original.appending(path: "manifest.json"), to: root.appending(path: "third"))
+        } else if mode == .extraLeaf {
+            try Data().write(to: replacement.appending(path: "unexpected"))
+        }
+        let progress = ProgressManager(totalCount: 1)
+        let token = mode == .stale ? UUID() : initial.graph.project.saveToken
+        let next: ProjectPackage
+        if mode == .rewrittenHistory {
+            let graph = initial.graph
+            let root = Revision(id: graph.project.headRevisionID, parentID: nil,
+                                snapshot: .init(episodes: [], canonRevisionID: graph.canonRevisionIDs[0], assetDigests: []))
+            next = ProjectPackage(graph: .init(project: graph.project, revisions: [root], episodes: [],
+                                               canonRevisionIDs: graph.canonRevisionIDs, assets: graph.assets),
+                                  media: initial.media, canon: initial.canon)
+            try next.validate()
+        } else {
+            next = try appendingRevision(to: initial)
+        }
+        let snapshot = StudioDocument.Snapshot(package: next, publicationToken: UUID(), openedToken: token,
+                                               documentURL: original)
+        if mode == .paired || mode == .duplicate {
+            #expect(throws: ProjectPackageIO.Issue.unsafeFile) { try ProjectPackageIO.read(from: original) }
+            try await StudioDocument.Writer().write(snapshot: snapshot, to: replacement, previous: nil,
+                                                    progress: progress.subprogress(assigningCount: 1))
+            try expectReopened(next.selecting(head: next.graph.project.headRevisionID, token: snapshot.publicationToken),
+                               at: replacement)
+            try expectReopened(initial, at: original)
+        } else {
+            let live = original.appending(path: "manifest.json")
+            let staged = replacement.appending(path: "manifest.json")
+            let liveBytes = try Data(contentsOf: live)
+            let stagedBytes = try Data(contentsOf: staged)
+            await #expect(throws: ProjectPackageIO.Issue.self) {
+                try await StudioDocument.Writer().write(snapshot: snapshot, to: replacement, previous: nil,
+                                                        progress: progress.subprogress(assigningCount: 1))
+            }
+            #expect(try Data(contentsOf: live) == liveBytes)
+            #expect(try Data(contentsOf: staged) == stagedBytes)
+        }
+    }
+
     @MainActor @Test func undoAndRedoRegisterNativeChangesWithoutDeletingHistory() async throws {
         let document = StudioDocument()
         let undo = UndoManager()
