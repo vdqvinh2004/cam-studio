@@ -41,7 +41,16 @@ verify_style_catalog() {
         cmp -s "$root/Sources/CamStudio/Resources/StyleReleases.json" "$catalog" ||
         fail "app bundle must contain the checked StyleReleases.json"
 }
-if [ -n "$app" ]; then verify_style_catalog "$app"; fi
+verify_sfx_catalog() { # label directory
+    [ -d "$2" ] && [ ! -L "$2" ] || fail "missing or symlinked SoundEffects catalog ($1)"
+    python3 "$root/scripts/generate-sfx-catalog.py" --verify "$2" ||
+        fail "the shipped SFX catalog must be verified CamStudio-owned originals ($1)"
+}
+verify_sfx_catalog "source" "$root/Sources/CamStudio/Resources/SoundEffects"
+if [ -n "$app" ]; then
+    verify_style_catalog "$app"
+    verify_sfx_catalog "app" "$app/Contents/Resources/CamStudio_CamStudio.bundle/Contents/Resources/SoundEffects"
+fi
 
 kit="$root/.build/checkouts/cam-kit"
 out="$root/build/release"
@@ -131,6 +140,7 @@ camkit_checks "after archive" "$extracted"
 [ "$(plist CFBundleShortVersionString "$extracted")" = "$version" ] || fail "app version changed during archiving"
 if [ -n "$tag" ]; then verify_publish_app "$extracted"; fi
 verify_style_catalog "$extracted"
+verify_sfx_catalog "archive" "$extracted/Contents/Resources/CamStudio_CamStudio.bundle/Contents/Resources/SoundEffects"
 notice="$extracted/Contents/Resources/COPYING.libebur128"
 [ -f "$notice" ] && [ ! -L "$notice" ] && cmp -s "$license" "$notice" || fail "extracted app is missing the exact libebur128 MIT notice"
 dmg_name="CamStudio-$version-macos-arm64.dmg"

@@ -21,7 +21,7 @@ let package = Package(
             name: "CamStudio",
             dependencies: ["StudioCore", "StudioProviders", "StudioMedia", "StudioProject", .product(name: "CamKit", package: "cam-kit")],
             exclude: ["Info.plist", "Resources/AppIcon.icon", "AppIconProvenance.md"],
-            resources: [.process("Resources/Localizable.xcstrings"), .process("Resources/StyleReleases.json")]
+            resources: [.process("Resources/Localizable.xcstrings"), .process("Resources/StyleReleases.json"), .copy("Resources/SoundEffects")]
         ),
         .testTarget(name: "StudioCoreTests", dependencies: ["StudioCore"], exclude: ["Fixtures"]),
         .testTarget(name: "StudioProvidersTests", dependencies: ["StudioProviders"], exclude: ["Evidence"]),

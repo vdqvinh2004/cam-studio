@@ -174,7 +174,8 @@ refuses "third-party art pack is present:" python3 "$checker" "$d"
 
 # A passing catalog at the default root reaches the first staging check, without real archives.
 d=$(new_fixture release-default-root)
-cp "$repo/scripts/release.sh" "$repo/scripts/check-release-scene.py" "$d/scripts/"
+cp "$repo/scripts/release.sh" "$repo/scripts/check-release-scene.py" "$repo/scripts/generate-sfx-catalog.py" "$d/scripts/"
+cp -R "$repo/Sources/CamStudio/Resources/SoundEffects" "$d/Sources/CamStudio/Resources/"
 digest=$(shasum -a 256 < "$d/scripts/scene-trial/prompts/pixel.txt" | awk '{print $1}')
 write_release "$d" pixel claude 20 16 19 "$digest" true
 unset RELEASE_POLICY_ROOT
@@ -187,6 +188,8 @@ app="$d/CamStudio.app"
 catalog="$app/Contents/Resources/CamStudio_CamStudio.bundle/Contents/Resources/StyleReleases.json"
 mkdir -p "$(dirname "$catalog")"
 printf '[]\n' > "$catalog"
+sfx_catalog="$app/Contents/Resources/CamStudio_CamStudio.bundle/Contents/Resources/SoundEffects"
+cp -R "$d/Sources/CamStudio/Resources/SoundEffects" "$sfx_catalog"
 refuses "app bundle must contain the checked StyleReleases.json" sh "$d/scripts/release.sh" --verify-only --app "$app"
 cp "$d/Sources/CamStudio/Resources/StyleReleases.json" "$catalog"
 refuses "missing $missing_pack" env MUSIC_PACK_OUT="$d/build/music-pack" sh "$d/scripts/release.sh" --verify-only --app "$app"

@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "sfx-transition",
+      "tag": "transition",
+      "file": "transition.wav",
+      "bytes": 48044,
+      "sha256": "72bc78c6bc9fd3bfdb54bf647c335ee34bb31152c33de1d5b785878594253c0a",
+      "licence": "CamStudio repository license (see PROVENANCE.md)",
+      "source": "CamStudio original tone synthesized by scripts/generate-sfx-catalog.py",
+      "provenance": "Original CamStudio work, no third-party source"
+    },
+    {
+      "id": "sfx-product-intro",
+      "tag": "productIntro",
+      "file": "product-intro.wav",
+      "bytes": 48044,
+      "sha256": "4312e4046d6e7d44daf383932cd120e7aab2fdbd56e7bf16a5ee242a3b3a5b47",
+      "licence": "CamStudio repository license (see PROVENANCE.md)",
+      "source": "CamStudio original tone synthesized by scripts/generate-sfx-catalog.py",
+      "provenance": "Original CamStudio work, no third-party source"
+    },
+    {
+      "id": "sfx-claim",
+      "tag": "claim",
+      "file": "claim.wav",
+      "bytes": 48044,
+      "sha256": "f11523b8ce83c153a90f3d5a91f65a8f314c9d7351769f9f9798a16410726cc8",
+      "licence": "CamStudio repository license (see PROVENANCE.md)",
+      "source": "CamStudio original tone synthesized by scripts/generate-sfx-catalog.py",
+      "provenance": "Original CamStudio work, no third-party source"
+    },
+    {
+      "id": "sfx-closing",
+      "tag": "closing",
+      "file": "closing.wav",
+      "bytes": 48044,
+      "sha256": "82e4ae36ff31977f10a8fe40a89b6c3693229b259321726e1dbf5be421e0f1e7",
+      "licence": "CamStudio repository license (see PROVENANCE.md)",
+      "source": "CamStudio original tone synthesized by scripts/generate-sfx-catalog.py",
+      "provenance": "Original CamStudio work, no third-party source"
+    }
+  ]
+}

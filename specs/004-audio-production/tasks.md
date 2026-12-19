@@ -179,7 +179,7 @@ invalid score/over-cap plan.
   checks and the `setMusic`/SFX candidate path in `Sources/StudioMedia/ReviewScore.swift`,
   `Sources/StudioMedia/MusicPack.swift` and `Sources/StudioMedia/SelectiveRender.swift`; make `MusicRenderTests`
   green (FR-007, FR-009, FR-010).
-- [ ] T024 [P] [US2] (App + scripts) After T001, T008: add the owner-approved cleared SFX catalog resources,
+- [x] T024 [P] [US2] (App + scripts) After T001, T008: add the owner-approved cleared SFX catalog resources,
   manifest, per-file provenance/licence records and release verification in
   `Sources/CamStudio/Resources/SoundEffects/`, `scripts/release.sh` and evidence ownership notes; verify no
   third-party/unprovenanced asset can ship (FR-008, FR-012, SC-002, OD-3).
