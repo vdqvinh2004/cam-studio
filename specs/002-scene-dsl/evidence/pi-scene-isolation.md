@@ -12,7 +12,7 @@ Pi release entry point directly with an absolute Node executable:
 ```text
 /absolute/node /absolute/pi-coding-agent/dist/bundle/cli.js
   --print --mode json --no-session --provider opencode-go
-  --model opencode-go/deepseek-v4.1-flash --offline --no-approve
+  --model opencode-go/deepseek-v4.1-flash --thinking low --offline --no-approve
   --no-tools --no-extensions --no-mcp --no-skills --no-context-files
   --no-prompt-templates --no-themes --agent-dir state
   --system-prompt "Return exactly one JSON object and no other text."
@@ -87,3 +87,54 @@ Go subscription and disabled `Use balance` before qualification or use.
 - Record `pi-scene-1.10.0.json`: model `opencode-go/deepseek-v4.1-flash`, runtime SHA-256 `103b5456…098af`,
   schema SHA-256 `cad8494f…bd926`. The admission state is back to `R`.
 - Screenshot: `T084/screenshots/live-pi-qualified.png`. Total live calls: 1, all on OpenCode Go.
+
+## Adapter diagnosis (2026-12-20)
+
+First live trial evidence: `flat-pi.json` (20 prompts, 22 calls, 1 first-try valid, 2 within-cap valid)
+recorded 12 timeouts, 5 `invalidOutput:stdout:too many JSONL records`, 1
+`invalidOutput:stdout:transcript exceeds 2 MiB`, and 18 `outOfRange` issues on prompt 15 (repaired on
+the second call); `motion-pi.json` (12 prompts, 13 calls, 1 first-try valid) recorded 10 timeouts and 1
+`too many JSONL records`.
+
+Root causes fixed in the adapter (SceneV1 validator and schema unchanged):
+
+- Timeouts: Pi 1.10.0 defaults thinking to `medium`, and its installed catalog entry for
+  `opencode-go/deepseek-v4.1-flash` maps only `low`, `high`, and `max` (`off` and `medium` are `null`),
+  so Pi clamps the omitted level to `high`; with `thinkingFormat: deepseek` it sends
+  `thinking.type=enabled` plus `reasoning_effort=high`. `PiProfile.arguments` now pins `--thinking low`,
+  the lowest level this catalog accepts (Pi cannot disable thinking for this model through its CLI).
+  Timeouts were slow high-effort generation, not a missing settled event: successful calls and the
+  network-denied probe both ended with `agent_end` (`willRetry:false`) and `agent_settled`
+  (`aborted:false`). The 240 s scene deadline is unchanged.
+- JSONL record and transcript caps: `--mode json` streams one delta-only `message_update` record per
+  chunk, each repeating cumulative usage. A normal scene reply is thousands of records, and reasoning
+  replies exceed 2 MiB even when the authoritative `message_end` is small. `ProviderProcess` now
+  compacts Pi JSONL on the fly when `TextCLICommand` sets `piEventStream`: every line is still parsed
+  by `ProviderJSON.object`, per-line length stays capped at 256 KiB, allowed `message_update` kinds are
+  checked (tool-call or unknown kinds still fail `.refused`), and valid delta records are discarded
+  without buffering. Retained non-delta records keep the 2 MiB and 4096-record caps, and
+  `PiProfile.reply` still validates the terminal envelope. Memory remains bounded by one 256 KiB line
+  plus 2 MiB retained transcript.
+- Fake-child tests replay the Pi 1.10.0 JSONL shape (session header, user/assistant message events,
+  thinking/text delta updates, terminal message/turn/agent/settled events) with more than 2 MiB and
+  4096 delta records; companion tests prove tool updates and retained-cap overflow still refuse. The
+  exact model pin and sandbox profile are unchanged.
+
+Model-quality and route limits (not adapter defects; validator unchanged):
+
+- The 18 `outOfRange` issues on flat prompt 15 came from a parsed scene rejected by the strict
+  validator; the repair prompt fixed them in one 20 s repair call. Saved trial evidence records only
+  the reason string, not issue paths or limits, so the exact rejected fields cannot be named from it.
+  Auditing `SceneSchema.specText` against every `SceneValidator` `outOfRange` branch shows every range
+  is stated: coordinates -2..3, size 0 < value <= 4, depth 0..1, text size 0.01..0.2, particle size
+  <=0.08, camera scale 0.5..3 and offset -1..1, opacity 0..1, effect amount 0..1 and levels 2..16, plus
+  node/count/total caps. Claude's partial trial also recorded 57 `outOfRange`, so this is model numeric
+  compliance, not a Pi contract gap; Pi receives the same `SceneSchema.specText` scene prompt. If exact
+  future paths are needed, the trial attempt evidence schema should record issue path and limit.
+- `opencode-go/deepseek-v4.1-flash` remains a reasoning model even at `--thinking low` because its Pi
+  catalog marks `off` unsupported. Any latency or token-length failures left after this fix are
+  model/route behavior; do not loosen the SceneV1 validator or transcript caps to hide them.
+
+Changing `PiProfile.arguments` changes `ProviderQualificationService.piSceneDigest`, so the previous
+`pi-scene-1.10.0.json` record is now stale; the next live trial needs one fresh qualification call
+before scene calls. This task used zero live provider calls.

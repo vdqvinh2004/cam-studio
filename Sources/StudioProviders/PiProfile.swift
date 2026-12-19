@@ -12,6 +12,8 @@ struct PiProfile: Equatable, Sendable {
     private static let entryPoint = "dist/bundle/cli.js"
     static let arguments = [
         "--print", "--mode", "json", "--no-session", "--provider", "opencode-go", "--model", model,
+        // Pi defaults to medium, which clamps to high for this model; low is the lowest catalog level it accepts.
+        "--thinking", "low",
         "--offline", "--no-approve", "--no-tools", "--no-extensions", "--no-mcp", "--no-skills",
         "--no-context-files", "--no-prompt-templates", "--no-themes", "--agent-dir", "state",
         "--system-prompt", "Return exactly one JSON object and no other text."
@@ -153,6 +155,14 @@ struct PiProfile: Equatable, Sendable {
         } catch { return .providerUnavailable }
     }
 
+    static let allowedMessageUpdateKinds = Set(["text_start", "text_delta", "text_end",
+                                                "thinking_start", "thinking_delta", "thinking_end"])
+
+    static func validMessageUpdate(_ update: [String: Any]) -> Bool {
+        let event = update["assistantMessageEvent"] as? [String: Any]
+        return allowedMessageUpdateKinds.contains(event?["type"] as? String ?? "")
+    }
+
     static func reply(_ transcript: ProviderTranscript) throws(ProviderFailure) -> String {
         let records = try ProviderTerminal.records(transcript)
         let allowed = Set(["session", "agent_start", "turn_start", "message_start", "message_update",
@@ -171,11 +181,8 @@ struct PiProfile: Equatable, Sendable {
               turns.count == 1, end.count == 1, ProviderJSON.bool(end[0]["willRetry"]) == false,
               records.filter({ $0["type"] as? String == "agent_settled" }).count == 1,
               (turns[0]["toolResults"] as? [Any])?.isEmpty == true, assistants.count == 1,
-              records.filter({ $0["type"] as? String == "message_update" }).allSatisfy({ update in
-                  let event = update["assistantMessageEvent"] as? [String: Any]
-                  let kind = event?["type"] as? String ?? ""
-                  return ["text_start", "text_delta", "text_end", "thinking_start", "thinking_delta", "thinking_end"].contains(kind)
-              }) else { throw .refused }
+              records.filter({ $0["type"] as? String == "message_update" }).allSatisfy(validMessageUpdate)
+        else { throw .refused }
         let assistant = assistants[0]
         guard let turnMessage = turns[0]["message"] as? [String: Any],
               let endMessages = end[0]["messages"] as? [[String: Any]],

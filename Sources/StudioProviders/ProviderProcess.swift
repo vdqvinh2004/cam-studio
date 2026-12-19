@@ -5,6 +5,7 @@ struct ProcessCommand: Sendable {
     let executable: ExecutableIdentity
     let arguments: [String]
     var native: NativeCLIProfile? = nil
+    var piEventStream: Bool = false
 }
 
 struct ProviderTranscript: Sendable {
@@ -127,7 +128,8 @@ struct ProviderProcess: Sendable {
         spawned = true
         consent.reportSpawned()
         progress(.running)
-        let result = pipes.collect(pid, input: stdin, until: deadline, clock: clock, progress: progress)
+        let result = pipes.collect(pid, input: stdin, until: deadline, clock: clock, progress: progress,
+                                   piEventStream: command.piEventStream)
         guard pipes.stopAndReap(pid, clock: clock), confirmCleanup(pid) else {
             safeToRemoveScratch = false
             throw .ownershipUncertain
@@ -695,17 +697,75 @@ private final class JobPipes {
     }
 
     func collect(_ pid: pid_t, input: Data, until deadline: SuspendingClock.Instant, clock: ProcessClock,
-                 progress: (ProviderProgress) -> Void) -> Result<ProviderTranscript, ProviderFailure> {
-        var output = Data(), lineSize = 0, sent = 0
-        var sawStderr = false
+                 progress: (ProviderProgress) -> Void,
+                 piEventStream: Bool = false) -> Result<ProviderTranscript, ProviderFailure> {
+        var output = Data(), line = Data(), lineSize = 0, rawIndex = 0, retained = 0, sent = 0
+        var sawStderr = false, sawOutput = false
         var buffer = [UInt8](repeating: 0, count: 8192)
+        func consume(_ bytes: ArraySlice<UInt8>) -> ProviderFailure? {
+            if !sawOutput, !bytes.isEmpty {
+                sawOutput = true
+                progress(.receivingOutput)
+            }
+            if piEventStream {
+                for byte in bytes {
+                    if byte != 10 {
+                        lineSize += 1
+                        guard lineSize <= ProviderJSON.maxLineBytes else {
+                            return .invalidOutput(at: "stdout", rule: "JSONL record too long")
+                        }
+                        line.append(byte)
+                        continue
+                    }
+                    let parsed = Result { () throws(ProviderFailure) -> [String: Any] in
+                        try ProviderJSON.object(line, at: "stdout[\(rawIndex)]")
+                    }
+                    switch parsed {
+                    case .failure(let failure): return failure
+                    case .success(let record):
+                        if record["type"] as? String == "message_update" {
+                            guard PiProfile.validMessageUpdate(record) else { return .refused }
+                        } else {
+                            guard retained < 4096 else {
+                                return .invalidOutput(at: "stdout", rule: "too many JSONL records")
+                            }
+                            guard output.count + line.count + 1 <= 2_097_152 else {
+                                return .invalidOutput(at: "stdout", rule: "transcript exceeds 2 MiB")
+                            }
+                            output.append(line)
+                            output.append(10)
+                            retained += 1
+                        }
+                        rawIndex += 1
+                    }
+                    line.removeAll(keepingCapacity: true)
+                    lineSize = 0
+                }
+            } else {
+                guard output.count + bytes.count <= 2_097_152 else {
+                    return .invalidOutput(at: "stdout", rule: "transcript exceeds 2 MiB")
+                }
+                for byte in bytes {
+                    if byte == 10 { lineSize = 0 } else { lineSize += 1 }
+                    guard lineSize <= ProviderJSON.maxLineBytes else {
+                        return .invalidOutput(at: "stdout", rule: "JSONL record too long")
+                    }
+                }
+                output.append(contentsOf: bytes)
+            }
+            return nil
+        }
         while !Task.isCancelled && clock.now() < deadline {
             let status = terminalStatus(pid)
             if case .failure = status { return .failure(.unknownCompletion) }
             if ends[2] == -1, ends[4] == -1, case .success(let exit?) = status {
                 guard sent == input.count else { return .failure(.invalidOutput(at: "stdin", rule: "short stdin write")) }
-                guard String(data: output, encoding: .utf8) != nil else {
-                    return .failure(.invalidOutput(at: "stdout", rule: "expected UTF-8"))
+                if piEventStream {
+                    guard line.isEmpty else { return .failure(.invalidOutput(at: "stdout", rule: "unterminated JSONL record")) }
+                } else {
+                    guard String(data: output, encoding: .utf8) != nil else {
+                        return .failure(.invalidOutput(at: "stdout", rule: "expected UTF-8"))
+                    }
                 }
                 return .success(ProviderTranscript(exitStatus: exit, stdout: output,
                                                    stderrSummary: sawStderr ? "[provider stderr omitted]" : nil))
@@ -730,17 +790,7 @@ private final class JobPipes {
                     return .failure(.unknownCompletion)
                 }
                 if index == 4 { sawStderr = true; continue }
-                if output.isEmpty { progress(.receivingOutput) }
-                guard output.count + count <= 2_097_152 else {
-                    return .failure(.invalidOutput(at: "stdout", rule: "transcript exceeds 2 MiB"))
-                }
-                for byte in buffer.prefix(count) {
-                    if byte == 10 { lineSize = 0 } else { lineSize += 1 }
-                    guard lineSize <= ProviderJSON.maxLineBytes else {
-                        return .failure(.invalidOutput(at: "stdout", rule: "JSONL record too long"))
-                    }
-                }
-                output.append(contentsOf: buffer.prefix(count))
+                if let failure = consume(buffer.prefix(count)) { return .failure(failure) }
             }
         }
         return .failure(Task.isCancelled ? .cancelled : .timeout)
