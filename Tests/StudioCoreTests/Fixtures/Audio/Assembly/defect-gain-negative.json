@@ -1,0 +1,11 @@
+{
+  "soundEffectsEnabled": true,
+  "effectCues": [
+    {
+      "tag": "productIntro",
+      "assetDigest": "c40a9e9aa13cf0d3206ac114506c537370ca0134435d804674c56ec689cbaa3e",
+      "startSample": 0,
+      "gain": -0.01
+    }
+  ]
+}

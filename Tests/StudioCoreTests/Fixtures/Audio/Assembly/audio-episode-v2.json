@@ -1,0 +1,128 @@
+{
+  "brief": {
+    "facts": [
+      {
+        "id": "AAAAAAAA-0000-4000-8000-000000000001",
+        "text": {
+          "en": "Fits 500 mL.",
+          "vi": "Chứa được 500 mL."
+        }
+      }
+    ],
+    "productName": "Bình Sao",
+    "text": "Review Bình Sao in 30 seconds."
+  },
+  "canonRevisionID": "AAAAAAAA-0000-4000-8000-000000000004",
+  "editions": [
+    {
+      "captions": [],
+      "language": "en",
+      "script": [
+        {
+          "factID": "AAAAAAAA-0000-4000-8000-000000000001",
+          "id": "AAAAAAAA-0000-4000-8000-000000000002",
+          "text": "Fits 500 mL."
+        }
+      ]
+    },
+    {
+      "captions": [],
+      "language": "vi",
+      "script": [
+        {
+          "factID": "AAAAAAAA-0000-4000-8000-000000000001",
+          "id": "AAAAAAAA-0000-4000-8000-000000000002",
+          "text": "Chứa được 500 mL."
+        }
+      ]
+    }
+  ],
+  "id": "AAAAAAAA-0000-4000-8000-000000000003",
+  "shots": [
+    {
+      "id": "BBBBBBBB-0000-4000-8000-000000000001",
+      "range": {
+        "end": 300,
+        "start": 0
+      },
+      "visual": {
+        "grade": "neutral",
+        "keyframes": [],
+        "layers": [
+          {
+            "productName": {}
+          }
+        ],
+        "palette": "neutral",
+        "template": "productCard"
+      }
+    },
+    {
+      "id": "BBBBBBBB-0000-4000-8000-000000000002",
+      "range": {
+        "end": 600,
+        "start": 300
+      },
+      "visual": {
+        "grade": "neutral",
+        "keyframes": [],
+        "layers": [
+          {
+            "productName": {}
+          }
+        ],
+        "palette": "neutral",
+        "template": "productCard"
+      }
+    },
+    {
+      "id": "BBBBBBBB-0000-4000-8000-000000000003",
+      "range": {
+        "end": 900,
+        "start": 600
+      },
+      "visual": {
+        "grade": "neutral",
+        "keyframes": [],
+        "layers": [
+          {
+            "productName": {}
+          }
+        ],
+        "palette": "neutral",
+        "template": "productCard"
+      }
+    }
+  ],
+  "audio": {
+    "scoreAssetDigest": "0e5af092fe9ba21e5b24ff95d2229595cced69220ed8ce68f6a5e3b4f762ab7e",
+    "musicAssetDigest": "ec5629501676a3312837ad66b75a3a6ddabea504b0267c37e2ab9fc15c804acc",
+    "soundEffectsEnabled": true,
+    "effectCues": [
+      {
+        "tag": "productIntro",
+        "assetDigest": "c40a9e9aa13cf0d3206ac114506c537370ca0134435d804674c56ec689cbaa3e",
+        "startSample": 0,
+        "gain": 0.2
+      },
+      {
+        "tag": "claim",
+        "assetDigest": "fe4f32db1c1fe01a7501fff4c4a89a03a93956f116d3950d9d063fdb56bc591a",
+        "startSample": 0,
+        "gain": 0.15
+      },
+      {
+        "tag": "transition",
+        "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+        "startSample": 480000,
+        "gain": 0.25
+      },
+      {
+        "tag": "closing",
+        "assetDigest": "368942db59a7494af223b99df7f21c13f52823cad212e7904b2c051e4ca2c00f",
+        "startSample": 1200000,
+        "gain": 0.2
+      }
+    ]
+  }
+}

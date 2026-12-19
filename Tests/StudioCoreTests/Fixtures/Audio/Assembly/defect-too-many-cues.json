@@ -1,0 +1,203 @@
+{
+  "soundEffectsEnabled": true,
+  "effectCues": [
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 0,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 40000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 80000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 120000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 160000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 200000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 240000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 280000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 320000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 360000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 400000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 440000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 480000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 520000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 560000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 600000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 640000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 680000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 720000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 760000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 800000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 840000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 880000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 920000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 960000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 1000000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 1040000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 1080000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 1120000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 1160000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 1200000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 1240000,
+      "gain": 0.25
+    },
+    {
+      "tag": "transition",
+      "assetDigest": "9c96f1fe2e1566279068e386baae771d17b204d05b200c6fbaa0ea411ae374a6",
+      "startSample": 1280000,
+      "gain": 0.25
+    }
+  ]
+}

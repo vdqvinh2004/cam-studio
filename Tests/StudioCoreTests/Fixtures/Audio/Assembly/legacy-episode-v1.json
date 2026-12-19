@@ -1,0 +1,113 @@
+{
+  "brief" : {
+    "facts" : [
+      {
+        "id" : "AAAAAAAA-0000-4000-8000-000000000001",
+        "text" : {
+          "en" : "Fits 500 mL.",
+          "vi" : "Chứa được 500 mL."
+        }
+      }
+    ],
+    "productName" : "Bình Sao",
+    "text" : "Review Bình Sao in 30 seconds."
+  },
+  "canonRevisionID" : "AAAAAAAA-0000-4000-8000-000000000004",
+  "editions" : [
+    {
+      "captions" : [
+
+      ],
+      "language" : "en",
+      "script" : [
+        {
+          "factID" : "AAAAAAAA-0000-4000-8000-000000000001",
+          "id" : "AAAAAAAA-0000-4000-8000-000000000002",
+          "text" : "Fits 500 mL."
+        }
+      ]
+    },
+    {
+      "captions" : [
+
+      ],
+      "language" : "vi",
+      "script" : [
+        {
+          "factID" : "AAAAAAAA-0000-4000-8000-000000000001",
+          "id" : "AAAAAAAA-0000-4000-8000-000000000002",
+          "text" : "Chứa được 500 mL."
+        }
+      ]
+    }
+  ],
+  "id" : "AAAAAAAA-0000-4000-8000-000000000003",
+  "shots" : [
+    {
+      "id" : "BBBBBBBB-0000-4000-8000-000000000001",
+      "range" : {
+        "end" : 300,
+        "start" : 0
+      },
+      "visual" : {
+        "grade" : "neutral",
+        "keyframes" : [
+
+        ],
+        "layers" : [
+          {
+            "productName" : {
+
+            }
+          }
+        ],
+        "palette" : "neutral",
+        "template" : "productCard"
+      }
+    },
+    {
+      "id" : "BBBBBBBB-0000-4000-8000-000000000002",
+      "range" : {
+        "end" : 600,
+        "start" : 300
+      },
+      "visual" : {
+        "grade" : "neutral",
+        "keyframes" : [
+
+        ],
+        "layers" : [
+          {
+            "productName" : {
+
+            }
+          }
+        ],
+        "palette" : "neutral",
+        "template" : "productCard"
+      }
+    },
+    {
+      "id" : "BBBBBBBB-0000-4000-8000-000000000003",
+      "range" : {
+        "end" : 900,
+        "start" : 600
+      },
+      "visual" : {
+        "grade" : "neutral",
+        "keyframes" : [
+
+        ],
+        "layers" : [
+          {
+            "productName" : {
+
+            }
+          }
+        ],
+        "palette" : "neutral",
+        "template" : "productCard"
+      }
+    }
+  ]
+}

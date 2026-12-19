@@ -1,0 +1,114 @@
+{
+  "audioBearingPackageFormatVersion": 2,
+  "legacyPackageFormatVersion": 1,
+  "closedTags": [
+    "transition",
+    "productIntro",
+    "claim",
+    "closing"
+  ],
+  "closedErrors": [
+    "invalidScore",
+    "invalidMusic",
+    "invalidEffects"
+  ],
+  "maxCues": 32,
+  "cutSampleCount": 1440000,
+  "cases": [
+    {
+      "file": "valid-music-effects.json",
+      "valid": true,
+      "description": "score+music and all four closed SFX tags"
+    },
+    {
+      "file": "valid-no-music.json",
+      "valid": true,
+      "description": "explicit no-music with enabled SFX"
+    },
+    {
+      "file": "valid-no-effects.json",
+      "valid": true,
+      "description": "score+music with SFX disabled and empty cues"
+    },
+    {
+      "file": "defect-score-without-music.json",
+      "valid": false,
+      "error": "invalidMusic",
+      "description": "score digest without music digest"
+    },
+    {
+      "file": "defect-music-without-score.json",
+      "valid": false,
+      "error": "invalidScore",
+      "description": "music digest without score digest"
+    },
+    {
+      "file": "defect-enabled-without-cues.json",
+      "valid": false,
+      "error": "invalidEffects",
+      "description": "SFX enabled with empty cue list"
+    },
+    {
+      "file": "defect-disabled-with-cues.json",
+      "valid": false,
+      "error": "invalidEffects",
+      "description": "SFX disabled with non-empty cue list"
+    },
+    {
+      "file": "defect-too-many-cues.json",
+      "valid": false,
+      "error": "invalidEffects",
+      "description": "33 cues exceeds max 32"
+    },
+    {
+      "file": "defect-unsorted-cues.json",
+      "valid": false,
+      "error": "invalidEffects",
+      "description": "cues out of canonical start order"
+    },
+    {
+      "file": "defect-start-negative.json",
+      "valid": false,
+      "error": "invalidEffects",
+      "description": "negative startSample"
+    },
+    {
+      "file": "defect-start-at-cut-end.json",
+      "valid": false,
+      "error": "invalidEffects",
+      "description": "startSample at 30 s cut end"
+    },
+    {
+      "file": "defect-gain-negative.json",
+      "valid": false,
+      "error": "invalidEffects",
+      "description": "gain below zero"
+    },
+    {
+      "file": "defect-gain-over-one.json",
+      "valid": false,
+      "error": "invalidEffects",
+      "description": "gain above one"
+    },
+    {
+      "file": "defect-unknown-tag.json",
+      "valid": false,
+      "decodeError": true,
+      "description": "tag outside closed vocabulary"
+    }
+  ],
+  "episodeFixtures": [
+    {
+      "file": "legacy-episode-v1.json",
+      "formatVersion": 1,
+      "hasAudio": false,
+      "description": "legacy EN/VI completed-audio-free plan"
+    },
+    {
+      "file": "audio-episode-v2.json",
+      "formatVersion": 2,
+      "hasAudio": true,
+      "description": "audio-bearing episode must be format 2"
+    }
+  ]
+}

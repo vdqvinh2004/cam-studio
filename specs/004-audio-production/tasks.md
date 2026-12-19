@@ -78,7 +78,7 @@ fixtures. Red tests come first and fail for the intended reason.
   truncated/oversize, duplicate keys) and `ScoreSchemaTests` asserting exact closed-schema refusal reasons and
   accepted fixtures in `Tests/StudioCoreTests/Fixtures/Audio/Scores/` and
   `Tests/StudioCoreTests/ScoreSchemaTests.swift` (FR-007, SC-002).
-- [ ] T006 [P] (Core) Create `AudioAssemblyTests` for `EpisodeAudio`, `SoundEffectCue`, snapshot `record` digests,
+- [x] T006 [P] (Core) Create `AudioAssemblyTests` for `EpisodeAudio`, `SoundEffectCue`, snapshot `record` digests,
   validation rules and legacy packages decoding `audio == nil`, in `Tests/StudioCoreTests/AudioAssemblyTests.swift`
   with fixtures under `Tests/StudioCoreTests/Fixtures/Audio/` (FR-009, SC-005; `Episode.audio`,
   `EpisodeAudio.scoreAssetDigest`, `.musicAssetDigest`, `.soundEffectsEnabled`, `.effectCues`, `SoundEffectCue`).
