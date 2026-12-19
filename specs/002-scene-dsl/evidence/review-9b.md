@@ -38,6 +38,12 @@ evidence file was added.
    mismatch/malformed regression; the existing script test only uses matching valid
    evidence.
 
+   Fixed in 5686785: `scene-trial.sh --batch` now validates existing evidence (style, route,
+   committed `promptSetDigest`, the full `SceneTrialEvidence`/`perPrompt` schema with
+   committed prompt text, and unique indices 1…N) before computing `run_count` or exiting
+   zero. Mismatched or malformed evidence exits non-zero even when all batch indices are
+   attempted; regressions cover the review counterexample and per-field mutations.
+
 2. **Medium — The release summary still stamps the current prompt digest onto evidence that never came from the committed prompt set, and accepts duplicate/missing prompt indices.** `c594ca2` (the release gate in `scripts/scene-trial-summary.sh` was extended here; the missing binding predates this commit but defeats the gate it extends) — `scripts/scene-trial-summary.sh:51–92`, `Sources/CamStudio/SceneStyleRelease.swift:12–17`.
 
    `scene-trial-summary.sh` computes the current committed `prompt_file` SHA-256 and writes
@@ -63,6 +69,12 @@ evidence file was added.
    setting `released`. The existing summary test fixtures at
    `Tests/CamStudioTests/SceneStyleReleaseTests.swift:88–98` and the new c594 test omit
    `promptSetDigest`, so they do not exercise the binding.
+
+   Fixed in 5686785: `scene-trial-summary.sh` now refuses evidence whose `promptSetDigest`
+   is missing or differs from the committed style prompt set and refuses duplicate,
+   missing, or out-of-range prompt indices before writing a record. Regressions cover
+   stale/missing digest and duplicate/missing/out-of-range indices, and the existing
+   fixtures now include the committed prompt bytes and digest.
 
 ## Verification
 
