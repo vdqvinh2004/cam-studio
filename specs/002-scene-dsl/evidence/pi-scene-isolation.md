@@ -26,6 +26,13 @@ and `compaction.enabled=false`. Pi resolves the auth link and locks the original
 path. The OS profile permits reads of that file and allows its lock directory
 while denying writes to the credential itself. It also denies child execution
 and forks and limits read access to the runtime, scratch and OS dependencies.
+CamStudio verifies the Node binary's Node.js Foundation signature and binds its
+SHA-256 to qualification. The Pi entry point has its own SHA-256. Its package
+manifest and 93 bundle files match npm's published 1.10.0 archive, whose SHA-512
+matched the registry integrity field. The bundle digest
+`370f822e27314d5e2c8a1a11ce44424c08016b3afd1d539dcd72ca1e1046993b`
+hashes each sorted package-relative path, a zero byte, and the raw SHA-256 of
+that file. Changes to this bundle are rejected pending review.
 
 The installed CLI reference documents stdin and each resource disable flag.
 Its model reference documents fuzzy matching, so the route needs to bind the
@@ -35,6 +42,8 @@ offline catalog and reject changes to the reviewed runtime. An offline
 text as its only user message, selected that exact provider and model, and ended
 with an assistant connection error. Its process exit status was zero, so the
 adapter must check the terminal assistant message as well as the exit status.
+The terminal events included `agent_end` with `willRetry: false` and
+`agent_settled` with `aborted: false`.
 JSON mode writes JSONL events. The assistant text inside the successful terminal
 event must pass the same single-object SceneV1 checks as the other scene routes.
 
@@ -44,6 +53,7 @@ endpoint from ordinary inference. Require a billing attestation for the active
 Go subscription and disabled `Use balance` before qualification or use.
 
 - [Pi CLI reference](https://docs.pi.dev/latest/cli)
+- [Published Pi 1.10.0 package](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.10.0)
 - [Pi isolation guide](https://docs.pi.dev/latest/containerization)
 - [Pi terms](https://pi.dev/terms)
 - [OpenCode hosted services terms](https://opencode.ai/legal/terms-of-service)

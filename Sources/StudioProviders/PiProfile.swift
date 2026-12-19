@@ -23,6 +23,12 @@ struct PiProfile: Equatable, Sendable {
     let package: URL
     let auth: URL
 
+    static func launchers(home: URL, installerPrefixes: [URL]) -> [URL] {
+        [home.appending(path: ".local/bin/pi"), home.appending(path: ".pi/agent/bin/pi")]
+            + installerPrefixes.map { $0.appending(path: "bin/pi") }
+            + nvmBins(home: home).map { $0.appending(path: "pi") }
+    }
+
     static func locate(home: URL, installerPrefixes: [URL], explicitChoice: URL?) -> Self? {
         let home = home.resolvingSymlinksInPath()
         let agent = home.appending(path: ".pi/agent")
@@ -43,7 +49,7 @@ struct PiProfile: Equatable, Sendable {
             }
         } else {
             possibleEntries = (managedActive ? [managedEntry] : [])
-                + installerPrefixes.map { $0.appending(path: "bin/pi") }
+                + launchers(home: home, installerPrefixes: installerPrefixes)
         }
         for entry in possibleEntries {
             guard let canonical = ExecutableIdentity.canonical(entry), canonical.path.hasSuffix("/" + entryPoint),
@@ -58,13 +64,17 @@ struct PiProfile: Equatable, Sendable {
         return nil
     }
 
-    private static func nodeExecutable(home: URL, installerPrefixes: [URL]) -> ExecutableIdentity? {
+    private static func nvmBins(home: URL) -> [URL] {
         let versions = home.appending(path: ".nvm/versions/node")
         let localVersions = (try? FileManager.default.contentsOfDirectory(atPath: versions.path)) ?? []
+        return localVersions.sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+            .map { versions.appending(path: $0).appending(path: "bin") }
+    }
+
+    private static func nodeExecutable(home: URL, installerPrefixes: [URL]) -> ExecutableIdentity? {
         let candidates = [home.appending(path: ".local/share/pi-node/current/bin/node")]
             + installerPrefixes.map { $0.appending(path: "bin/node") }
-            + localVersions.sorted { $0.compare($1, options: .numeric) == .orderedDescending }
-                .map { versions.appending(path: $0).appending(path: "bin/node") }
+            + nvmBins(home: home).map { $0.appending(path: "node") }
         return candidates.lazy.compactMap { candidate -> ExecutableIdentity? in
             guard let canonical = ExecutableIdentity.canonical(candidate), ProviderDetection.trustedParents(of: canonical),
                   let identity = ExecutableIdentity.inspect(canonical), identity.architecture == .arm64,

@@ -4,6 +4,59 @@ import Testing
 @testable import StudioProviders
 
 @Suite struct PiSceneTests {
+    @Test func nativeBoundaryAllowsOnlyFixtureAuthAndScratchAccess() throws {
+        let files = try FakeProcessDirectory()
+        defer { files.clean() }
+        let package = files.root.appending(path: "package")
+        let bundle = package.appending(path: "dist/bundle")
+        let scratch = files.root.appending(path: "scratch")
+        for directory in [bundle, scratch] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        let auth = files.root.appending(path: "auth.json")
+        let context = files.root.appending(path: "AGENTS.md")
+        try Data("fixture auth\n".utf8).write(to: auth)
+        try Data("external context\n".utf8).write(to: context)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: auth.path)
+        let entry = bundle.appending(path: "cli.js")
+        try Data("""
+            IFS= read -r auth < state/auth.json && [ "$auth" = 'fixture auth' ] || exit 11
+            if IFS= read -r leaked 2>/dev/null < '\(context.path)'; then exit 12; fi
+            if : 2>/dev/null > state/auth.json; then exit 13; fi
+            printf 'ok'
+            """.utf8).write(to: entry)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: entry.path)
+        let executable = try #require(ExecutableIdentity.inspect(entry))
+        let shell = try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/bash")))
+        let profile = PiProfile(executable: executable, node: shell,
+                                package: try #require(ExecutableIdentity.canonical(package)),
+                                auth: try #require(ExecutableIdentity.canonical(auth)))
+        try #require(PiProfile.prepareState(scratch, auth: profile.auth) == nil)
+        let native = NativeCLIProfile.pi(profile)
+        #expect(native.launch(executable: executable.url, arguments: ["--model", "other"], scratch: scratch) == nil)
+        let launch = try #require(native.launch(executable: executable.url, arguments: PiProfile.arguments, scratch: scratch))
+        #expect(launch.env.map { $0.split(separator: "=")[0] }.sorted() == ["HOME", "LANG", "NODE_DISABLE_COMPILE_CACHE", "PATH", "TMPDIR"])
+        #expect(launch.args.contains { $0.contains("(deny process-fork)") && $0.contains("(deny process-exec)") })
+        let child = Process()
+        child.executableURL = URL(filePath: launch.path)
+        child.arguments = launch.args
+        child.currentDirectoryURL = try #require(ExecutableIdentity.canonical(scratch))
+        child.environment = Dictionary(uniqueKeysWithValues: launch.env.map {
+            let parts = $0.split(separator: "=", maxSplits: 1)
+            return (String(parts[0]), String(parts[1]))
+        })
+        let stdout = Pipe()
+        let stderr = Pipe()
+        child.standardOutput = stdout
+        child.standardError = stderr
+        try child.run()
+        child.waitUntilExit()
+        let diagnostic = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        #expect(child.terminationStatus == 0, Comment(rawValue: diagnostic))
+        #expect(stdout.fileHandleForReading.readDataToEndOfFile() == Data("ok".utf8))
+        #expect(try Data(contentsOf: auth) == Data("fixture auth\n".utf8))
+    }
+
     @Test func fakeChildChecksInvocationAndQualificationRecordBeforeDraft() async throws {
         let files = try FakeProcessDirectory()
         defer { files.clean() }

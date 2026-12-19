@@ -103,10 +103,10 @@ public struct ProviderDetection: Sendable {
 
     func locate(_ vendor: ProviderVendor, explicit choice: URL?) -> Installation {
         if vendor == .pi {
-            let launcher = home.appending(path: ".local/bin/pi")
+            let launchers = PiProfile.launchers(home: home, installerPrefixes: installerPrefixes)
             let release = home.appending(path: ".pi/agent/install/current-version")
-            guard choice != nil || FileManager.default.fileExists(atPath: launcher.path)
-                    || FileManager.default.fileExists(atPath: release.path) else { return .missing }
+            guard choice != nil || (launchers + [release]).contains(where: { FileManager.default.fileExists(atPath: $0.path) })
+            else { return .missing }
             guard let profile = PiProfile.locate(home: home, installerPrefixes: installerPrefixes, explicitChoice: choice) else {
                 return .untrusted
             }

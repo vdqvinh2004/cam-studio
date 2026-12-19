@@ -27,6 +27,34 @@ import Testing
         ])
     }
 
+    @Test func piRequiresNewTermsAndItsOwnBillingAttestation() async throws {
+        let name = "CamStudio.PiSettingsTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "studio.providerTermsRead")
+        let route = try #require(ProviderRoute(provider: .pi, capability: .scene))
+        let executable = try #require(ExecutableIdentity.inspect(URL(filePath: "/bin/sh")))
+        let identity = ProviderCLIIdentity(executable: executable, version: "1.10.0")
+        let settings = StudioSettings(defaults: defaults, discover: {
+            [ProviderRouteStatus(route: route, availability: .ready, reason: .none, version: identity.version, cliIdentity: identity)]
+        })
+        await settings.providers.refresh()
+        #expect(!settings.providers.isEnabled(route))
+        #expect(settings.termsRead(for: .claude))
+        #expect(!settings.termsRead(for: .pi))
+        settings.providers.setEnabled(true, for: route)
+        settings.providers.setBillingAttestation(true, for: .claude)
+        #expect(settings.providerAuthorization(for: route) == nil)
+        settings.acknowledgeTermsNotice()
+        #expect(settings.providerAuthorization(for: route) == nil)
+        settings.providers.setBillingAttestation(true, for: .pi)
+        #expect(settings.providerAuthorization(for: route)?.cliIdentity == identity)
+        CamLanguage.$override.withValue(true) {
+            #expect(route.capabilityLabel == "Cảnh")
+            #expect(ProviderVendor.pi.billingAttestationLabel.contains("Dùng số dư"))
+        }
+    }
+
     @Test func togglesPersistButDoNotAuthorizeUndiscoveredRoutes() async throws {
         let name = "CamStudio.ProviderSettingsTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
