@@ -1,3 +1,4 @@
+import CamKit
 import Darwin
 import Foundation
 import os
@@ -29,19 +30,28 @@ import Testing
     let shot: Shot
     let secondEpisodeID: UUID?
 
-    static func make(twoEpisodes: Bool = false) async throws -> Self {
-        let root = FileManager.default.temporaryDirectory.appending(path: "BrokerTests-\(UUID())", directoryHint: .isDirectory)
+    static func make(twoEpisodes: Bool = false, unscopedPhoto: Asset? = nil, photoBytes: Data? = nil) async throws -> Self {
+        let root = URL(filePath: "/private/tmp", directoryHint: .isDirectory).appending(path: "BrokerTests-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         let url = root.appending(path: "Fixture.camstudio")
         let base = try exportFixturePackage()
         let firstEpisode = try #require(base.episodes.values.first)
         var package = base
+        if let unscopedPhoto, let photoBytes {
+            let graph = base.graph
+            var media = base.media
+            media[unscopedPhoto.digest] = photoBytes
+            package = ProjectPackage(graph: .init(project: graph.project, revisions: graph.revisions,
+                                                   episodes: graph.episodes, canonRevisionIDs: graph.canonRevisionIDs,
+                                                   assets: graph.assets + [unscopedPhoto]), media: media,
+                                     episodes: base.episodes, canon: base.canon)
+        }
         var secondEpisodeID: UUID?
         if twoEpisodes {
             let second = Episode(id: UUID(), brief: firstEpisode.brief, canonRevisionID: firstEpisode.canonRevisionID,
                                  shots: firstEpisode.shots.map { Shot(id: UUID(), range: $0.range, visual: $0.visual) },
                                  editions: firstEpisode.editions)
-            package = try packageWithEpisode(second, extending: base)
+            package = try packageWithEpisode(second, extending: package)
             secondEpisodeID = second.id
         }
         let saved = try ProjectPackageIO.save(package, to: url, expecting: nil)
@@ -60,8 +70,10 @@ import Testing
 
     func request(scene: SceneV1 = BrokerFixture.scene()) throws -> SceneApprovalRequestMessage {
         let bytes = scene.canonicalBytes
+        let physical = try #require(realpath(url.path, nil))
+        defer { free(physical) }
         return SceneApprovalRequestMessage(
-            requestID: UUID(), packagePath: url.path, projectID: saved.graph.project.id,
+            requestID: UUID(), packagePath: String(cString: physical), projectID: saved.graph.project.id,
             episodeID: episode.id, shotID: shot.id, baseRevisionID: saved.graph.project.headRevisionID,
             saveToken: saved.graph.project.saveToken, sceneDigest: Asset.sha256(of: bytes),
             sceneBase64: bytes.base64EncodedString())
@@ -295,6 +307,58 @@ private func isGrant(_ message: SceneApprovalServerMessage) -> Bool {
 // MARK: - Tests
 
 @Suite(.serialized) @MainActor struct SceneApprovalBrokerTests {
+    @Test func refusesSavedPhotoOutsideTheBoundEpisodeAndCanon() async throws {
+        try await StyleRelease.$override.withValue([.review: true]) {
+            let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"))
+            let photo = Asset(digest: Asset.sha256(of: png), kind: .photo, format: .png,
+                              provenance: .init(origin: .userImport, source: "Unscoped fixture", rights: "Fixture"),
+                              exportUse: .cleared)
+            let fixture = try await BrokerTestFixture.make(unscopedPhoto: photo, photoBytes: png)
+            defer { fixture.clean() }
+            let scene = SceneV1(style: .review, nodes: [
+                .init(id: "other", kind: .image, x: 0.25, y: 0.25, w: 0.5, h: 0.5,
+                      assetDigest: photo.digest, fit: .contain),
+            ])
+            let documents = BrokerDocuments(fixture)
+            let broker = SceneApprovalBroker(documents: { documents.list }, reviewer: { _ in .decline },
+                                             apply: { _ in .failure(.internalFailure) }, activity: StudioActivity())
+            let request = try fixture.request(scene: SceneV1.decode(scene.canonicalBytes))
+            let transport = ScriptedBrokerTransport()
+            let server = Task { await broker.serve(transport) }
+            transport.clientSend(.request(request))
+            let result = try await nextResult(transport)
+            await server.value
+            #expect(result.result == .failure(.invalidScene))
+        }
+    }
+
+    @Test func localConnectionReceivesTerminalDenialThroughTheSharedProtocol() async throws {
+        let fixture = try await BrokerTestFixture.make()
+        defer { fixture.clean() }
+        let parent = URL(filePath: "/private/tmp").appending(path: "cs-broker-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let endpoint = SceneApprovalEndpoint(directory: parent.appending(path: "broker"))
+        let listener = try SceneApprovalListener(endpoint: endpoint)
+        let documents = BrokerDocuments(fixture)
+        let broker = SceneApprovalBroker(documents: { documents.list }, reviewer: { _ in .decline },
+                                         apply: { _ in .failure(.internalFailure) }, activity: StudioActivity())
+        let server = Task { await StyleRelease.$override.withValue([.review: true]) { await broker.serve(listener) } }
+        defer { server.cancel() }
+        let until = ContinuousClock.now + .seconds(5)
+        let client = try await endpoint.connect(until: until)
+        let request = try fixture.request()
+        try await client.send(SceneApprovalProtocol.encode(.request(request)), until: until)
+        let frame = try #require(try await client.receive(until: until))
+        let message = try SceneApprovalProtocol.decodeServer(frame)
+        #expect(message == .result(.init(requestID: request.requestID, result: .failure(.confirmationDenied))))
+        #expect(try await client.receive(until: until) == nil)
+        await client.close()
+        server.cancel()
+        await server.value
+    }
+
     @Test func declineDeniesWithoutGrantOrApply() async throws {
         try await StyleRelease.$override.withValue([.review: true]) {
             let fixture = try await BrokerTestFixture.make()
@@ -379,6 +443,8 @@ private func isGrant(_ message: SceneApprovalServerMessage) -> Bool {
                                                     renderAssetDigest: renderDigest)))
             #expect(recorder.applications.count == 1)
             #expect(recorder.applications.first?.target == recorder.reviews.first?.target)
+            #expect(recorder.applications.first?.documentIdentity == ObjectIdentifier(fixture.document))
+            #expect(recorder.applications.first?.expectedEditEpoch == fixture.document.editEpoch)
             #expect(recorder.applications.first?.candidate.sceneDigest == request.sceneDigest)
             #expect(recorder.applications.first?.requestID == request.requestID)
         }
@@ -652,6 +718,47 @@ private func isGrant(_ message: SceneApprovalServerMessage) -> Bool {
                 #expect(result.result == .failure(.documentBlocked))
                 #expect(recorder.applications.isEmpty)
             }
+        }
+    }
+
+    @Test func undoToSavedHeadStillBlocksUntilTheHistoryIsSaved() async throws {
+        try await StyleRelease.$override.withValue([.review: true]) {
+            let fixture = try await BrokerTestFixture.make()
+            defer { fixture.clean() }
+            let documents = BrokerDocuments(fixture)
+            let undo = UndoManager()
+            undo.groupsByEvent = false
+            undo.beginUndoGrouping()
+            try fixture.document.accept(appendingRevision(to: fixture.saved), undoManager: undo)
+            undo.endUndoGrouping()
+            undo.undo()
+            #expect(fixture.document.head?.id == fixture.saved.graph.project.headRevisionID)
+            #expect(fixture.document.package.graph.revisions.count == fixture.saved.graph.revisions.count + 1)
+
+            let recorder = BrokerRecorder()
+            let broker = SceneApprovalBroker(documents: { documents.list }, reviewer: { context in
+                recorder.reviews.append(context)
+                return .decline
+            }, apply: { _ in .failure(.internalFailure) }, activity: StudioActivity())
+            func requestReview(_ request: SceneApprovalRequestMessage) async throws -> SceneApprovalBrokerResult {
+                let transport = ScriptedBrokerTransport()
+                let server = Task { await broker.serve(transport) }
+                transport.clientSend(.request(request))
+                let result = try await nextResult(transport)
+                await server.value
+                return result.result
+            }
+            var request = try fixture.request()
+            #expect(try await requestReview(request) == .failure(.documentBlocked))
+            #expect(recorder.reviews.isEmpty)
+
+            let snapshot = try await fixture.document.snapshot(contentType: CamStudioApp.projectType)
+            request.saveToken = snapshot.publicationToken
+            let progress = ProgressManager(totalCount: 1)
+            try await StudioDocument.Writer().write(snapshot: snapshot, to: fixture.url, previous: nil,
+                                                    progress: progress.subprogress(assigningCount: 1))
+            #expect(try await requestReview(request) == .failure(.confirmationDenied))
+            #expect(recorder.reviews.count == 1)
         }
     }
 

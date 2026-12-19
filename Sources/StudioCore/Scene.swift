@@ -368,6 +368,11 @@ public struct SceneV1: Equatable, Sendable {
         self = try Self.decode(data)
     }
 
+    /// Apply the bounded strict JSON parser before another decoder can discard duplicate keys.
+    package static func preflightJSON(_ data: Data, maxBytes: Int) throws {
+        _ = try SceneJSONParser.parse(data, maxBytes: maxBytes)
+    }
+
     /// Preflight the package before Codable loses duplicate keys and report number spellings.
     @discardableResult
     package static func scanEpisodeJSON(_ data: Data, maxBytes: Int) throws -> [Int: Range<Int>] {

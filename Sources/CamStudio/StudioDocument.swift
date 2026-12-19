@@ -8,9 +8,13 @@ import os
     static let readableContentTypes = [CamStudioApp.projectType]
 
     final class WrittenTokens: Sendable {
-        private let tokens = OSAllocatedUnfairLock(initialState: [UUID]())
-        func record(_ token: UUID) { tokens.withLock { $0 = Array(($0 + [token]).suffix(4)) } }
-        func contains(_ token: UUID) -> Bool { tokens.withLock { $0.contains(token) } }
+        private let tokens = OSAllocatedUnfairLock(initialState: [(token: UUID, generation: UUID?)]())
+        func record(_ token: UUID, generation: UUID?) {
+            tokens.withLock { $0 = Array(($0 + [(token, generation)]).suffix(4)) }
+        }
+        func contains(_ token: UUID, generation: UUID? = nil) -> Bool {
+            tokens.withLock { $0.contains { $0.token == token && (generation == nil || $0.generation == generation) } }
+        }
     }
 
     struct Snapshot: Sendable {
@@ -19,6 +23,7 @@ import os
         let openedToken: UUID?
         let documentURL: URL?
         var writtenTokens: WrittenTokens? = nil
+        var contentGeneration: UUID? = nil
         var nativeHandoff: NativeSaveHandoff.Ticket? = nil
     }
 
@@ -32,6 +37,7 @@ import os
     @MainActor private(set) var isAcceptingScene = false
     @MainActor private var selectedEpisodeID: UUID?
     @MainActor private var openedToken: UUID?
+    @MainActor @ObservationIgnored private var contentGeneration = UUID()
     @MainActor @ObservationIgnored private var writtenTokens = WrittenTokens()
     @MainActor @ObservationIgnored private var saveRegistration: NativeSaveHandoff.Registration?
     @MainActor let configuration: URLDocumentConfiguration?
@@ -97,10 +103,26 @@ import os
         let project: Project
         do { project = try await ProjectPackageIO.observedManifest(at: url, coordinator: coordinator) }
         catch { throw ProjectPackageIO.Issue.saveConflict }
-        guard diskURL == url, project.formatVersion == Project.currentFormatVersion,
-              project.id == package.graph.project.id,
-              project.saveToken == openedToken || writtenTokens.contains(project.saveToken) else { throw ProjectPackageIO.Issue.saveConflict }
+        guard diskURL == url, recognizesSavedProject(project) else { throw ProjectPackageIO.Issue.saveConflict }
         return DiskBase(url: url, token: project.saveToken)
+    }
+
+    /// The broker supplies a manifest read through its checked descriptor. Querying this witness
+    /// has no file-presenter side effects and cannot turn a draft into saved state.
+    @MainActor func recognizesSavedProject(_ project: Project, atPhysicalPath path: String) -> Bool {
+        guard let url = diskURL, let physical = realpath(url.path, nil) else { return false }
+        defer { free(physical) }
+        return String(validatingCString: physical) == path && recognizesSavedProject(project)
+    }
+
+    /// Equal heads are not enough: Undo can restore the saved head while adding unsaved history.
+    @MainActor func hasSavedContent(matching token: UUID) -> Bool {
+        writtenTokens.contains(token, generation: contentGeneration)
+    }
+
+    @MainActor private func recognizesSavedProject(_ project: Project) -> Bool {
+        project.formatVersion == Project.currentFormatVersion && project.id == package.graph.project.id
+            && (project.saveToken == openedToken || writtenTokens.contains(project.saveToken))
     }
 
     @MainActor func commit(checking witness: DiskBase?, _ accept: @escaping @MainActor () throws -> Void) async throws {
@@ -165,7 +187,7 @@ import os
                                                          expecting: previous?.publicationToken ?? snapshot.openedToken,
                                                          publicationToken: snapshot.publicationToken,
                                                          documentHandoff: snapshot.nativeHandoff)
-                snapshot.writtenTokens?.record(snapshot.publicationToken)
+                snapshot.writtenTokens?.record(snapshot.publicationToken, generation: snapshot.contentGeneration)
             } catch let issue as ProjectPackageIO.Issue {
                 throw issue
             } catch is CancellationError {
@@ -185,13 +207,16 @@ import os
         writtenTokens = WrittenTokens()
         selectedEpisodeID = nil
         editEpoch = UUID()
+        contentGeneration = editEpoch
+        writtenTokens.record(snapshot.publicationToken, generation: contentGeneration)
     }
 
     @MainActor func snapshot(contentType: UTType) async throws -> sending Snapshot {
         let token = UUID()
         return Snapshot(package: try package.selecting(head: package.graph.project.headRevisionID, token: token),
                         publicationToken: token, openedToken: openedToken, documentURL: diskURL,
-                        writtenTokens: writtenTokens, nativeHandoff: saveRegistration?.presenter.ticket())
+                        writtenTokens: writtenTokens, contentGeneration: contentGeneration,
+                        nativeHandoff: saveRegistration?.presenter.ticket())
     }
 
     @MainActor func accept(_ candidate: ProjectPackage, undoManager: UndoManager) throws {
@@ -215,5 +240,6 @@ import os
         package = next
         if let id = selectedEpisodeID, !next.graph.project.episodeIDs.contains(id) { selectedEpisodeID = nil }
         editEpoch = UUID()
+        contentGeneration = editEpoch
     }
 }

@@ -15,7 +15,8 @@ let package = Package(
         .target(name: "StudioProviders", dependencies: ["StudioCore"]),
         .target(name: "StudioLoudness"),
         .target(name: "StudioMedia", dependencies: ["StudioCore", "StudioLoudness"], exclude: ["VoiceRuntime", "CharacterRigProvenance.md"]),
-        .target(name: "StudioProject", dependencies: ["StudioCore", "StudioMedia"]),
+        .target(name: "StudioProject", dependencies: ["StudioCore", "StudioMedia"],
+                linkerSettings: [.linkedLibrary("bsm")]),
         .executableTarget(name: "StudioCLI", dependencies: ["StudioProject"]),
         .executableTarget(
             name: "CamStudio",

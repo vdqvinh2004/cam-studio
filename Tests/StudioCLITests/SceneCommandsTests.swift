@@ -5,7 +5,7 @@ import StudioCore
 import StudioProject
 import Testing
 
-private struct CommandFixture {
+struct CommandFixture {
     let package: ProjectPackage
     let episodeID = UUID()
     let shotID = UUID()
@@ -99,6 +99,11 @@ private struct CommandFixture {
         let url = root.appending(path: "Fixture.camstudio")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
+        try writeSavedPackage(to: url)
+        try test(url)
+    }
+
+    func writeSavedPackage(to url: URL) throws {
         let encoder = JSONEncoder()
         func put(_ data: Data, at path: String) throws {
             let target = url.appending(path: path)
@@ -120,7 +125,6 @@ private struct CommandFixture {
         for asset in package.graph.assets {
             try put(try #require(package.media[asset.digest]), at: asset.relativePath())
         }
-        try test(url)
     }
 }
 
