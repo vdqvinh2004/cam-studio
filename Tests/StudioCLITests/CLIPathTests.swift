@@ -160,7 +160,7 @@ private func writeAll(_ fd: Int32, _ data: Data) -> Int {
         let out = root.appending(path: "preview.png")
         var stagingMode: mode_t?
         var stagingData: Data?
-        let url = try CLIPath.publishPNG(data, to: out.path) {
+        let url = try CLIPath.publishPNG(data, to: out.path, beforePublish: {
             let entries = try FileManager.default.contentsOfDirectory(atPath: root.path)
             let staging = try #require(entries.first { $0 != "preview.png" })
             #expect(staging.hasPrefix(".camstudio-"))
@@ -168,7 +168,7 @@ private func writeAll(_ fd: Int32, _ data: Data) -> Int {
             let attributes = try FileManager.default.attributesOfItem(atPath: staged.path)
             stagingMode = (attributes[.posixPermissions] as? NSNumber)?.uint16Value
             stagingData = try Data(contentsOf: staged)
-        }
+        })
         #expect(url.path == out.path)
         #expect(try Data(contentsOf: url) == data)
         #expect(stagingMode == 0o600)
@@ -220,9 +220,9 @@ private func writeAll(_ fd: Int32, _ data: Data) -> Int {
         let out = root.appending(path: "race.png")
         let winner = Data("winner".utf8)
         #expect(throws: CLIPath.Issue.destinationExists) {
-            try CLIPath.publishPNG(Data("loser".utf8), to: out.path) {
+            try CLIPath.publishPNG(Data("loser".utf8), to: out.path, beforePublish: {
                 try winner.write(to: out)
-            }
+            })
         }
         #expect(try Data(contentsOf: out) == winner)
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["race.png"])
@@ -231,9 +231,9 @@ private func writeAll(_ fd: Int32, _ data: Data) -> Int {
         let target = root.appending(path: "race-target.txt")
         try Data("target".utf8).write(to: target)
         #expect(throws: CLIPath.Issue.unsafePath) {
-            try CLIPath.publishPNG(Data([9]), to: linkOut.path) {
+            try CLIPath.publishPNG(Data([9]), to: linkOut.path, beforePublish: {
                 try FileManager.default.createSymbolicLink(at: linkOut, withDestinationURL: target)
-            }
+            })
         }
         #expect(try Data(contentsOf: target) == Data("target".utf8))
         #expect(!FileManager.default.fileExists(atPath: linkOut.path) || (try? FileManager.default.destinationOfSymbolicLink(atPath: linkOut.path)) != nil)
@@ -249,10 +249,10 @@ private func writeAll(_ fd: Int32, _ data: Data) -> Int {
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
         let out = outDir.appending(path: "preview.png")
         #expect(throws: CLIPath.Issue.unsafePath) {
-            try CLIPath.publishPNG(Data([1]), to: out.path) {
+            try CLIPath.publishPNG(Data([1]), to: out.path, beforePublish: {
                 try FileManager.default.moveItem(at: outDir, to: moved)
                 try FileManager.default.createSymbolicLink(at: outDir, withDestinationURL: other)
-            }
+            })
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: other.path).isEmpty)
         #expect(try FileManager.default.contentsOfDirectory(atPath: moved.path).isEmpty)
@@ -260,10 +260,132 @@ private func writeAll(_ fd: Int32, _ data: Data) -> Int {
         let deadlineOut = root.appending(path: "late.png")
         #expect(throws: CLIPath.Issue.deadlineExceeded) {
             try CLIPath.publishPNG(Data([1]), to: deadlineOut.path,
-                                   deadline: CLIPath.Deadline(limit: .milliseconds(20))) {
+                                   deadline: CLIPath.Deadline(limit: .milliseconds(20)),
+                                   beforePublish: {
                 Thread.sleep(forTimeInterval: 0.05)
-            }
+            })
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() == ["moved", "other", "out"])
+    }
+
+    @Test func refusesTerminalDotPathsButKeepsInteriorDotComponents() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: "candidate.json")
+        let data = Data("{\"scene\":true}".utf8)
+        try data.write(to: file)
+        #expect(throws: CLIPath.Issue.unsafePath) {
+            try CLIPath.readInput(file.path + "/.")
+        }
+        #expect(try CLIPath.readInput(root.path + "/./candidate.json") == data)
+
+        let out = root.appending(path: "preview.png")
+        #expect(throws: CLIPath.Issue.unsafePath) {
+            try CLIPath.publishPNG(Data([1]), to: out.path + "/.")
+        }
+        #expect(!FileManager.default.fileExists(atPath: out.path))
+        let published = try CLIPath.publishPNG(Data([1]), to: root.path + "/./preview.png")
+        #expect(published.path == out.path)
+        #expect(try Data(contentsOf: published) == Data([1]))
+    }
+
+    @Test func refusesReplacedStageWithoutPublishingOrRemovingForeignFile() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let out = root.appending(path: "preview.png")
+        let foreign = Data("foreign".utf8)
+        var foreignStage: URL?
+        #expect(throws: CLIPath.Issue.unsafePath) {
+            try CLIPath.publishPNG(Data([0x89, 0x50, 0x4E, 0x47]), to: out.path, beforePublish: {
+                let entries = try FileManager.default.contentsOfDirectory(atPath: root.path)
+                let name = try #require(entries.first { $0.hasPrefix(".camstudio-") })
+                let stage = root.appending(path: name)
+                try FileManager.default.removeItem(at: stage)
+                try foreign.write(to: stage)
+                foreignStage = stage
+            })
+        }
+        #expect(!FileManager.default.fileExists(atPath: out.path))
+        let stage = try #require(foreignStage)
+        #expect(try Data(contentsOf: stage) == foreign)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [stage.lastPathComponent])
+    }
+
+    @Test func failsClosedWhenStageIsReplacedBetweenFinalCheckAndRename() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let out = root.appending(path: "preview.png")
+        let foreign = Data("foreign".utf8)
+        #expect(throws: CLIPath.Issue.unsafePath) {
+            try CLIPath.publishPNG(Data([0x89]), to: out.path, beforeRename: {
+                let entries = try FileManager.default.contentsOfDirectory(atPath: root.path)
+                let name = try #require(entries.first { $0.hasPrefix(".camstudio-") })
+                let stage = root.appending(path: name)
+                try FileManager.default.removeItem(at: stage)
+                try foreign.write(to: stage)
+            })
+        }
+        #expect(try Data(contentsOf: out) == foreign)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["preview.png"])
+    }
+
+    @Test func movingParentIntoPackageBeforeStagingLeavesNoTemporaryFile() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outDir = root.appending(path: "out", directoryHint: .isDirectory)
+        let package = root.appending(path: "Saved.camstudio", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
+        let moved = package.appending(path: "out", directoryHint: .isDirectory)
+        var publishHookCalled = false
+        #expect(throws: CLIPath.Issue.unsafePath) {
+            try CLIPath.publishPNG(Data([1]), to: outDir.appending(path: "preview.png").path,
+                                   beforeStage: {
+                try FileManager.default.moveItem(at: outDir, to: moved)
+            }, beforePublish: {
+                publishHookCalled = true
+            })
+        }
+        #expect(!publishHookCalled)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: moved.path).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: package.path) == ["out"])
+    }
+
+    @Test func movingParentIntoPackageBeforeRenameRollsBackPublication() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outDir = root.appending(path: "out", directoryHint: .isDirectory)
+        let package = root.appending(path: "Saved.camstudio", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
+        let moved = package.appending(path: "out", directoryHint: .isDirectory)
+        #expect(throws: CLIPath.Issue.unsafePath) {
+            try CLIPath.publishPNG(Data([1]), to: outDir.appending(path: "preview.png").path,
+                                   beforeRename: {
+                try FileManager.default.moveItem(at: outDir, to: moved)
+            })
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: moved.path).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: package.path) == ["out"])
+    }
+
+    @Test func swappingOutputParentBeforeRenameRollsBackPublication() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outDir = root.appending(path: "out", directoryHint: .isDirectory)
+        let other = root.appending(path: "other", directoryHint: .isDirectory)
+        let moved = root.appending(path: "moved", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+        #expect(throws: CLIPath.Issue.unsafePath) {
+            try CLIPath.publishPNG(Data([1]), to: outDir.appending(path: "preview.png").path,
+                                   beforeRename: {
+                try FileManager.default.moveItem(at: outDir, to: moved)
+                try FileManager.default.moveItem(at: other, to: outDir)
+            })
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: moved.path).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: outDir.path).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() == ["moved", "out"])
     }
 }

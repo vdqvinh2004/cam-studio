@@ -58,6 +58,8 @@ package enum CLIPath {
     /// Writes `data` to one new `.png` outside any package through a private sibling stage and no-replace rename.
     package static func publishPNG(_ data: Data, to destination: String,
                                    deadline: Deadline = Deadline(),
+                                   beforeStage: () throws -> Void = {},
+                                   beforeRename: () throws -> Void = {},
                                    beforePublish: () throws -> Void = {}) throws -> URL {
         try deadline.check()
         if Task.isCancelled { throw Issue.cancelled }
@@ -69,8 +71,7 @@ package enum CLIPath {
         let parentFD = try openParent(parentComponents, from: baseFD, missingIsUnsafe: true)
         defer { close(parentFD) }
         try verifyLocal(parentFD)
-        let physicalParent = try physicalPath(ofDirectory: parentFD)
-        if isInsidePackage(physicalParent) { throw Issue.unsafePath }
+        _ = try requireOutsidePackage(parentFD)
 
         var existing = stat()
         if fstatat(parentFD, name, &existing, AT_SYMLINK_NOFOLLOW) == 0 {
@@ -81,16 +82,26 @@ package enum CLIPath {
         }
         try deadline.check()
         if Task.isCancelled { throw Issue.cancelled }
-
-        let stagingName = try stage(data, in: parentFD, deadline: deadline)
-        var published = false
-        defer { if !published { unlinkat(parentFD, stagingName, 0) } }
+        _ = try requireOutsidePackage(parentFD)
+        try beforeStage()
+        let staged = try stage(data, in: parentFD, deadline: deadline)
+        var stageConsumed = false
+        defer {
+            close(staged.fd)
+            if !stageConsumed {
+                removeOwnFile(in: parentFD, name: staged.name, matching: staged.info)
+            }
+        }
+        _ = try requireOutsidePackage(parentFD)
         try beforePublish()
         try verifyParentChain(parentComponents, absolute: parsed.absolute, matches: parentFD)
+        _ = try requireOutsidePackage(parentFD)
         try deadline.check()
         if Task.isCancelled { throw Issue.cancelled }
+        try verifyStagedFile(parentFD, staged)
+        try beforeRename()
 
-        guard renameatx_np(parentFD, stagingName, parentFD, name, UInt32(RENAME_EXCL)) == 0 else {
+        guard renameatx_np(parentFD, staged.name, parentFD, name, UInt32(RENAME_EXCL)) == 0 else {
             let code = errno
             if code == EEXIST || code == ENOTEMPTY {
                 var info = stat()
@@ -100,8 +111,16 @@ package enum CLIPath {
             }
             throw Issue.ioFailure
         }
-        published = true
-        return URL(fileURLWithPath: physicalParent, isDirectory: true).appending(path: name)
+        stageConsumed = true
+        do {
+            try verifyPublishedFile(parentFD, name: name, staged: staged)
+            try verifyParentChain(parentComponents, absolute: parsed.absolute, matches: parentFD)
+            let finalParent = try requireOutsidePackage(parentFD)
+            return URL(fileURLWithPath: finalParent, isDirectory: true).appending(path: name)
+        } catch {
+            removeOwnFile(in: parentFD, name: name, matching: staged.info)
+            throw error
+        }
     }
 
     private struct ParsedPath {
@@ -111,9 +130,9 @@ package enum CLIPath {
 
     private static func parse(_ path: String, requirePNG: Bool) throws -> ParsedPath {
         guard !path.isEmpty, !path.utf8.contains(0), !path.hasSuffix("/") else { throw Issue.unsafePath }
-        let components = path.split(separator: "/", omittingEmptySubsequences: true)
-            .map(String.init)
-            .filter { $0 != "." }
+        let rawComponents = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard rawComponents.last != "." else { throw Issue.unsafePath }
+        let components = rawComponents.filter { $0 != "." }
         guard let leaf = components.last else { throw Issue.unsafePath }
         if requirePNG {
             guard leaf.hasSuffix(".png"), leaf != ".." else { throw Issue.invalidInput }
@@ -182,6 +201,12 @@ package enum CLIPath {
         guard fcntl(fd, F_GETPATH, &buffer) == 0 else { throw Issue.ioFailure }
         let path = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
         guard !path.isEmpty else { throw Issue.ioFailure }
+        return path
+    }
+
+    private static func requireOutsidePackage(_ fd: Int32) throws -> String {
+        let path = try physicalPath(ofDirectory: fd)
+        guard !isInsidePackage(path) else { throw Issue.unsafePath }
         return path
     }
 
@@ -261,7 +286,13 @@ package enum CLIPath {
         }
     }
 
-    private static func stage(_ data: Data, in parentFD: Int32, deadline: Deadline) throws -> String {
+    private struct StagedFile {
+        let fd: Int32
+        let name: String
+        let info: stat
+    }
+
+    private static func stage(_ data: Data, in parentFD: Int32, deadline: Deadline) throws -> StagedFile {
         var fd: Int32 = -1
         var name = ""
         for _ in 0..<8 {
@@ -276,11 +307,17 @@ package enum CLIPath {
             if errno != EEXIST { throw Issue.ioFailure }
         }
         guard fd >= 0 else { throw Issue.ioFailure }
+        var own = stat()
+        var haveOwn = false
         var keep = false
         defer {
-            close(fd)
-            if !keep { unlinkat(parentFD, name, 0) }
+            if !keep {
+                close(fd)
+                if haveOwn { removeOwnFile(in: parentFD, name: name, matching: own) }
+            }
         }
+        guard fstat(fd, &own) == 0 else { throw Issue.ioFailure }
+        haveOwn = true
         guard fchmod(fd, 0o600) == 0 else { throw Issue.ioFailure }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
@@ -290,8 +327,38 @@ package enum CLIPath {
             if errno == EINTR { continue }
             throw Issue.ioFailure
         }
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+              info.st_mode & 0o777 == 0o600, info.st_size == Int64(data.count) else { throw Issue.ioFailure }
         keep = true
-        return name
+        return StagedFile(fd: fd, name: name, info: info)
+    }
+
+    private static func verifyStagedFile(_ parentFD: Int32, _ staged: StagedFile) throws {
+        var current = stat()
+        guard fstatat(parentFD, staged.name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+              sameStaged(staged.info, current) else { throw Issue.unsafePath }
+    }
+
+    private static func verifyPublishedFile(_ parentFD: Int32, name: String, staged: StagedFile) throws {
+        var current = stat()
+        guard fstatat(parentFD, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+              sameStaged(staged.info, current) else { throw Issue.unsafePath }
+    }
+
+    private static func removeOwnFile(in parentFD: Int32, name: String, matching info: stat) {
+        var current = stat()
+        guard fstatat(parentFD, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+              sameIdentity(current, info) else { return }
+        _ = unlinkat(parentFD, name, 0)
+    }
+
+    private static func sameStaged(_ first: stat, _ second: stat) -> Bool {
+        sameIdentity(first, second)
+            && first.st_mode & S_IFMT == S_IFREG && second.st_mode & S_IFMT == S_IFREG
+            && first.st_mode == second.st_mode && first.st_nlink == second.st_nlink
+            && first.st_size == second.st_size
+            && first.st_mtimespec.tv_sec == second.st_mtimespec.tv_sec
+            && first.st_mtimespec.tv_nsec == second.st_mtimespec.tv_nsec
     }
 
     private static func write(_ data: Data, to fd: Int32, deadline: Deadline) throws {
