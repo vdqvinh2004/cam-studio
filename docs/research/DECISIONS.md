@@ -54,3 +54,13 @@ Source: [agent-cli-integration.md](agent-cli-integration.md). These add to decis
     accept and normal save that the provider path uses. The change shows up at once, so no reload is needed. CLI
     accept works only while the project is open in the app. Read, validate, lint and preview commands still read
     packages directly and never write them.
+13. **Spec 004 audio choices (2026-12-20).** These confirm the recommended options in
+    `specs/004-audio-production/plan.md`.
+    - Narration: build both per-line rights-cleared recording import and VieNeu. VieNeu stays off until the owner's
+      qualification passes, including EN and VI listening. Caption timing comes from the line audio. There is no
+      speech recognition. (OD-1, OD-2)
+    - SFX: a small original CamStudio set, synthesized locally, with a per-file provenance manifest. No third-party or
+      generated SFX. (OD-3)
+    - Music: one AI-composed score per episode, rendered locally with FluidR3 GM. One consent covers exactly one
+      `scoreCompose` call. There is no retry or fallback. (OD-4, OD-5)
+    - Rights and consent follow OD-6 as recommended.
