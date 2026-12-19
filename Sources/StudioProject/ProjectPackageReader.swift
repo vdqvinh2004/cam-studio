@@ -132,81 +132,86 @@ package enum ProjectPackageReader {
     }
 
     package static func manifestCoordinated(at url: URL) throws -> Project {
-        try withDirectory(path: url.path) { fd in
-            var info = stat()
-            guard fstatat(fd, "manifest.json", &info, AT_SYMLINK_NOFOLLOW) == 0,
-                  info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
-                  (1...4096).contains(info.st_size) else { throw Issue.saveConflict }
-            let data = try contents(at: "manifest.json", in: fd, sizes: ["manifest.json": Int(info.st_size)])
-            return try JSONDecoder().decode(Project.self, from: data)
-        }
+        try withDirectory(path: url.path) { try manifest(in: $0) }
+    }
+
+    package static func manifest(in root: Int32, pairedWith mirror: Int32? = nil) throws -> Project {
+        var info = stat()
+        guard fstatat(root, "manifest.json", &info, AT_SYMLINK_NOFOLLOW) == 0,
+              info.st_mode & S_IFMT == S_IFREG, mirror != nil || info.st_nlink == 1,
+              (1...4096).contains(info.st_size) else { throw Issue.saveConflict }
+        let data = try contents(at: "manifest.json", in: root, sizes: ["manifest.json": Int(info.st_size)], pairedWith: mirror)
+        return try JSONDecoder().decode(Project.self, from: data)
     }
 
     package static func readCoordinated(from url: URL, includingMedia: Bool = true) throws -> ProjectPackage {
-        try withDirectory(path: url.path) { root in
-            let files = try scan(root)
-            let decoder = JSONDecoder()
-            func decode<T: Decodable>(_ type: T.Type, _ path: String) throws -> T {
-                try decoder.decode(type, from: contents(at: path, in: root, sizes: files))
-            }
-            let project = try decode(Project.self, "manifest.json")
-            guard project.formatVersion == Project.currentFormatVersion else {
-                throw Issue.unsupportedVersion
-            }
-            let assets = try decode([Asset].self, "assets/manifest.json")
-            var canon: [CanonRevision] = [], episodes: [EpisodeReference: Episode] = [:], revisions: [Revision] = []
-            var consumed: Set<String> = ["manifest.json", "assets/manifest.json"]
-            for path in files.keys {
-                let parts = path.split(separator: "/").map(String.init)
-                switch parts[0] {
-                case "canon":
-                    let file = try decode(CanonRevision.self, path)
-                    guard path == canonPath(file.id) else { throw Issue.invalidLayout }
-                    canon.append(file)
-                case "episodes":
-                    let data = try contents(at: path, in: root, sizes: files)
-                    let episode: Episode
-                    do {
-                        episode = try Episode.decodePackageJSON(data, maxBytes: jsonLimit)
-                    } catch let error as SceneDecodeError where error.reason == .unsupportedVersion {
-                        throw Issue.unsupportedVersion
-                    }
-                    guard let revisionID = UUID(uuidString: String(parts[2].dropLast(5))) else { throw Issue.invalidLayout }
-                    let ref = EpisodeReference(episodeID: episode.id, revisionID: revisionID)
-                    guard path == episodePath(ref) else { throw Issue.invalidLayout }
-                    episodes[ref] = episode
-                case "revisions":
-                    let revision = try decode(Revision.self, path)
-                    guard path == revisionPath(revision.id) else { throw Issue.invalidLayout }
-                    revisions.append(revision)
-                default: continue
-                }
-                consumed.insert(path)
-            }
-            let graph = PackageGraph(project: project, revisions: revisions.sorted { $0.id < $1.id },
-                                     episodes: episodes.map { $0.value.record(revisionID: $0.key.revisionID) },
-                                     canonRevisionIDs: canon.map(\.id), assets: assets)
-            var package = ProjectPackage(graph: graph, media: [:], episodes: episodes, canon: canon)
-            try package.validate()
-            package.restoreMissingSceneValidation()
-            guard includingMedia else {
-                var expected = consumed
-                // The snapshot can restore missing or damaged media, but not unrecognized package entries.
-                for asset in assets { expected.insert(try asset.relativePath()) }
-                guard files.keys.allSatisfy(expected.contains) else { throw Issue.invalidLayout }
-                return package
-            }
-            var media: [String: Data] = [:]
-            for asset in assets {
-                let path = try asset.relativePath()
-                let bytes = try contents(at: path, in: root, sizes: files)
-                try validateMedia(asset, bytes: bytes)
-                media[asset.digest] = bytes
-                consumed.insert(path)
-            }
-            guard consumed.count == files.count else { throw Issue.invalidLayout }
-            return ProjectPackage(graph: graph, media: media, episodes: package.episodes, canon: canon)
+        try withDirectory(path: url.path) { try read(in: $0, includingMedia: includingMedia) }
+    }
+
+    package static func read(in root: Int32, includingMedia: Bool, pairedWith mirror: Int32? = nil,
+                             scanned: [String: Int]? = nil) throws -> ProjectPackage {
+        let files = try scanned ?? scan(root, pairedWith: mirror)
+        let decoder = JSONDecoder()
+        func decode<T: Decodable>(_ type: T.Type, _ path: String) throws -> T {
+            try decoder.decode(type, from: contents(at: path, in: root, sizes: files, pairedWith: mirror))
         }
+        let project = try decode(Project.self, "manifest.json")
+        guard project.formatVersion == Project.currentFormatVersion else {
+            throw Issue.unsupportedVersion
+        }
+        let assets = try decode([Asset].self, "assets/manifest.json")
+        var canon: [CanonRevision] = [], episodes: [EpisodeReference: Episode] = [:], revisions: [Revision] = []
+        var consumed: Set<String> = ["manifest.json", "assets/manifest.json"]
+        for path in files.keys {
+            let parts = path.split(separator: "/").map(String.init)
+            switch parts[0] {
+            case "canon":
+                let file = try decode(CanonRevision.self, path)
+                guard path == canonPath(file.id) else { throw Issue.invalidLayout }
+                canon.append(file)
+            case "episodes":
+                let data = try contents(at: path, in: root, sizes: files, pairedWith: mirror)
+                let episode: Episode
+                do {
+                    episode = try Episode.decodePackageJSON(data, maxBytes: jsonLimit)
+                } catch let error as SceneDecodeError where error.reason == .unsupportedVersion {
+                    throw Issue.unsupportedVersion
+                }
+                guard let revisionID = UUID(uuidString: String(parts[2].dropLast(5))) else { throw Issue.invalidLayout }
+                let ref = EpisodeReference(episodeID: episode.id, revisionID: revisionID)
+                guard path == episodePath(ref) else { throw Issue.invalidLayout }
+                episodes[ref] = episode
+            case "revisions":
+                let revision = try decode(Revision.self, path)
+                guard path == revisionPath(revision.id) else { throw Issue.invalidLayout }
+                revisions.append(revision)
+            default: continue
+            }
+            consumed.insert(path)
+        }
+        let graph = PackageGraph(project: project, revisions: revisions.sorted { $0.id < $1.id },
+                                 episodes: episodes.map { $0.value.record(revisionID: $0.key.revisionID) },
+                                 canonRevisionIDs: canon.map(\.id), assets: assets)
+        var package = ProjectPackage(graph: graph, media: [:], episodes: episodes, canon: canon)
+        try package.validate()
+        package.restoreMissingSceneValidation()
+        guard includingMedia else {
+            var expected = consumed
+            // The snapshot can restore missing or damaged media, but not unrecognized package entries.
+            for asset in assets { expected.insert(try asset.relativePath()) }
+            guard files.keys.allSatisfy(expected.contains) else { throw Issue.invalidLayout }
+            return package
+        }
+        var media: [String: Data] = [:]
+        for asset in assets {
+            let path = try asset.relativePath()
+            let bytes = try contents(at: path, in: root, sizes: files, pairedWith: mirror)
+            try validateMedia(asset, bytes: bytes)
+            media[asset.digest] = bytes
+            consumed.insert(path)
+        }
+        guard consumed.count == files.count else { throw Issue.invalidLayout }
+        return ProjectPackage(graph: graph, media: media, episodes: package.episodes, canon: canon)
     }
 
     package static func validateMedia(_ asset: Asset, bytes: Data) throws {
@@ -229,7 +234,8 @@ package enum ProjectPackageReader {
         }
     }
 
-    package static func scan(_ root: Int32, afterEntry: ((Int32) throws -> Void)? = nil) throws -> [String: Int] {
+    package static func scan(_ root: Int32, afterEntry: ((Int32) throws -> Void)? = nil,
+                             pairedWith mirror: Int32? = nil) throws -> [String: Int] {
         var files: [String: Int] = [:]
         var budget = Budget()
         var directoryCount = 0
@@ -249,11 +255,15 @@ package enum ProjectPackageReader {
                     guard allowedDirectory(components) else { throw Issue.invalidLayout }
                     try withDirectory(path: name, parent: fd) { try visit($0, parts: components) }
                 case S_IFREG:
-                    guard info.st_nlink == 1 else { throw Issue.unsafeFile }
                     guard allowedFile(components) else { throw Issue.invalidLayout }
                     guard let size = Int(exactly: info.st_size) else { throw Issue.boundsExceeded }
                     try budget.add(size: size, path: path)
                     files[path] = size
+                    if let mirror {
+                        try checkPairedLeaf(info, path: path, in: mirror)
+                    } else if info.st_nlink != 1 {
+                        throw Issue.unsafeFile
+                    }
                     if let afterEntry {
                         try withRegularFile(at: name, in: fd, size: size) {
                             try afterEntry($0)
@@ -305,9 +315,9 @@ package enum ProjectPackageReader {
         "episodes/\(ref.episodeID.uuidString.lowercased())/\(ref.revisionID.uuidString.lowercased()).json"
     }
 
-    package static func contents(at path: String, in root: Int32, sizes: [String: Int]) throws -> Data {
+    package static func contents(at path: String, in root: Int32, sizes: [String: Int], pairedWith mirror: Int32? = nil) throws -> Data {
         guard let size = sizes[path] else { throw Issue.invalidLayout }
-        return try withRegularFile(at: path, in: root, size: size) { fd in
+        return try withRegularFile(at: path, in: root, size: size, pairedWith: mirror) { fd in
             let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
             let data = try handle.read(upToCount: size + 1) ?? Data()
             guard data.count == size else { throw Issue.unsafeFile }
@@ -315,8 +325,25 @@ package enum ProjectPackageReader {
         }
     }
 
-    package static func withRegularFile<T>(at path: String, in root: Int32, size: Int,
+    package static func withRegularFile<T>(at path: String, in root: Int32, size: Int, pairedWith mirror: Int32? = nil,
                                            _ body: (Int32) throws -> T) throws -> T {
+        try withLeaf(at: path, in: root) { fd, info in
+            guard info.st_size == size else { throw Issue.unsafeFile }
+            if let mirror { try checkPairedLeaf(info, path: path, in: mirror) }
+            else if info.st_nlink != 1 { throw Issue.unsafeFile }
+            return try body(fd)
+        }
+    }
+
+    private static func checkPairedLeaf(_ info: stat, path: String, in mirror: Int32) throws {
+        guard info.st_nlink == 2 else { throw Issue.unsafeFile }
+        try withLeaf(at: path, in: mirror) { _, other in
+            guard other.st_nlink == 2, other.st_dev == info.st_dev, other.st_ino == info.st_ino,
+                  other.st_size == info.st_size else { throw Issue.unsafeFile }
+        }
+    }
+
+    private static func withLeaf<T>(at path: String, in root: Int32, _ body: (Int32, stat) throws -> T) throws -> T {
         let parts = path.split(separator: "/").map(String.init)
         func openLeaf(_ parent: Int32, _ i: Int) throws -> T {
             if i < parts.count - 1 {
@@ -326,9 +353,8 @@ package enum ProjectPackageReader {
             guard fd >= 0 else { throw posixError() }
             defer { close(fd) }
             var info = stat()
-            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
-                  info.st_size == size else { throw Issue.unsafeFile }
-            return try body(fd)
+            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw Issue.unsafeFile }
+            return try body(fd, info)
         }
         return try openLeaf(root, 0)
     }

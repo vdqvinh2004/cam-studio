@@ -133,10 +133,15 @@ extension ProjectPackageReader {
                                 publicationToken: UUID, beforePublish: () throws -> Void = {},
                                 onAssetWrite: ((String) throws -> Void)? = nil,
                                 sync: @escaping Sync = syncDescriptor,
-                                volumeCache: VolumeProbeCache = .shared) throws -> ProjectPackage {
+                                volumeCache: VolumeProbeCache = .shared,
+                                documentHandoff: Bool = false) throws -> ProjectPackage {
         try Task.checkCancellation()
         let target = destination.standardizedFileURL
         let base = original?.standardizedFileURL
+        let sameLocation = base.map {
+            $0.lastPathComponent == target.lastPathComponent &&
+                $0.deletingLastPathComponent().resolvingSymlinksInPath() == target.deletingLastPathComponent().resolvingSymlinksInPath()
+        } ?? false
         let manager = FileManager.default
         try package.validate(checkingCancellation: true)
         let next = try package.selecting(head: package.graph.project.headRevisionID, token: publicationToken)
@@ -157,50 +162,79 @@ extension ProjectPackageReader {
         var discardStaging = true
         defer { if discardStaging { try? manager.removeItem(at: staging) } }
         var previous: ProjectPackage?
-        if token != nil, let base, try entryExists(at: base) {
-            previous = try readCoordinated(from: base, includingMedia: false)
+        var handoff: URL?
+        if let token, let base, try entryExists(at: base) {
+            if documentHandoff, !sameLocation, try entryExists(at: target),
+               try withDirectory(path: target.path, { try !directoryIsEmpty($0) }) {
+                previous = try withDocumentHandoff(base: base, target: target) { live, mirror, files in
+                    guard try manifest(in: live, pairedWith: mirror).saveToken == token else { throw Issue.saveConflict }
+                    return try read(in: live, includingMedia: false, pairedWith: mirror, scanned: files)
+                }
+                handoff = target
+            } else {
+                previous = try readCoordinated(from: base, includingMedia: false)
+            }
         }
         try write(next, to: staging, base: base, previous: previous, onAssetWrite: onAssetWrite)
         try Task.checkCancellation()
         try withDirectory(path: staging.path) { root in
-            _ = try scan(root) { try performSync($0, F_FULLFSYNC, sync) }
+            _ = try scan(root, afterEntry: { try performSync($0, F_FULLFSYNC, sync) })
         }
         try Task.checkCancellation()
         try beforePublish()
 
+        func publish(replacing targetExists: Bool, handoff: (live: Int32, mirror: Int32, base: URL)? = nil) throws {
+            let flags = targetExists ? UInt32(RENAME_SWAP) : UInt32(RENAME_EXCL)
+            try withDirectory(path: parent.path) { fd in
+                // Both names must still refer to the verified AppKit handoff directories.
+                if let handoff {
+                    var pinned = stat(), named = stat()
+                    guard fstat(handoff.mirror, &pinned) == 0,
+                          fstatat(fd, target.lastPathComponent, &named, AT_SYMLINK_NOFOLLOW) == 0,
+                          pinned.st_dev == named.st_dev, pinned.st_ino == named.st_ino,
+                          fstat(handoff.live, &pinned) == 0, lstat(handoff.base.path, &named) == 0,
+                          pinned.st_dev == named.st_dev, pinned.st_ino == named.st_ino else { throw Issue.saveConflict }
+                }
+                // This is the final cancellation check. After renameatx_np succeeds the new package is
+                // published and cancellation can no longer roll the save back.
+                try Task.checkCancellation()
+                guard renameatx_np(fd, staging.lastPathComponent, fd, target.lastPathComponent, flags) == 0 else {
+                    throw posixError()
+                }
+                do {
+                    try sync(fd, F_FULLFSYNC)
+                } catch {
+                    // Keep a swapped-out live package on uncertainty, not AppKit's linked aliases.
+                    discardStaging = handoff != nil
+                    throw Issue.saveDurabilityUnconfirmed
+                }
+            }
+        }
+
         // Compare after staging, under SwiftUI's (or the standalone caller's) write coordination.
-        if let token, let base {
-            guard try manifestCoordinated(at: base).saveToken == token else { throw Issue.saveConflict }
-            guard let previous else { throw Issue.saveConflict }
+        if let token, let base, let handoff {
+            try withDocumentHandoff(base: base, target: handoff) { live, mirror, files in
+                guard try manifest(in: live, pairedWith: mirror).saveToken == token else { throw Issue.saveConflict }
+                try next.validate(extending: read(in: live, includingMedia: false, pairedWith: mirror, scanned: files),
+                                  checkingCancellation: true)
+                try publish(replacing: true, handoff: (live, mirror, base))
+            }
+            return next
+        }
+        if let token {
+            guard let base, let previous, try manifestCoordinated(at: base).saveToken == token else { throw Issue.saveConflict }
             try next.validate(extending: previous, checkingCancellation: true)
-        } else if token != nil {
-            throw Issue.saveConflict
         }
         try Task.checkCancellation()
 
         let targetExists = try entryExists(at: target)
-        if targetExists && !(target == base && token != nil) {
+        if targetExists && !(sameLocation && token != nil) {
             // SwiftUI may hand the writer an empty replacement directory, not the live document URL.
-            guard target != base, try withDirectory(path: target.path, { try directoryIsEmpty($0) }) else {
+            guard !sameLocation, try withDirectory(path: target.path, { try directoryIsEmpty($0) }) else {
                 throw Issue.saveConflict
             }
         }
-        let flags = targetExists ? UInt32(RENAME_SWAP) : UInt32(RENAME_EXCL)
-        try withDirectory(path: parent.path) { fd in
-            // This is the final cancellation check. After renameatx_np succeeds the new package is
-            // published and cancellation can no longer roll the save back.
-            try Task.checkCancellation()
-            guard renameatx_np(fd, staging.lastPathComponent, fd, target.lastPathComponent, flags) == 0 else {
-                throw posixError()
-            }
-            do {
-                try sync(fd, F_FULLFSYNC)
-            } catch {
-                // The new name is already visible. Keep any swapped-out package rather than claiming rollback.
-                discardStaging = false
-                throw Issue.saveDurabilityUnconfirmed
-            }
-        }
+        try publish(replacing: targetExists)
         return next
     }
 
@@ -263,6 +297,22 @@ extension ProjectPackageReader {
                 // Compare the private staged inode, not the mutable original, with the SHA-256-verified snapshot.
                 guard cloned else { return false }
                 return try contents(at: path, in: destination, sizes: [path: bytes.count]) == bytes
+            }
+        }
+    }
+
+    // AppKit can supply a populated temporary destination. Both aliases must be the only links
+    // to the same inode at the same relative path. Normal reads and standalone saves never accept it.
+    private static func withDocumentHandoff<T>(base: URL, target: URL,
+                                                _ body: (Int32, Int32, [String: Int]) throws -> T) throws -> T {
+        try withDirectory(path: base.path) { live in
+            try withDirectory(path: target.path) { mirror in
+                var left = stat(), right = stat()
+                guard fstat(live, &left) == 0, fstat(mirror, &right) == 0,
+                      left.st_dev == right.st_dev, left.st_ino != right.st_ino else { throw Issue.unsafeFile }
+                let files = try scan(live, pairedWith: mirror)
+                guard try scan(mirror, pairedWith: live) == files else { throw Issue.saveConflict }
+                return try body(live, mirror, files)
             }
         }
     }
