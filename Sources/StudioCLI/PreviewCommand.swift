@@ -120,15 +120,13 @@ package enum PreviewCommand {
         try deadline.check()
         if Task.isCancelled { throw CLIPath.Issue.cancelled }
 
-        let verified = try PackagePath.check(args.package)
-        let saved: SceneProjectContext
-        do {
-            saved = try SceneProjectContext.read(from: verified.url, episodeID: args.episodeID,
-                                                 shotID: args.shotID, releasedStyles: releasedStyles)
-        } catch let issue as SceneProjectContext.Issue {
-            throw Rejection.code(code(for: issue))
+        let saved = try PackagePath.withChecked(args.package) { verified, directory in
+            let saved = try SceneProjectContext.read(from: verified.url, admittedDirectory: directory,
+                                                     episodeID: args.episodeID, shotID: args.shotID,
+                                                     releasedStyles: releasedStyles)
+            try verified.verifyStable()
+            return saved
         }
-        try verified.verifyStable()
         try deadline.check()
         guard let shot = saved.shot else { throw SceneProjectContext.Issue.missingShot }
         guard saved.episode.edition(args.language) != nil else { throw Rejection.code(.unavailableEdition) }
@@ -217,6 +215,7 @@ package enum PreviewCommand {
         case .invalidPackage: .invalidPackage
         case .missingEpisode: .missingEpisode
         case .missingShot: .missingShot
+        case .unsafePath: .unsafePath
         }
     }
 }
@@ -260,7 +259,7 @@ private enum PackagePath {
         }
     }
 
-    static func check(_ path: String) throws -> Checked {
+    static func withChecked<T>(_ path: String, _ body: (Checked, Int32) throws -> T) throws -> T {
         guard !path.isEmpty, !path.utf8.contains(0), !path.hasSuffix("/") else { throw CLIPath.Issue.unsafePath }
         let components = path.split(separator: "/", omittingEmptySubsequences: true)
             .map(String.init)
@@ -273,8 +272,9 @@ private enum PackagePath {
         var info = stat()
         guard fstat(fd, &info) == 0 else { throw CLIPath.Issue.ioFailure }
         let physical = try physicalPath(fd)
-        return Checked(url: URL(fileURLWithPath: physical, isDirectory: true), absolute: absolute,
-                       components: components, device: info.st_dev, inode: info.st_ino)
+        let checked = Checked(url: URL(fileURLWithPath: physical, isDirectory: true), absolute: absolute,
+                              components: components, device: info.st_dev, inode: info.st_ino)
+        return try body(checked, fd)
     }
 
     private static func openChain(absolute: Bool, components: [String]) throws -> Int32 {

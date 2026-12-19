@@ -50,7 +50,9 @@ package struct SceneContext: Encodable, Sendable {
 
 /// Resolves all inputs from one validated saved snapshot, never an app draft or a newer canon revision.
 package struct SceneProjectContext: Sendable {
-    package enum Issue: Error, Equatable { case unsupportedPackage, invalidPackage, missingEpisode, missingShot }
+    package enum Issue: Error, Equatable {
+        case unsupportedPackage, invalidPackage, missingEpisode, missingShot, unsafePath
+    }
 
     package let target: Target
     package let episode: Episode
@@ -62,14 +64,17 @@ package struct SceneProjectContext: Sendable {
 
     /// `url` is the admitted package path from the command. Only pass styles derived from passing
     /// shipped release evidence (or a synthetic catalog in a test); absence of evidence allows none.
-    package static func read(from url: URL, episodeID: UUID? = nil, shotID: UUID? = nil,
+    package static func read(from url: URL, admittedDirectory: Int32? = nil,
+                             episodeID: UUID? = nil, shotID: UUID? = nil,
                              releasedStyles: Set<SceneStyle> = []) throws -> Self {
         try Task.checkCancellation()
         let snapshot: ProjectPackage
         do {
-            snapshot = try ProjectPackageReader.read(from: url)
+            snapshot = try ProjectPackageReader.read(from: url, admittedDirectory: admittedDirectory)
         } catch ProjectPackageReader.Issue.unsupportedVersion {
             throw Issue.unsupportedPackage
+        } catch ProjectPackageReader.Issue.packagePathChanged {
+            throw Issue.unsafePath
         } catch is ProjectPackageReader.Issue, is ProjectValidationError, is CanonError, is CutPlanError,
                 is SceneDecodeError, is DecodingError, is MediaAdmission.Issue {
             throw Issue.invalidPackage
