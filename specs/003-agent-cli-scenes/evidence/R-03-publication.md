@@ -1,5 +1,7 @@
 # T003 — Coordinated publication and the final grant gate
 
+**Historical:** This spike and [T002](R-03-reload.md) informed [owner decision 12](../../../docs/research/DECISIONS.md). The independent publication seam described here is retired for 003. The app now applies the scene directly and uses its normal save; do not apply this patch to production.
+
 **Result (2026-12-19): pass for the package writer seam.** Two participating `NSFileCoordinator` writers using the same saved base published exactly one child. Revoking the test permit before the final gate prevented the swap. Revoking after the swap neither waited for disk flush nor undid the commit. The existing `beforePublish` callback alone did **not** enforce that ordering.
 
 ## Fixture and results
