@@ -18,8 +18,8 @@
 
 ## Feature Readiness
 
-- [x] Primary flows cover non-mutating review, one-use acceptance, safe reload, and skill/in-app coexistence.
-- [x] Acceptance criteria distinguish ordinary failure from uncertainty after publication.
+- [x] Primary flows cover read-only review, one-use in-app acceptance, normal save, and skill/in-app coexistence.
+- [x] Acceptance criteria distinguish application in the open document, saved state and an unconfirmed response.
 - [x] Design may proceed; implementation and release are not approved by this checklist.
 
 The [owner ratified Constitution 2.2.0](../evidence/owner-gate.md). That closes the governance gate, not the implementation or release verification gates.

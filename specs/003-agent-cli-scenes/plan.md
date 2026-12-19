@@ -1,97 +1,64 @@
 # Implementation Plan: SceneV1 agent CLI and skill
 
-**Target**: `main` (Spec Kit feature `003-agent-cli-scenes`) | **Date**: 2026-12-19 | **Spec**: [spec.md](spec.md)
+**Target**: `main` | **Date**: 2026-12-19 | **Spec**: [spec.md](spec.md)
 
-**Input**: [owner decisions 7–10](../../docs/research/DECISIONS.md), [integration study](../../docs/research/agent-cli-integration.md), [feature 002](../002-scene-dsl/spec.md) and [design research](research.md).
+**Input**: [Owner decisions 7–10 and 12](../../docs/research/DECISIONS.md), [feature 002](../002-scene-dsl/spec.md) and [design research](research.md). Decision 12 replaces the reload part of decision 10.
 
 ## Summary
 
-Add an offline `camstudio` tool for agents working on existing SceneV1 shots, without changing the one-click provider workflow. Share the existing package, scene validation and scoped render/commit code. Accept requests through the open app: the app shows its own preview, grants a one-use confirmation and publishes only a redeemed, still-current request. Open documents reconcile disk changes automatically only when safe. Ship the tool and one opt-in skill with the signed app.
+The offline helper reads and validates saved packages, lints SceneV1 and creates external preview PNGs. `scene accept` requests review in the already-open app. After one-use approval, the app applies the change through its existing scoped accept, Undo/Redo and normal save; no separate publication or reload. One-click provider behavior stays unchanged.
 
 ## Technical Context
 
-- **Language/platform**: Swift 6 language mode, SwiftPM, Apple Silicon macOS 27+, current repo CamKit pin. No new dependency, vendor integration or persistent background service.
-- **Dependencies**: StudioCore owns SceneV1, style/validation data, package graph and edit scope. StudioMedia owns lint, the guarded native renderer and selective render. Extract the package/scene transaction seam as `StudioProject`; neither it nor the CLI imports `StudioProviders`, CamKit or SwiftUI. The App still depends on existing providers and CamKit. Localized package errors stay at the UI boundary, not library dependencies.
-- **Storage**: Unchanged `.camstudio` layout and format version. The broker uses in-memory grant state, not a token file, database or status inside the package. A preview writes a single no-replace PNG outside any package; the skill installs only where the user selects.
-- **Testing**: Swift Testing subprocess/fixtures, stored SceneV1 replies, package race and kill/fault fixtures, native document/reload/confirmation checks, and signed-bundle extraction checks. Agent discovery, quality and usage are not inferred from fixture passes; no live provider calls under this plan.
-- **Performance/constraints**: One candidate/shot/frame per request, existing scene cost and draw guards, bounded transport/input/coordination. Retain the 002 typical frame goal (under 0.5 s for a suitable fixture on Apple Silicon, measured, not an SLA). Record preview/reload wall time and peak RSS for a representative two-episode package separately from release thresholds. Do not loosen caps to meet a performance target.
-- **Release policy**: Preserve 002 OD-3 and the exact existing route-specific style gate. Use the union of passing shipped style records for the new candidate allowlist as product release evidence, not as qualification of external agents. With an empty catalog read-only diagnostics and accepted-scene preview still work; do not claim a production new-scene workflow until a style is released through the existing owner gate. Separate development fixture policy from production.
+- Swift 6, SwiftPM, Apple Silicon macOS 27+, current CamKit pin and no new dependency. `StudioProject` owns the existing bounded package read/validate seam. It can depend on `StudioCore` and `StudioMedia`; it must not depend on CamKit, SwiftUI or StudioProviders. `StudioCLI` depends on the read-side library and cannot link or call the app's package writer. Use `StudioCLI` as the internal product name to avoid colliding with `CamStudio` on case-insensitive volumes.
+- Keep app staging, package writes, `F_FULLFSYNC`, normal native document save, edit handling and localized errors in `CamStudio`. Share path/format/validation primitives where needed. No second writer or package format change. The broker handles volatile approval only; do not add a synchronous save to its result contract.
+- Test with stored SceneV1 and synthetic media. Keep the existing scoped render, render budget, package save/crash and SceneV1 interoperability tests. Verify separately: command contract, native approve/undo/save/dirty and busy handling, and signed app extraction. Measure preview time/RSS on a representative package; 002's under-0.5-s typical-frame goal is not a deadline or a reason to loosen guards.
+- Preserve 002 OD-3 and route-specific style release. Candidate availability uses the union of passing shipped records, not qualification of the external agent. With no releases, read-only context/schema and accepted-scene preview still work. Only synthetic test fixtures may inject test releases.
 
 ## Constitution Check
 
-| Gate | At scope review | After design |
-|---|---|---|
-| I. Native macOS/CamKit | Keep Dock/document workflow | Native approval and conflict recovery, accessible EN/VI labels and keyboard flow. CLI and skill do not replace the UI. |
-| II. User-owned providers and bounded effects | No changes to app-initiated provider gates | Constitution 2.2.0 distinguishes the user-run agent from app-initiated calls. Local helper/broker make zero provider calls, don't run model text, and don't claim to control agent usage. |
-| III. Rights-clean media | No new import, asset, provider or export | Existing admission remains authoritative; draft success confers no export clearance. |
-| IV. Portable packages, approved canon and scoped regeneration | One user-approved scene replacement; no canon change | Constitution 2.2.0 requires exact in-app approval and safe reconciliation. Exact disk witness + validated atomic publish; no unrelated change or destructive merge. |
-| V. Evidence | Offline fixtures before live checks | Constitution 2.2.0 requires fixture proof and separate native and signed-build evidence. |
-| Platform and release | No independent CLI updater | Nested helper and skill travel with verified app release; preserve signature, pin and update activity gates. |
+| Gate | Design |
+|---|---|
+| I. Native macOS/CamKit | Review, normal Undo/Redo and save stay in the document UI. App review, installation and refusals are accessible in EN/VI. |
+| II. User-owned providers and bounded effects | Constitution 2.2.0 distinguishes app-initiated calls from the user-run agent. No new calls or provider handling in the helper, broker or installer. |
+| III. Rights-clean media | No import or export change; existing admission stays authoritative. |
+| IV. Portable packages and scoped regeneration | Exact in-app approval, stale guards and normal validated save remain. No CLI-induced external publication exists to reconcile. Preserve unsaved work and leave active renders/exports alone. |
+| V. Evidence | Prove one-use approval, concurrent/late requests and normal save locally. Reload is not exercised by this feature. Native and signed-build evidence stays separate. |
+| Platform and release | Ship the signed helper/skill with the app, never with an independent updater. |
 
-T001 records the owner's approval and ratification of [Constitution 2.2.0](../../.specify/memory/constitution.md). T002/T003 remain implementation risk gates. Pre-release compliance is rechecked in the final phase.
+### Constitution amendment 2.2.0 — approved text
 
-## Constitution amendment 2.2.0 — approved text
+The owner ratified [Constitution 2.2.0](../../.specify/memory/constitution.md) on 2026-12-19; see [T001](evidence/owner-gate.md) and the [original approved wording in the plan](https://github.com/vdqvinh2004/cam-studio/blob/4b24104/specs/003-agent-cli-scenes/plan.md#constitution-amendment-220--approved-text). Decision 12 narrows 003 to normal app-only saves rather than changing the constitution or waiving its safeguards for any other feature.
 
-The owner approved this text on 2026-12-19. Version **2.2.0** is a minor amendment for a new path; existing text, including II(a)–(c) and provider/style release requirements, stays in force.
+### Risk gate after decision 12
 
-**Principle II — add:**
-
-> The three-part provider call gate and runtime qualification apply to all provider calls initiated by CamStudio, including its one-click workflow. CamStudio MAY also ship a local deterministic CLI and an opt-in skill for an agent the user starts and controls separately. That CLI, the skill installer and the app's agent-facing bridge MUST NOT launch, configure, authenticate, proxy or schedule agents or vendor CLIs, contact vendors or handle provider credentials. They MUST NOT execute model-authored text. The trust boundary is bounded, strictly validated local input. Before sharing project context, the skill MUST disclose that the user's agent can send it to its vendor and use the user's plan quota. CamStudio does not qualify, meter or sandbox that external agent. A skill instruction or an agent's consent prompt is not CamStudio authorization.
-
-**Principle IV — add:**
-
-> Any CLI-requested package mutation MUST require explicit, short-lived, single-use user approval in the open matching document, bound to the exact operation, inputs, scope and current saved state. Publish atomically through the shared package validation and history checks; rejected, stale or cancelled work MUST NOT overwrite accepted data. An open document MUST reconcile valid external publications when clean and idle; it MUST preserve unsaved edits and let active render/export work finish, showing a conflict rather than overwriting or discarding local state. An unconfirmed publication MUST NOT trigger a silent retry.
-
-**Principle V — add:**
-
-> For agent-facing commands, qualify the machine contract, refusal paths, single-use approval, concurrent writes, interrupted publication and reload with local fixtures before any live trial. Report native UX and signed helper verification separately. Offline fixtures do not qualify an agent, establish vendor entitlement, or prove external-agent quality or usage limits.
-
-**Rationale and transition**: Codify coexistence and clarify which software owns each effect under decisions 7–10. Affected artifacts: 003 contracts and qualification, 002 provider/style gates (unchanged), release checks and product/skill notice. No project migration or provider re-qualification is inferred. Unshipped styles remain held back; separately authorize any later live trial, export contract, or change to style policy.
+[T002](evidence/R-03-reload.md) did not qualify SwiftUI baseline replacement. [T003](evidence/R-03-publication.md) proved the standalone swap/gate but did not qualify app reload or normal save. Neither is a prerequisite for extracting a read-only seam. **T004 is unblocked** after T001; no shared writer or external publication/reload dependency remains. Normal native scene apply/save must still be proved before shipping `scene accept`; the autosave anomaly in T002 is evidence to check against the actual app workflow, not proof of a shipping regression. Block accept if native save fails; don't add another save/reload path as a workaround.
 
 ## Project Structure
 
-### Documentation (this feature)
-
 ```text
-specs/003-agent-cli-scenes/
-├── spec.md
-├── plan.md
-├── research.md
-├── data-model.md
-├── quickstart.md
-├── checklists/requirements.md
-├── contracts/{cli,confirmation,app-reload}.md
-└── tasks.md
+specs/003-agent-cli-scenes/   # spec, plan, research, data model, quickstart, tasks and evidence
+                              # contracts/cli.md and contracts/confirmation.md
+Sources/StudioProject/        # ProjectPackage, ProjectPackageReader, shared package checks and wire DTOs
+Sources/StudioCLI/            # Main and CLI command handlers, bounded external PNG output
+Sources/CamStudio/            # ProjectPackageIO writer and localized errors; existing StudioDocument,
+                              # ReviewSession and future SceneApprovalBroker/SceneApprovalView
+Sources/StudioMedia/          # guarded preview frame entry point
+Tests/StudioProjectTests/     # read-only/package validation fixture and future scene context tests
+Tests/CamStudioTests/         # normal accept/save, broker and native fixtures
+Tests/StudioCLITests/         # future command/subprocess tests
+skills/camstudio/             # opt-in Agent Skill and workflow reference
+Package.swift                 # StudioProject and internal StudioCLI product
+scripts/{build-app,release}.sh # future helper signing and extraction smoke checks
 ```
 
-### Proposed source layout (implementation only)
-
-```text
-Sources/StudioProject/         # ProjectPackageIO, SceneProjectContext, SceneCandidate, SceneTransaction,
-                               # CLIEnvelope, SceneApprovalProtocol and SkillInstaller
-Sources/StudioCLI/             # Main.swift, ContextCommand.swift, SceneCommands.swift,
-                               # PreviewCommand.swift, AcceptCommand.swift and CLIPath.swift
-Sources/CamStudio/             # StudioDocument and ReviewSession integration; SceneApprovalBroker.swift,
-                               # SceneApprovalView.swift, DocumentReload.swift, DocumentConflictView.swift;
-                               # localized resources and opt-in install in StudioSettings.swift
-Sources/StudioMedia/           # guarded scene-frame entry point, shared with the native app
-Tests/StudioProjectTests/      # SceneContextTests.swift, SceneTransactionTests.swift, package fixtures
-Tests/StudioCLITests/          # envelopes, path/preview, subprocess and installer fixtures
-Tests/CamStudioTests/         # broker, reload and native flow; migrate affected package IO imports only
-skills/camstudio/              # SKILL.md and references/scene-workflow.md (not installed during build)
-Package.swift                  # shared target and StudioCLI product; install helper as camstudio
-scripts/{build-app,release}.sh  # bundle, sign nested helper first, verify extracted app/helper/skill
-```
-
-**Ownership**: Project lane owns `StudioProject` and its test files, app lane owns `Sources/CamStudio`, app tests, build/release manifests and scripts, Media owns `Sources/StudioMedia` and its tests, CLI owns `StudioCLI`, its tests and the skill. The extraction is an explicit one-writer join for moved app files and their test imports. No Providers/Core behavior work in this feature; share any existing private interfaces with minimal visibility changes. Use one shared catalog projection; app route logic remains unchanged. Source work follows the lane tasks; governance changes are recorded separately under T001.
+**Ownership**: Project lane owns the library and its tests; App lane keeps the writer, native document, App tests, installer and script/package joins. CLI owns the helper, its tests and the skill; Media owns guarded draw. T004 is a one-writer extraction join. No Providers/Core behavior changes.
 
 ## Delivery and verification
 
-1. **Design/spikes**: Owner gate, native external-baseline/undo feasibility and broker publication ordering, with recorded evidence. Fail closed if dirty state or final publication cannot be guarded by the supported framework/OS.
-2. **US1**: Extract package and context seams, then ship the offline read/validate/lint/preview slice. Interface contract and invalid corpus prove the protected floor before a writable path is enabled.
-3. **US2 + US3**: Prototype broker and reload separately on fixtures; join only after both pass. Race app saves, CLI requests and local dirty/busy transitions. Put uncertainty and restart tests on the full shared save path, not a mock rename alone.
-4. **US4 + release**: Package the signed helper and opt-in skill, prove prompt/argument isolation and unchanged provider controls, then record native and signed-build evidence. After any unresolved spike or missing release evidence, do not enable the affected path silently.
+1. T004 adds the read-side foundation and an internal CLI build product with no commands enabled. Verify that the executable's own dependency graph excludes the app and write API and existing package/save behavior remains intact.
+2. US1 delivers read, validate, lint and preview. US2 reuses in-app acceptance and normal save, with separate native proof required before enabling the bridge. US4 adds the skill and verified distribution. Story/task numbers are retained; old US3 reload tasks are retired.
 
 ## Complexity Tracking
 
-No unapproved exception. The one shared target avoids two package writers with diverging rules; the in-process broker keeps approval and the atomic publication gate together. There is no new daemon, packaging format, agent runtime or provider stack.
+One shared reader and one app-owned writer. No new daemon, package format, provider stack, save coordinator or reload path.

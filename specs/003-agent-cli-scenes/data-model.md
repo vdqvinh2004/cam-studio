@@ -51,12 +51,12 @@ Public JSON uses the field names below. Required unless marked nullable or optio
 | `PreviewResult.time` / `PreviewResult.frame` | Requested normalized finite time in `[0,1]` and integer zero-based shot-relative frame sampled by the contract. |
 | `PreviewResult.language` | Available requested `Language`. |
 | `PreviewResult.target` | Saved `Target` including shot, so consumers can detect a newer context. |
-| `AcceptanceResult.outcome` | `committed` or `noChange`; no-change does not create a new revision or token. |
-| `AcceptanceResult.revisionID` / `AcceptanceResult.saveToken` | UUIDs for the resulting saved head/witness; existing values for no-change. |
-| `AcceptanceResult.renderAssetDigest` | Nullable `Digest` of accepted shot media; non-null on a committed render (may reuse identical asset); null for a no-change on a legacy shot with no stored render. |
+| `AcceptanceResult.outcome` | `applied` or `noChange`; neither promises a disk save. |
+| `AcceptanceResult.revisionID` | UUID of the live document head after application; existing head for no-change. No new saved witness is returned. |
+| `AcceptanceResult.renderAssetDigest` | Nullable `Digest` of accepted shot media; non-null on application (may reuse identical asset); null for a no-change on a legacy shot with no stored render. |
 | `AcceptanceResult.validation` | Recomputed passing draft report for the accepted candidate. |
 
-## One-use confirmation and reload (volatile, not package JSON)
+## One-use confirmation (volatile, not package JSON)
 
 | Field | Type and constraint |
 |---|---|
@@ -64,10 +64,6 @@ Public JSON uses the field names below. Required unless marked nullable or optio
 | `ConfirmationGrant.requestID` | UUID valid only on the originating authenticated local connection. |
 | `ConfirmationGrant.token` | Opaque random 256-bit value, unpadded base64url; app issues only on explicit approval, same live connection only, consume once; never persisted or printed. |
 | `ConfirmationGrant.deadlines` | Monotonic review/issuance/transaction windows and bounded wire frames in the [confirmation contract](contracts/confirmation.md#messages-and-lifecycle). |
-| `ConfirmationGrant.state` | `pending → granted → consumed → terminal`, or straight to terminal on pre-publication failure/revocation. No reset, refund or resumption. |
-| `ReloadState.installed` | Last good coordinated project ID, head and save token; self-save reconciliation doesn't imply a CLI update is installed. |
-| `ReloadState.pending` | Optional latest observed change or read fault; still not the saved baseline until validated and applied. |
-| `ReloadState.generation` | Document identity/URL and local edit generation; recheck with disk witness at application. |
-| `ReloadState.blockers` | Dirty conflict latch or active render/export/save/recovery; see [state table](contracts/app-reload.md#state-and-recovery). |
+| `ConfirmationGrant.state` | `pending → granted → consumed → terminal`, or straight to terminal on pre-apply failure/revocation. No reset, refund or resumption. |
 
-The original package schema is unchanged. A successful `committed` change extends immutable accepted history by one child revision and at most one distinct content-addressed render asset. No context dumps, grant state, helper paths, skill files or agent traces are persisted in `.camstudio`.
+The original package schema is unchanged. An `applied` result records one live document revision and at most one distinct content-addressed render asset. The normal app save persists that history. CLI context and previews use the saved snapshot, not the open document's draft. No context dumps, grant state, helper paths, skill files or agent traces are persisted in `.camstudio`.

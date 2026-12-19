@@ -1,5 +1,7 @@
 # T002 — Native dirty state, autosave, and external replacement
 
+**Historical:** This spike and [T003](R-03-publication.md) informed [owner decision 12](../../../docs/research/DECISIONS.md). External replacement/reload is no longer part of 003; the app applies the scene and uses normal save. The old T004 dependency below describes the pre-decision plan, not an active blocker.
+
 **Result (2026-12-19): BLOCK production reload and CLI package writes.** The spike is complete. Native Undo/Redo and standalone notification were observed, but no supported, non-writing baseline replacement was proved. T004 requires T002 **and** T003 to pass; checking off the spike does not open that gate. No production changes or live provider calls.
 
 ## What ran

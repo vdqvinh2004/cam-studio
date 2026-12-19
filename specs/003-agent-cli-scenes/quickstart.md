@@ -1,6 +1,6 @@
 # Quickstart: qualify the SceneV1 agent CLI
 
-These steps are for the implemented feature; this spec does not ship the binary or skill yet. Start with a disposable synthetic project, never a personal package or vendor account. Runtime checks and signed-build checks are separate from this document review.
+These runtime steps are for the implemented feature. The T004 `StudioCLI` build product is only a shell; it does not ship the CLI commands or skill yet. Start with a disposable synthetic project, never a personal package or vendor account. Runtime checks and signed-build checks are separate from this document review.
 
 ## Spec Kit artifact check (works now)
 
@@ -46,16 +46,14 @@ SAVE_TOKEN=$(printf '%s\n' "$ctx" | jq -er '.result.target.saveToken')
   --base "$BASE" --expect-token "$SAVE_TOKEN" --scene ./candidate.json
 ```
 
-Choose **Decline** first: exit 5, no revision. Start a fresh request and choose **Approve Once** on the app's preview: expect `committed`, a new head and save token, and exactly one shot change. Repeat with the old witness: expect exit 4 and no reassignment. Repeat with a fresh witness and identical accepted scene: approve the no-op and expect `noChange` with the same head/token. Automated fixtures cover mismatched scope, expired/reused grants, concurrent writer, cancellation, pre-rename crash and a lost response/post-rename sync fault. For `publicationUnconfirmed` inspect `context` and the open document; don't retry blindly.
+Choose **Decline** first: exit 5, no revision. Start a fresh request, choose **Approve Once**, and expect `applied` with the new open-document revision and one shot changed. The command returns no save receipt. An app fixture with normal save held must show that saved context still returns the original head; allow normal Save/autosave and verify context then reports the new revision and witness. Reopen the fixture separately to verify history and artifacts. Undo/Redo before final save must behave the same as ordinary in-app acceptance.
 
-## 3. Observe reload and resolve conflicts (US3)
+Try the old witness against the saved revision (exit 4). With fresh saved context, an identical candidate approved in-app returns `noChange`. Cover stale/dirty/busy/closed documents, mismatched scope, expired/reused grants, concurrent requests and pre-apply cancellation. Dirty edits, Undo and active render/export must survive the refusal. For `acceptanceUnconfirmed`, check the open document; do not retry and do not infer the outcome from disk alone. A later save failure belongs to the app's normal UI.
 
-Verify the clean, idle document reflects acceptance without reopening or saving again. Use the reload fixture to publish an independently coordinated update while a second document has unsaved edits or is actively rendering/exporting; a dirty/busy document cannot itself grant a new request. Expect it to keep its work and show a conflict/pending notice. When busy work finishes, a clean document picks up the latest valid update. A dirty conflict remains latched until explicit resolution; test **Keep Editing**, **Save a Copy…** and **Reload from Disk…** with a fresh dirty fixture. A corrupt/newer-format replacement must not install. Test a local edit while an asynchronous reload is returning, and verify stale Save cannot overwrite disk.
-
-## 4. Verify distribution, skill and unchanged one-click route (US4)
+## 3. Verify distribution, skill and unchanged one-click route (US4)
 
 Inspect the staged and extracted release app: verify the nested `Contents/Helpers/camstudio` signature, architecture and identity against the enclosing app; verify the bundled skill bytes and run offline CLI smoke commands. Review and decline the native install screen before testing opt-in installation to a disposable home fixture. The user can also manually load the bundled skill in a local agent; for Codex explicit invocation is `$camstudio`. No shell/profile or provider configuration changes are required.
 
 Walk the skill with stored replies and no agent vendor: user starts one shot, reviews the disclosure before context, validates, lints, previews and asks the user to approve inside the app. If the agent cannot view a PNG, it should show the path and pause for a human review, not claim visual inspection. When the proposal needs more than three authoring attempts, require user permission before any extra round. Refuse direct package edits or background runs. Run the existing in-app provider tests to prove the three-part gate, scene call cap, separate style release and cancellation remain unchanged.
 
-Record native EN/VI, Light/Dark, keyboard/focus, VoiceOver and small/large/multi-window review and conflict results. Record actual preview/reload timing and memory, fixture results and signed-helper proof separately. Record any missing coverage. No live calls or agent/vendor compatibility claim are part of this quickstart.
+Record native EN/VI, Light/Dark, keyboard/focus, VoiceOver and small/large/multi-window review, native save and refusal results. Record actual preview timing and memory, fixture results and signed-helper proof separately. Record any missing coverage. No live calls or agent/vendor compatibility claim are part of this quickstart.
